@@ -4,6 +4,8 @@ Midas Atlas'ta kullanıcıya görünen portföy verisini yerel olarak okumak, fa
 
 **Durum: erken prototip.** İlk akış, kullanıcı tarafından başlatılan bir Chrome eklentisinin Atlas'ta çizilmiş pozisyon grid'ini okuyup doğrulanmış anlık görüntüyü yerel Native Messaging uygulamasına aktarmasıdır. Gizli uygulama durumuna, tarayıcı depolamasına veya ağ trafiğine erişmez. Proje gerçek emir göndermez, değiştirmez veya iptal etmez. Midas'ın resmî API'si ve üçüncü taraf otomasyona izin verdiği doğrulanmış değildir.
 
+Herkese açık kaynak kod deposu [github.com/alpergultekin/atlas-trading-mcp](https://github.com/alpergultekin/atlas-trading-mcp) adresindedir.
+
 ## Temel ilkeler
 
 - Birincil veri kaynağı Atlas'tır. Köprü sessizce başka bir fiyat kaynağına geçmez.

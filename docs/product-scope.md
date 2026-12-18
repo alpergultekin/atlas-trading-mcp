@@ -26,4 +26,4 @@ The current prototype implements the connection proof of concept and a dashboard
 - Intended GitHub owner: `alpergultekin`
 - Intended repository: `atlas-trading-mcp`
 - Intended license: MIT
-- Public repository creation and source publication remain pending. No repository has been created by this prototype.
+- Public development repository: [alpergultekin/atlas-trading-mcp](https://github.com/alpergultekin/atlas-trading-mcp). The published source is an early prototype and has not had an independent security review.

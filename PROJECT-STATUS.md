@@ -21,6 +21,7 @@
 - Native Messaging handshake: passed with a synthetic Chrome extension origin.
 - Local server smoke test: passed with a synthetic snapshot.
 - Static security checks: passed. This does not constitute an independent security audit.
+- Public source repository created under `alpergultekin` at https://github.com/alpergultekin/atlas-trading-mcp.
 
 ## Still pending
 
@@ -31,5 +32,4 @@
 - Obtain an exchange/source timestamp. `capturedAt` currently means the time the browser DOM was read, not the time the market data was generated.
 - Run the optional MCP adapter with the official Python SDK. The SDK is not installed in this workspace.
 - Build a signed desktop installer. The current dashboard is a local web app, not a `.dmg` or `.exe`.
-- Create the public GitHub repository under `alpergultekin`. Source publication has not happened.
 - Implement LLM provider adapters, full paper-trading automation, and any authorized real-order adapter.

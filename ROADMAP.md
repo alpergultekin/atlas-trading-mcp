@@ -35,9 +35,10 @@
 
 ## 1.0 — Public release
 
+- [x] Publish the early prototype source under the requested GitHub account
 - Independent security review
 - Confirm lawful and technically supported broker access
 - macOS and Windows packaging/signing
-- Publish on GitHub under the owner's account after review
+- Prepare a stable product release after the review and connection work
 
 Real-money order execution remains a separate future decision and requires a documented, authorized broker API, appropriate safeguards, and independent testing.

@@ -4,6 +4,8 @@ Local-first project for reading user-visible portfolio data from Midas Atlas, re
 
 **Status: early prototype.** The first vertical slice is an opt-in Chrome bridge that reads the rendered Atlas positions grid and forwards a validated snapshot to a local native host. It does not inspect hidden application state, browser storage, or network traffic. The project does not place, modify, or cancel real orders. No official Midas API or permission for third-party automation has been verified.
 
+Public source repository: [github.com/alpergultekin/atlas-trading-mcp](https://github.com/alpergultekin/atlas-trading-mcp).
+
 ## Principles
 
 - Atlas is the primary data source. The bridge does not silently substitute another quote provider.
