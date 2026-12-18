@@ -40,11 +40,11 @@ Sunucuyu terminal penceresinde çalışır durumda bırakın. Durdurmak için `C
 
 ## Yeni hisse veya ETF ekleme
 
-Takip listesi formunda sembolü yazın, varlık türünü ve piyasayı seçin, ardından **Ekle** düğmesine basın. Sembol yazım biçimi denetlenir ve aynı piyasa içindeki tekrarlar engellenir. Kod henüz sembolün Atlas'ta işlem gördüğünü doğrulamaz. Kaydedilen takip listesi yerel tarayıcı verisidir. Atlas köprüsü bu sembolü Atlas'a eklemez. Fiyat, yalnızca sembol Atlas'taki görünür takip listesinde yer alırsa ve desteklenen tablo biçiminde gösterilirse alınır.
+Takip listesi formunda sembolü yazın, varlık türünü ve piyasayı seçin, ardından **Ekle** düğmesine basın. Sembol yazım biçimi denetlenir ve aynı piyasa içindeki tekrarlar engellenir. Kod henüz sembolün Atlas'ta işlem gördüğünü doğrulamaz. Kaydedilen takip listesi yerel tarayıcı verisidir. Atlas köprüsü bu sembolü Atlas'a eklemez. Fiyat, yalnızca sembol Atlas'ın görünür takip listesinde yer alıyorsa ve desteklenen tablo ya da erişilebilir satır biçiminde görünüyorsa alınır.
 
 ## Verinin saklandığı yer
 
-macOS'ta en son doğrulanmış görünür tablo `~/Library/Application Support/Atlas Trading/latest-atlas-snapshot.json` konumunda tutulur. Dosya ve klasör izinleri kullanıcıya özel olacak şekilde ayarlanır. Eklenti Midas parolasını veya çerezleri okumaz.
+macOS'ta son portföy görüntüsü `~/Library/Application Support/Atlas Trading/latest-atlas-snapshot.json`, son Atlas kotasyonları ise ayrı olarak `latest-atlas-quotes.json` dosyasında tutulur. Dosya ve klasör izinleri kullanıcıya özel olacak şekilde ayarlanır. Eklenti Midas parolasını veya çerezleri okumaz.
 
 ## Bir sorun oluşursa
 

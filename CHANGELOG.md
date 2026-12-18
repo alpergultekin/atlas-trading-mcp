@@ -3,10 +3,11 @@
 ## 0.2.0 — 2026-12-18
 
 - Added a separate, fail-closed parser for user-visible Atlas watchlist quote tables.
+- Added a scoped reader for Atlas's observed accessible watchlist price rows.
 - Added isolated local quote storage, a loopback API endpoint, dashboard display, and an MCP read-only quotes tool.
 - Added a 10-second local DOM capture check while the user-started bridge is active. This does not establish the source market-data update cadence.
 - Kept portfolio and quote schemas and files separate. No quote source timestamp is claimed.
-- Added synthetic parser, native-host storage, local API, and watchlist-match tests. Atlas quote capture still requires end-to-end validation on a populated watchlist module.
+- Added synthetic parser, content-script row adapter, native-host storage, local API, and watchlist-match tests. Live Atlas capture still requires end-to-end validation.
 
 ## 0.1.1 — 2026-12-18
 

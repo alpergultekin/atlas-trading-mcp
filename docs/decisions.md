@@ -15,4 +15,4 @@
 | Live trading | Future optional mode, disabled by default | Requires documented broker authorization and independent safeguards |
 | Paper trading | Separate from live execution | Supports safe strategy tests |
 | Public source | `https://github.com/alpergultekin/atlas-trading-mcp` | Initial public prototype published under the requested account |
-| Current implementation | Connection prototype and local dashboard shell | Live browser adapter not yet installed or end-to-end tested |
+| Current implementation | v0.2.0 local quote and portfolio bridge, dashboard, and read-only MCP tools | Live extension capture remains uninstalled and not yet end-to-end tested |
