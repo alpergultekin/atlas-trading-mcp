@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Atlas Connect — Atlas Trading MCP",
+  "version": "0.1.1",
+  "description": "User-initiated local bridge for visible Midas Atlas portfolio tables.",
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "Atlas Connect",
+    "default_popup": "popup.html"
+  }
+}

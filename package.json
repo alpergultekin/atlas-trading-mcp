@@ -1,0 +1,16 @@
+{
+  "name": "atlas-trading-mcp",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Local-first Atlas data bridge and trading research workspace",
+  "type": "module",
+  "scripts": {
+    "dev": "node apps/core/local-server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "verify": "npm test && node scripts/security-check.mjs",
+    "install:native-host": "node apps/native-host/install-host.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

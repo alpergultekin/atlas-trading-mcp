@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0c1118">
+    <title>Atlas Trading</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#overview" aria-label="Atlas Trading ana sayfa">
+          <span class="brand-symbol">A</span><span><strong>Atlas Trading</strong><small>Research workspace</small></span>
+        </a>
+        <div class="workspace-label">WORKSPACE</div>
+        <nav aria-label="Ana gezinme">
+          <a class="nav-item active" href="#overview" data-view="overview"><span>◫</span> Genel Bakış</a>
+          <a class="nav-item" href="#portfolio" data-view="portfolio"><span>▤</span> Portföy</a>
+          <a class="nav-item" href="#watchlist" data-view="watchlist"><span>☆</span> Takip Listeleri</a>
+          <a class="nav-item" href="#scanner" data-view="scanner"><span>⌕</span> Fırsat Tarayıcı</a>
+          <a class="nav-item" href="#council" data-view="council"><span>✳</span> AI Council</a>
+          <a class="nav-item" href="#paper" data-view="paper"><span>▱</span> Paper Trading</a>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="source-card"><span class="source-icon">◉</span><div><strong>Veri kaynağı</strong><small>Midas Atlas</small></div><span class="source-state" id="side-source-state">Kapalı</span></div>
+          <a class="nav-item" href="#settings" data-view="settings"><span>⚙</span> Ayarlar</a>
+          <div class="profile"><div class="avatar">AG</div><div><strong>Alper</strong><small>Yerel çalışma alanı</small></div><span class="profile-menu">•••</span></div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumbs"><span>Workspace</span><b>/</b><strong id="crumb-current">Genel Bakış</strong></div>
+          <div class="top-actions"><span class="mode-pill"><i></i> Paper mode</span><button class="icon-button" aria-label="Bildirimler">♧</button><button class="help-button">Yardım</button></div>
+        </header>
+
+        <section class="page-head">
+          <div><div class="eyebrow" id="date-label"></div><h1>Trading çalışma alanın</h1><p>Atlas verisini, araştırmayı ve strateji testlerini tek bir yerden izle.</p></div>
+          <div class="head-actions"><button class="button secondary" id="refresh-button">↻ <span>Yenile</span></button><button class="button primary" id="connect-button">◉ <span>Atlas'a bağlan</span></button></div>
+        </section>
+
+        <section class="connection-banner" id="connection-banner" aria-live="polite">
+          <div class="connection-mark">◉</div><div class="connection-copy"><strong id="connection-title">Atlas bağlantısı kapalı</strong><span id="connection-description">Atlas Connect eklentisinden bağlantıyı başlat. Bu ekran canlı veri uydurmaz.</span></div><span class="connection-age" id="connection-age">Henüz veri yok</span>
+        </section>
+
+        <section class="metric-grid" aria-label="Portföy özeti">
+          <article class="metric-card"><div class="metric-label">Listelenen pozisyon değeri <span class="info">i</span></div><div class="metric-value" id="total-value">—</div><div class="metric-foot"><span class="neutral-dot"></span><span id="total-foot">Atlas bağlantısı bekleniyor</span></div><div class="metric-icon blue">◫</div></article>
+          <article class="metric-card"><div class="metric-label">Görünür pozisyon <span class="info">i</span></div><div class="metric-value" id="positions-count">—</div><div class="metric-foot"><span class="neutral-dot"></span><span>Son yakalanan Atlas tablosu</span></div><div class="metric-icon violet">▤</div></article>
+          <article class="metric-card"><div class="metric-label">Günlük getiri <span class="info">i</span></div><div class="metric-value" id="daily-return">—</div><div class="metric-foot"><span class="neutral-dot"></span><span>Görünür tablo verisi</span></div><div class="metric-icon green">↗</div></article>
+          <article class="metric-card"><div class="metric-label">Otomatik gerçek emir <span class="info">i</span></div><div class="metric-value compact">Kapalı</div><div class="metric-foot"><span class="safe-dot"></span><span>İşlem adaptörü yok</span></div><div class="metric-icon amber">⌁</div></article>
+        </section>
+
+        <section class="content-grid">
+          <article class="panel portfolio-panel" id="portfolio-panel">
+            <div class="panel-head"><div><h2>Portföy görünümü</h2><p>Atlas'tan alınan son görünür pozisyonlar</p></div><button class="text-button" data-view-link="portfolio">Tümünü gör <span>→</span></button></div>
+            <div class="chart-topline"><div><strong id="chart-total">—</strong><span>Listelenen pozisyonların toplamı</span></div><div class="chart-period"><button class="selected">1G</button><button disabled>1H</button><button disabled>1A</button><button disabled>1Y</button></div></div>
+            <div class="chart-empty" id="chart-empty"><div class="chart-empty-icon">⌁</div><strong>Henüz Atlas verisi alınmadı</strong><span>Bağlandıktan sonra görünür pozisyon dağılımı burada gösterilir.</span><button id="demo-button" class="text-button">Demo veriyi göster</button></div>
+            <div class="chart-wrap hidden" id="chart-wrap"><svg id="portfolio-chart" viewBox="0 0 760 230" preserveAspectRatio="none" role="img" aria-label="Pozisyon değeri çubuk grafiği"></svg><div class="chart-legend"><span><i></i> Pozisyon değeri</span><span id="chart-source">Atlas · görünür tablo</span></div></div>
+          </article>
+          <article class="panel watchlist-panel">
+            <div class="panel-head"><div><h2>Takip listen</h2><p>Kendi sembollerini ekleyebilirsin</p></div><button class="square-button" id="add-symbol-open" aria-label="Sembol ekle">＋</button></div>
+            <form class="symbol-form" id="symbol-form"><label for="symbol-input" class="sr-only">Sembol ekle</label><input id="symbol-input" maxlength="12" placeholder="NVDA gibi sembol" autocomplete="off"><label class="sr-only" for="asset-type">Varlık türü</label><select id="asset-type"><option value="ETF">ETF</option><option value="STOCK">Hisse</option><option value="OTHER">Diğer</option></select><label class="sr-only" for="market">Piyasa</label><select id="market"><option value="US">ABD</option><option value="BIST">BIST</option></select><button type="submit">Ekle</button></form>
+            <div id="watchlist-items" class="watchlist-items"></div>
+            <div class="watchlist-note"><span>ⓘ</span> Sembol eklemek emir göndermez. Bu sürüm Atlas'tan yalnızca pozisyon tablosunu okur. Takip sembollerinin fiyat verisi henüz bağlı değil.</div>
+          </article>
+        </section>
+
+        <section class="content-grid lower-grid">
+          <article class="panel positions-panel" id="positions-panel">
+            <div class="panel-head"><div><h2>Görünür pozisyonlar</h2><p id="positions-caption">Atlas tablo yakalaması bekleniyor</p></div><span class="live-badge" id="snapshot-badge"><i></i> Bağlantı yok</span></div>
+            <div class="table-wrap"><table><thead><tr><th>SEMBOL</th><th>FİYAT</th><th>MIKTAR</th><th>POZİSYON</th><th>GÜNLÜK</th><th></th></tr></thead><tbody id="positions-body"><tr class="empty-row"><td colspan="6">Atlas'a bağlandığında görünür pozisyonlar burada listelenecek.</td></tr></tbody></table></div>
+          </article>
+          <article class="panel operations-panel">
+            <div class="panel-head"><div><h2>Kontrol merkezi</h2><p>Modlar ve bağlantı güvenliği</p></div><span class="shield">♢</span></div>
+            <div class="control-row"><span class="control-icon">◉</span><div><strong>Atlas Bridge</strong><small id="bridge-control-state">Bağlantı kapalı</small></div><span class="tag neutral" id="bridge-tag">Bekliyor</span></div>
+            <div class="control-row"><span class="control-icon">▱</span><div><strong>Paper trading</strong><small>V1'de emir simülasyonu kapalı</small></div><span class="toggle disabled" aria-label="Paper trading kapalı"><i></i></span></div>
+            <div class="control-row"><span class="control-icon">⌁</span><div><strong>Canlı emir yürütme</strong><small>Aracı kurum API'si bağlanmadı</small></div><span class="tag locked">Kapalı</span></div>
+            <div class="risk-note"><span>✓</span><p><strong>Güvenlik sınırı</strong> Bu sürüm sadece görünür portföy verisini okur. Alım, satım ve emir iptali aracı yoktur.</p></div>
+          </article>
+        </section>
+
+        <footer><span>Atlas Trading MCP <b>v0.1.1</b></span><span>Yerel prototip <i>·</i> Midas ile bağlantılı değildir</span><span>GitHub yayını beklemede</span></footer>
+      </main>
+    </div>
+    <div class="toast" id="toast" role="status"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

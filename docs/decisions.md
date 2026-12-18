@@ -1,0 +1,17 @@
+# Product and architecture decisions
+
+| Decision | Current choice | Reason / status |
+|---|---|---|
+| Product identity | Atlas Trading MCP | Independent open-source trading workspace |
+| Project owner | `alpergultekin` | User-provided GitHub account |
+| Main data source | Midas Atlas | User's requested primary account and market-data connection |
+| Atlas bridge | User-started Chrome extension plus local Native Messaging host | Keeps credentials out of the app and avoids a public bridge server |
+| Data access boundary | Rendered positions grid only | No hidden state, cookies, storage, network interception, or order controls |
+| LLM support | GPT, Claude, Gemini, Grok, and local models are planned | Provider adapters remain optional and unimplemented |
+| Watchlists | User-editable stocks and ETFs | Initial symbols are examples, not a fixed universe |
+| Watchlist market data | Pending Atlas-visible quote module support | A saved symbol alone has no price feed in the current prototype |
+| Capture timestamp | Local DOM read time | Must not be presented as an exchange timestamp |
+| Mixed-currency totals | Suppressed when currency is mixed or unknown | Avoids adding TRY and USD without a verified conversion rate |
+| Live trading | Future optional mode, disabled by default | Requires documented broker authorization and independent safeguards |
+| Paper trading | Separate from live execution | Supports safe strategy tests |
+| Current implementation | Connection prototype and local dashboard shell | Live browser adapter not yet installed or end-to-end tested |
