@@ -8,6 +8,7 @@
 - [x] Dashboard and synthetic demo data
 - [x] Snapshot parser and risk-rule tests
 - [x] Inspect current Atlas positions grid structure and design a rendered-grid adapter
+- [x] Confirm the Atlas dashboard exposes a built-in watchlist module with visible instrument search
 - [ ] Install in Chrome and test against live Atlas DOM
 - [ ] Measure observed update cadence and stale-data behavior
 - [ ] Confirm Midas terms and data-use permissions
@@ -15,6 +16,7 @@
 ## 0.2 — Data quality and watchlists
 
 - [x] Add user-editable watchlists, market/type fields, validation, and legacy migration
+- [ ] Verify visible quote columns, source timestamp, and update cadence in Atlas
 - [ ] Connect user-added symbols to Atlas-visible quote modules without using undocumented endpoints
 - [x] Show local DOM capture age and stale-data warnings
 - [ ] Obtain an upstream source or exchange timestamp
