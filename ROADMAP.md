@@ -17,7 +17,9 @@
 
 - [x] Add user-editable watchlists, market/type fields, validation, and legacy migration
 - [ ] Verify visible quote columns, source timestamp, and update cadence in Atlas
-- [ ] Connect user-added symbols to Atlas-visible quote modules without using undocumented endpoints
+- [x] Add fail-closed parsing and separate storage/API/MCP exposure for visible Atlas watchlist quotes
+- [ ] Validate quote-table selectors and header aliases against a populated Atlas watchlist module
+- [ ] Connect the local app watchlist to already-visible Atlas symbols without adding securities to the user's Atlas list
 - [x] Show local DOM capture age and stale-data warnings
 - [ ] Obtain an upstream source or exchange timestamp
 - [ ] Test Atlas positions and quote screens across UI changes

@@ -39,3 +39,15 @@ export function normalizeWatchlist(value) {
   return entries;
 }
 
+export function matchWatchlistQuote(entry, entries, quotes) {
+  if (!entry || !Array.isArray(entries) || !Array.isArray(quotes)) return null;
+  const sameSymbolQuotes = quotes.filter(quote => quote?.symbol === entry.symbol);
+  const exact = sameSymbolQuotes.find(quote => quote.market === entry.market);
+  if (exact) return { status: "matched", quote: exact };
+  const unspecified = sameSymbolQuotes.filter(quote => quote.market == null);
+  const sameSymbolEntries = entries.filter(item => item.symbol === entry.symbol);
+  if (unspecified.length === 1 && sameSymbolEntries.length === 1) return { status: "matched", quote: unspecified[0] };
+  if (unspecified.length) return { status: "ambiguous" };
+  return null;
+}
+

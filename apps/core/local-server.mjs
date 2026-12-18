@@ -2,7 +2,7 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getSnapshotPath } from "../../packages/core/storage-path.mjs";
+import { getQuoteSnapshotPath, getSnapshotPath } from "../../packages/core/storage-path.mjs";
 import { evaluateSnapshotFreshness } from "../../packages/core/snapshot-status.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dashboard");
@@ -39,16 +39,40 @@ async function getSnapshot() {
   }
 }
 
+async function getQuotes() {
+  try {
+    const raw = await fs.readFile(getQuoteSnapshotPath(), "utf8");
+    const snapshot = JSON.parse(raw);
+    if (snapshot?.schema !== "atlas.quote-snapshot.v1" || snapshot?.source !== "midas-atlas-visible-watchlist" || !Array.isArray(snapshot.quotes) || snapshot.quotes.length > 300) {
+      throw new Error("Invalid local quote snapshot");
+    }
+    for (const item of snapshot.quotes) {
+      if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(item?.symbol || "") || !Number.isFinite(item.price) || item.price <= 0) throw new Error("Invalid local quote");
+      if (item.market != null && !["US", "BIST"].includes(item.market)) throw new Error("Invalid local market");
+      if (item.currency != null && !["USD", "TRY"].includes(item.currency)) throw new Error("Invalid local quote currency");
+      if (item.change != null && !Number.isFinite(item.change)) throw new Error("Invalid local quote change");
+      if (item.changeUnit != null && !["value", "percent"].includes(item.changeUnit)) throw new Error("Invalid local quote change unit");
+    }
+    return { ...evaluateSnapshotFreshness(snapshot, Date.now(), maxFreshMs), snapshot };
+  } catch {
+    return { connected: false, stale: false, ageMs: null, snapshot: null };
+  }
+}
+
 const server = http.createServer(async (request, response) => {
   headers(response);
   if (!request.url) { response.writeHead(400).end(); return; }
   const pathname = new URL(request.url, `http://${bind}:${port}`).pathname;
   if (request.method === "GET" && pathname === "/api/health") {
-    response.writeHead(200).end(JSON.stringify({ ok: true, bind, source: "Midas Atlas visible page capture", execution: "disabled", watchlistQuotes: "not-connected" }));
+    response.writeHead(200).end(JSON.stringify({ ok: true, bind, source: "Midas Atlas visible page capture", execution: "disabled", watchlistQuotes: "visible-capture-enabled", sourceTimestamp: null }));
     return;
   }
   if (request.method === "GET" && pathname === "/api/atlas/snapshot") {
     response.writeHead(200).end(JSON.stringify(await getSnapshot()));
+    return;
+  }
+  if (request.method === "GET" && pathname === "/api/atlas/quotes") {
+    response.writeHead(200).end(JSON.stringify(await getQuotes()));
     return;
   }
   if (request.method === "GET" && ["/", "/index.html", "/app.js", "/watchlist.mjs", "/styles.css"].includes(pathname)) {

@@ -1,4 +1,4 @@
-import { DEFAULT_WATCHLIST, normalizeWatchlist, validateWatchlistEntry } from "/watchlist.mjs";
+import { DEFAULT_WATCHLIST, matchWatchlistQuote, normalizeWatchlist, validateWatchlistEntry } from "/watchlist.mjs";
 
 const $ = selector => document.querySelector(selector);
 const money = (value, currency) => currency && ["USD", "TRY"].includes(currency)
@@ -22,6 +22,7 @@ const DEMO = {
 };
 
 let currentData = null;
+let currentQuoteData = null;
 let demoMode = false;
 let toastTimer;
 
@@ -113,22 +114,30 @@ function escapeHtml(value) {
 async function refresh() {
   if (demoMode) {
     currentData = DEMO;
+    currentQuoteData = null;
     setConnection({ connected: false }, null);
     renderPositions(DEMO.snapshot);
     renderWatchlist();
     return;
   }
   try {
-    const response = await fetch("/api/atlas/snapshot", { cache: "no-store" });
-    const data = await response.json();
+    const [response, quoteResponse] = await Promise.all([
+      fetch("/api/atlas/snapshot", { cache: "no-store" }),
+      fetch("/api/atlas/quotes", { cache: "no-store" })
+    ]);
+    const [data, quoteData] = await Promise.all([response.json(), quoteResponse.json()]);
     currentData = data;
-    setConnection(data, data.ageMs);
+    currentQuoteData = quoteData;
+    const states = [data, quoteData].filter(item => item.connected || item.stale).sort((a, b) => (a.ageMs ?? Infinity) - (b.ageMs ?? Infinity));
+    const newest = states.find(item => item.connected) || states[0] || data;
+    setConnection(newest, newest.ageMs);
     renderPositions(data.snapshot);
     renderWatchlist();
   } catch {
     setConnection({ connected: false }, null);
     renderPositions(null);
     currentData = null;
+    currentQuoteData = null;
     renderWatchlist();
   }
 }
@@ -160,7 +169,21 @@ function renderWatchlist() {
     const inPositions = positions.some(position => position.symbol === entry.symbol);
     const status = demoMode ? (inPositions ? "Demo portföyünde" : "Demo veride yok") : hasSnapshot ? (inPositions ? "Portföyde" : "Pozisyon listesinde yok") : "Atlas verisi bekleniyor";
     const key = `${entry.market}:${entry.symbol}`;
-    return `<div class="watch-item"><span class="watch-symbol">${escapeHtml(entry.symbol)}</span><span class="watch-meta">${marketLabels[entry.market]} · ${status}</span><span class="watch-type">${typeLabels[entry.assetType]}</span><button class="remove-symbol" data-remove="${escapeHtml(key)}" aria-label="${escapeHtml(entry.symbol)} sembolünü çıkar">×</button></div>`;
+    const quoteState = demoMode ? null : matchWatchlistQuote(entry, items, currentQuoteData?.snapshot?.quotes);
+    let quoteMarkup = "";
+    if (quoteState?.quote) {
+      const quote = quoteState.quote;
+      const age = currentQuoteData?.ageMs;
+      const ageLabel = age == null ? "okuma zamanı bilinmiyor" : age < 1000 ? "az önce okundu" : `${Math.floor(age / 1000)} sn önce okundu`;
+      const freshness = currentQuoteData?.stale ? `Eski Atlas ekranı · ${ageLabel}` : `Atlas ekranı · ${ageLabel}`;
+      const change = quote.change == null ? "" : quote.changeUnit === "percent"
+        ? ` · ${quote.change >= 0 ? "+" : "−"}${Math.abs(quote.change)}%`
+        : ` · ${quote.change >= 0 ? "+" : "−"}${money(Math.abs(quote.change), quote.currency)}`;
+      quoteMarkup = `<span class="watch-quote"><strong>${money(quote.price, quote.currency)}${change}</strong><small class="${currentQuoteData?.stale ? "stale" : ""}">${freshness}</small></span>`;
+    } else if (!demoMode) {
+      quoteMarkup = `<span class="watch-quote empty">${quoteState?.status === "ambiguous" ? "Piyasa eşleşmesi belirsiz" : "Atlas görünür fiyatı bekleniyor"}</span>`;
+    }
+    return `<div class="watch-item"><span class="watch-symbol">${escapeHtml(entry.symbol)}</span><span class="watch-meta">${marketLabels[entry.market]} · ${status}</span><span class="watch-type">${typeLabels[entry.assetType]}</span><button class="remove-symbol" data-remove="${escapeHtml(key)}" aria-label="${escapeHtml(entry.symbol)} sembolünü çıkar">×</button>${quoteMarkup}</div>`;
   }).join("") : '<div class="watch-item"><span class="watch-meta">Henüz sembol yok. Yukarıdan ekleyebilirsin.</span></div>';
 }
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_WATCHLIST, normalizeWatchlist, validateWatchlistEntry, WATCHLIST_LIMIT } from "../apps/dashboard/watchlist.mjs";
+import { DEFAULT_WATCHLIST, matchWatchlistQuote, normalizeWatchlist, validateWatchlistEntry, WATCHLIST_LIMIT } from "../apps/dashboard/watchlist.mjs";
 
 test("accepts user-added US stocks, ETFs, and BIST symbols", () => {
   assert.deepEqual(validateWatchlistEntry(" aapl ", "STOCK", "US"), {
@@ -39,4 +39,19 @@ test("removes invalid entries, deduplicates within a market, and enforces a boun
 
 test("provides a typed initial ETF watchlist", () => {
   assert.equal(DEFAULT_WATCHLIST.every(item => item.assetType === "ETF" && item.market === "US"), true);
+});
+
+test("matches Atlas quotes by symbol and market", () => {
+  const entry = { symbol: "SOXL", assetType: "ETF", market: "US" };
+  const quote = { symbol: "SOXL", market: "US", price: 40, currency: "USD" };
+  assert.deepEqual(matchWatchlistQuote(entry, [entry], [quote]), { status: "matched", quote });
+  assert.equal(matchWatchlistQuote(entry, [entry], [{ ...quote, market: "BIST" }]), null);
+});
+
+test("matches a market-unspecified quote only when the local symbol is unique", () => {
+  const us = { symbol: "ABC", assetType: "STOCK", market: "US" };
+  const quote = { symbol: "ABC", market: null, price: 12, currency: null };
+  assert.deepEqual(matchWatchlistQuote(us, [us], [quote]), { status: "matched", quote });
+  const bist = { ...us, market: "BIST" };
+  assert.deepEqual(matchWatchlistQuote(us, [us, bist], [quote]), { status: "ambiguous" });
 });

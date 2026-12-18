@@ -6,12 +6,12 @@ const statusDetail = document.querySelector("#status-detail");
 
 const labels = {
   idle: ["Bağlantı kapalı", "Veri yakalama, sen başlatana kadar çalışmaz."],
-  connecting: ["Bağlanıyor", "Atlas'ta görünür pozisyon tablosu bekleniyor."],
-  connected: ["Yerel bağlantı aktif", "Yakalanan görünür tablo yerel uygulamaya aktarıldı."],
+  connecting: ["Bağlanıyor", "Atlas'ta görünür pozisyon tablosu veya takip listesi modülü bekleniyor."],
+  connected: ["Yerel bağlantı aktif", "Yakalanan görünür Atlas verisi yerel uygulamaya aktarıldı."],
   stopped: ["Durduruldu", "Veri yakalama kapatıldı."],
   disconnected: ["Yerel bağlantı yok", "Native Messaging host'u kurulu değil veya kapandı."],
   error: ["Bağlantı hatası", "Ayrıntı için yerel host kurulumunu ve Atlas sayfasını kontrol et."],
-  "no-table": ["Pozisyon tablosu bulunamadı", "Atlas'ta görünür pozisyonlar tablosunu açıp yeniden dene."]
+  "no-table": ["Görünür veri bulunamadı", "Pozisyon tablosunu aç veya takip listesi modülüne enstrüman ekle."]
 };
 
 function renderStatus(value) {

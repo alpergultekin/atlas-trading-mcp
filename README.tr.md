@@ -1,8 +1,8 @@
 # Atlas Trading MCP
 
-Midas Atlas'ta kullanıcıya görünen portföy verisini yerel olarak okumak, farklı LLM sağlayıcılarıyla piyasa araştırması yapmak ve stratejileri sanal işlemde denemek için açık kaynaklı bir proje.
+Midas Atlas'ta kullanıcıya görünen portföy ve takip listesi kotasyon verisini yerel olarak okumak, farklı LLM sağlayıcılarıyla piyasa araştırması yapmak ve stratejileri sanal işlemde denemek için açık kaynaklı bir proje.
 
-**Durum: erken prototip.** İlk akış, kullanıcı tarafından başlatılan bir Chrome eklentisinin Atlas'ta çizilmiş pozisyon grid'ini okuyup doğrulanmış anlık görüntüyü yerel Native Messaging uygulamasına aktarmasıdır. Gizli uygulama durumuna, tarayıcı depolamasına veya ağ trafiğine erişmez. Proje gerçek emir göndermez, değiştirmez veya iptal etmez. Midas'ın resmî API'si ve üçüncü taraf otomasyona izin verdiği doğrulanmış değildir.
+**Durum: erken prototip.** Kullanıcının başlattığı Chrome eklentisi Atlas'ta çizilmiş pozisyon grid'ini ve desteklenen görünür takip listesi kotasyon tablolarını okuyup ayrı doğrulanmış anlık görüntüleri yerel Native Messaging uygulamasına aktarır. Gizli uygulama durumuna, tarayıcı depolamasına veya ağ trafiğine erişmez. Kotasyon tablosu canlı Atlas modülünde henüz uçtan uca test edilmemiştir. Proje gerçek emir göndermez, değiştirmez veya iptal etmez. Midas'ın resmî API'si ve üçüncü taraf otomasyona izin verdiği doğrulanmamıştır.
 
 Herkese açık kaynak kod deposu [github.com/alpergultekin/atlas-trading-mcp](https://github.com/alpergultekin/atlas-trading-mcp) adresindedir.
 
@@ -10,11 +10,11 @@ Herkese açık kaynak kod deposu [github.com/alpergultekin/atlas-trading-mcp](ht
 
 - Birincil veri kaynağı Atlas'tır. Köprü sessizce başka bir fiyat kaynağına geçmez.
 - Veri yakalama, kullanıcı eklenti penceresinde Bağlan'a bastıktan sonra başlar.
-- Eklenti yalnızca Atlas'ın çizdiği pozisyon grid'i hücrelerini okur. Atlas'ın grid içinde çizdiği yatay veya dikey kaydırılabilir satırlar da kapsanabilir. Ağ trafiğini, sayfa depolamasını, çerezleri, kimlik bilgilerini, gizli uygulama durumunu veya al/sat kontrollerini incelemez.
+- Eklenti Atlas'ın çizdiği pozisyon grid'i hücrelerini ve görünür takip listesi kotasyon satırlarını okur. Pozisyon grid'i içindeki yatay veya dikey kaydırılabilir satırlar da kapsanabilir. Ağ trafiğini, sayfa depolamasını, çerezleri, kimlik bilgilerini, gizli uygulama durumunu veya al/sat kontrollerini incelemez.
 - Eklenti ile yerel uygulama arasındaki iletişim Chrome Native Messaging ile yapılır. Herkese açık sunucu gerekmez.
 - Yerel dashboard yalnızca `127.0.0.1` adresinde çalışır.
-- Takip listesine ABD veya BIST piyasasından hisse, ETF ya da diğer semboller eklenebilir. Liste bu tarayıcının yerel depolamasında kalır. Atlas köprüsü şu anda yalnızca portföy pozisyonlarını okur. Takip listesi tek başına fiyat akışı sağlamaz.
-- `capturedAt`, tarayıcının görünür tabloyu okuduğu yerel zamandır. Kaynak piyasanın veri zamanını göstermez.
+- Uygulamanın yerel takip listesine ABD veya BIST piyasasından hisse, ETF ya da diğer semboller eklenebilir. Liste bu tarayıcının yerel depolamasında kalır ve semboller Atlas'a otomatik eklenmez. Fiyat, yalnızca sembol Atlas'ın kendi görünür takip listesinde yer alırsa alınır.
+- `capturedAt`, tarayıcının görünür tabloyu okuduğu yerel zamandır. Kaynak piyasanın veri zamanını göstermez. Köprü aktifken DOM yerel olarak 10 saniyede bir kontrol edilir. Bu, Atlas fiyat güncelleme sıklığını garanti etmez.
 - ABD ve BIST değerleri tek para biriminde değilse dashboard toplam veya karşılaştırmalı grafik üretmez. Kaynak satırındaki para birimi belirsizse satırda `?` işareti görülür.
 - Bu prototipte LLM sağlayıcıları ve gerçek emir yürütme bağlantısı yoktur. MCP çıktısı, MCP istemcisi tarafından modele gönderilebilir. Gelecekteki entegrasyonları açmadan önce sağlayıcı gizlilik ayarlarını inceleyin.
 - Paper trading ile canlı emir yürütme ayrı kalmalıdır. Canlı işlem için izinli ve belgelenmiş aracı kurum arayüzü ve ayrıca etkinleştirilen bir işlem adaptörü gerekir.
@@ -61,14 +61,14 @@ npm run verify
 2. `apps/atlas-extension` klasörünü seçip eklenti kimliğini kopyalayın.
 3. Bu proje klasöründe `npm run install:native-host -- --extension-id 32_KARAKTERLİ_EKLENTİ_KİMLİĞİ` komutunu çalıştırın.
 4. Chrome'u yeniden başlatın. Midas Atlas'ı açın, eklenti simgesine tıklayın ve **Bu Atlas sekmesine bağlan** seçeneğini seçin.
-5. Eklenti anlamlı bir görünür pozisyon tablosu bulmalıdır. Bulamazsa tablo olmadığını bildirir ve portföy verisi göndermez.
+5. Eklenti desteklenen görünür pozisyon grid'ini, takip listesi kotasyon tablosunu veya Atlas'ta gözlemlenen erişilebilir kotasyon satırlarını bulmalıdır. Bulamazsa desteklenen görünür veri olmadığını bildirir.
 6. İşiniz bitince eklenti penceresinden veri yakalamayı durdurun.
 
 Kurulum aracı, bu eklenti kimliği için kullanıcıya özel Native Messaging manifesti yazar. Midas şifresini toplamaz. Çalıştırmadan önce betiği inceleyin. Windows kurulumu ve kod imzalama henüz yapılmadı.
 
 ## İsteğe bağlı MCP sunucusu
 
-MCP adaptörü, doğrulanmış son anlık görüntü için salt okunur araçlar sunar. Resmî SDK'yı sanal ortama kurun ve adaptörü stdio ile çalıştırın. MCP istemcisi dönen portföy verisini seçili LLM sağlayıcısına gönderebilir.
+MCP adaptörü; bağlantı durumu, portföy ve görünür takip listesi kotasyonları için salt okunur araçlar sunar. Resmî SDK'yı sanal ortama kurun ve adaptörü stdio ile çalıştırın. MCP istemcisi dönen finansal veriyi seçili LLM sağlayıcısına gönderebilir.
 
 ```sh
 python -m venv .venv
@@ -79,8 +79,8 @@ python apps/mcp-server/server.py
 
 ## Sınırlamalar
 
-- Atlas'ın görünür tablo yapısı değişebilir. Prototip yalnızca anlamsal HTML tablolarını ve ARIA grid'lerini destekler.
-- Prototip henüz Chrome'a yüklenmedi. Açık Atlas sayfası anlamsal HTML tablosu yerine özel sanal grid kullanıyor. Adaptör bu çizilmiş yapıya göre hazırlandı ancak yerel uçtan uca yakalama testi henüz yapılmadı. Sürekli fiyat akışı, geçmiş mum verileri veya programatik veri kullanım hakları doğrulanmadı.
+- Atlas'ın görünür arayüz yapısı değişebilir. Pozisyon adaptörü incelenen sanal grid'i destekler. Kotasyon yakalama anlamsal tabloları, ARIA grid'lerini ve canlı takip listesi modülünde gözlemlenen erişilebilir fiyat satırlarını destekler. Eklentiden yerel uygulamaya uçtan uca yakalama henüz doğrulanmadı.
+- Prototip henüz Chrome'a yüklenmedi. Pozisyon grid'inin geometrisi ve takip satırlarının yapısı incelendi; pozisyon veya kotasyon değerleri saklanmadı. Canlı eklenti yakalaması doğrulanmadı. Gözlemlenen fiyat etiketi `Son fiyat`; kaynak zaman damgası ve güncelleme sıklığı bilinmiyor. Sürekli fiyat akışı, geçmiş mum verileri veya programatik veri kullanım hakları doğrulanmış değildir.
 - [Atlas'ın resmî ürün sayfası](https://www.getmidas.com/atlas/) Atlas kullanıcılarına canlı piyasa verisi sunduğunu belirtir. Bu prototipte belgelenmiş üçüncü taraf fiyat API'si veya değerleri dışarıda gösterme izni doğrulanmamıştır. Görünür fiyatın kaynağa ait zaman damgası da henüz alınmıyor.
 - Veri güncelliği son başarılı tablo yakalama zamanına göre hesaplanır. Bu, Atlas'ın borsadan gerçek zamanlı veri aldığına dair kanıt değildir.
 - Kimlik bilgisi, emir aracı, emir API'si veya LLM API anahtarı uygulanmadı.

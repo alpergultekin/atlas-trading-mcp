@@ -1,11 +1,19 @@
 # Changelog
 
+## 0.2.0 — 2026-12-18
+
+- Added a separate, fail-closed parser for user-visible Atlas watchlist quote tables.
+- Added isolated local quote storage, a loopback API endpoint, dashboard display, and an MCP read-only quotes tool.
+- Added a 10-second local DOM capture check while the user-started bridge is active. This does not establish the source market-data update cadence.
+- Kept portfolio and quote schemas and files separate. No quote source timestamp is claimed.
+- Added synthetic parser, native-host storage, local API, and watchlist-match tests. Atlas quote capture still requires end-to-end validation on a populated watchlist module.
+
 ## 0.1.1 — 2026-12-18
 
 - Added typed user watchlists for US and BIST stocks, ETFs, and other symbols.
 - Migrated the prior symbol-only local watchlist format.
 - Added validation, market-aware duplicate checks, and a 250-entry safety bound.
-- Clarified that saved watchlist entries do not receive quotes in this prototype.
+- Clarified that locally saved app watchlist entries are not automatically added to Atlas.
 - Added local DOM-read age reporting and warnings for unknown or mixed currencies.
 - Added a Turkish setup and troubleshooting guide.
 - Adjusted the rendered-grid adapter for the current Atlas body wrapper, based on a read-only page-structure check.

@@ -15,7 +15,7 @@ function normalizeHeader(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
 
-function currencyFromText(value) {
+export function currencyFromText(value) {
   const text = String(value || "").toUpperCase();
   const hasUsd = text.includes("$") || /\bUSD\b/.test(text);
   const hasTry = text.includes("₺") || /\b(?:TRY|TL)\b/.test(text);

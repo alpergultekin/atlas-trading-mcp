@@ -5,9 +5,10 @@
 
   let observer;
   let timer;
+  let captureInterval;
   let active = false;
-  let lastPayload = "";
-  let lastCapturedAt = 0;
+  const lastPayloadByType = new Map();
+  const lastCapturedAtByType = new Map();
 
   const normalize = text => (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
   const isVisible = element => {
@@ -165,26 +166,132 @@
     return extractSemanticTable() || extractRenderedAtlasGrid();
   }
 
-  function sendSnapshot() {
-    if (!active) return;
-    const table = extractVisibleTable();
-    if (!table || !table.rows.length) {
-      chrome.runtime.sendMessage({ type: "atlas:bridge-status", status: "no-table" }).catch(() => {});
-      return;
+  function isWatchlistModule(element) {
+    let current = element.parentElement;
+    for (let depth = 0; current && current !== document.body && depth < 10; depth += 1, current = current.parentElement) {
+      const headings = [...current.querySelectorAll("h1, h2, h3, h4, [role='heading'], button, [role='combobox']")]
+        .filter(isVisible)
+        .map(node => node.getAttribute("aria-label") || cellText(node))
+        .map(normalize);
+      if (headings.some(value => value === "takip listesi" || value === "takip listesi sec" || value === "watchlist")) return true;
     }
-    const fingerprint = JSON.stringify(table);
+    return false;
+  }
+
+  function quoteHeaderField(label) {
+    const value = normalize(label);
+    const matches = aliases => aliases.some(alias => value === alias || value.startsWith(`${alias} `));
+    if (matches(["varlik", "sembol", "asset", "symbol", "ticker"])) return "symbol";
+    if (matches(["fiyat", "price", "son", "son fiyat", "last", "last price", "current price", "market price"])) return "price";
+    if (matches(["piyasa", "market", "borsa", "exchange"])) return "market";
+    if (matches(["para birimi", "currency"])) return "currency";
+    if (matches(["degisim", "gunluk degisim", "daily change", "day change", "change", "degisim yuzdesi", "daily change percent"])) return "change";
+    return null;
+  }
+
+  function extractSemanticVisibleQuoteTable() {
+    const candidates = [...document.querySelectorAll("table, [role='grid'], [role='table']")]
+      .filter(element => isVisible(element) && isWatchlistModule(element));
+    for (const table of candidates) {
+      const rows = [...table.querySelectorAll("tr, [role='row']")]
+        .filter(isVisible)
+        .map(row => [...row.querySelectorAll("th, td, [role='columnheader'], [role='gridcell'], [role='cell']")]
+          .filter(isVisible)
+          .slice(0, 24)
+          .map(cellText))
+        .filter(row => row.length > 0);
+      const headerIndex = rows.findIndex(row => {
+        const fields = row.map(quoteHeaderField);
+        const normalized = row.map(normalize);
+        const hasPortfolioColumns = normalized.some(value => /^(adet|miktar|quantity|shares|pozisyon|position|market value|ort maliyet|average cost)( |$)/.test(value));
+        return !hasPortfolioColumns && fields.includes("symbol") && fields.includes("price");
+      });
+      if (headerIndex < 0) continue;
+      const headers = rows[headerIndex];
+      const symbolIndex = headers.findIndex(header => quoteHeaderField(header) === "symbol");
+      const priceIndex = headers.findIndex(header => quoteHeaderField(header) === "price");
+      const dataRows = rows.slice(headerIndex + 1).filter(row => {
+        const symbol = (row[symbolIndex] || "").trim().toUpperCase();
+        return symbolIndex >= 0 && priceIndex >= 0 && /^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol) && Boolean(row[priceIndex]);
+      });
+      if (!dataRows.length) continue;
+      return { headers, rows: dataRows };
+    }
+    return null;
+  }
+
+  function extractAccessibleWatchlistRows() {
+    const priceNodes = [...document.querySelectorAll("[aria-label]")].filter(element => {
+      if (!isVisible(element) || !isWatchlistModule(element)) return false;
+      const label = normalize(element.getAttribute("aria-label"));
+      return /^(son fiyat|last price|price)\s+/.test(label);
+    });
+    const rows = [];
+    const seenSymbols = new Set();
+
+    for (const priceNode of priceNodes) {
+      const label = priceNode.getAttribute("aria-label") || "";
+      const priceText = label.replace(/^(?:son fiyat|last price|price)\s+/i, "").trim();
+      if (!priceText || !/\d/.test(priceText)) continue;
+
+      let row = priceNode.parentElement;
+      while (row && row !== document.body) {
+        const rect = row.getBoundingClientRect();
+        const childCount = row.children.length;
+        if (rect.height >= 28 && rect.height <= 45 && rect.width >= 180 && childCount >= 4 && childCount <= 8) break;
+        row = row.parentElement;
+      }
+      if (!row || row === document.body || !isWatchlistModule(row)) continue;
+
+      const rowPriceNodes = [...row.querySelectorAll("[aria-label]")].filter(element => {
+        const value = normalize(element.getAttribute("aria-label"));
+        return /^(son fiyat|last price|price)\s+/.test(value);
+      });
+      if (rowPriceNodes.length !== 1 || rowPriceNodes[0] !== priceNode) continue;
+
+      const firstCell = row.children[0];
+      const firstCellText = cellText(firstCell).toUpperCase();
+      const symbol = firstCellText.match(/^([A-Z][A-Z0-9.-]{0,11})(?=\s|$)/)?.[1];
+      if (!symbol || seenSymbols.has(symbol)) continue;
+      seenSymbols.add(symbol);
+      rows.push([symbol, priceText]);
+    }
+
+    return rows.length ? { headers: ["Sembol", "Son fiyat"], rows } : null;
+  }
+
+  function extractVisibleQuoteTable() {
+    return extractSemanticVisibleQuoteTable() || extractAccessibleWatchlistRows();
+  }
+
+  function sendTable(table, schema) {
     const now = Date.now();
+    const fingerprint = JSON.stringify(table);
+    const lastPayload = lastPayloadByType.get(schema) || "";
+    const lastCapturedAt = lastCapturedAtByType.get(schema) || 0;
     if (fingerprint === lastPayload && now - lastCapturedAt < 15000) return;
-    lastPayload = fingerprint;
-    lastCapturedAt = now;
+    lastPayloadByType.set(schema, fingerprint);
+    lastCapturedAtByType.set(schema, now);
     const payload = {
-      schema: "atlas.visible-table.v1",
+      schema,
       pageOrigin: location.origin,
       capturedAt: new Date(now).toISOString(),
       headers: table.headers,
       rows: table.rows
     };
     chrome.runtime.sendMessage({ type: "atlas:visible-snapshot", payload }).catch(() => {});
+  }
+
+  function sendSnapshot() {
+    if (!active) return;
+    const positions = extractVisibleTable();
+    const quotes = extractVisibleQuoteTable();
+    if (!positions && !quotes) {
+      chrome.runtime.sendMessage({ type: "atlas:bridge-status", status: "no-table" }).catch(() => {});
+      return;
+    }
+    if (positions?.rows?.length) sendTable(positions, "atlas.visible-table.v1");
+    if (quotes?.rows?.length) sendTable(quotes, "atlas.visible-quotes.v1");
   }
 
   function scheduleCapture() {
@@ -195,9 +302,13 @@
   chrome.runtime.onMessage.addListener(message => {
     if (message?.type === "atlas:begin-capture") {
       active = true;
+      lastPayloadByType.clear();
+      lastCapturedAtByType.clear();
       if (observer) observer.disconnect();
+      if (captureInterval) clearInterval(captureInterval);
       observer = new MutationObserver(scheduleCapture);
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      captureInterval = setInterval(scheduleCapture, 10000);
       sendSnapshot();
     }
     if (message?.type === "atlas:end-capture") {
@@ -206,6 +317,8 @@
       observer = undefined;
       if (timer) clearTimeout(timer);
       timer = undefined;
+      if (captureInterval) clearInterval(captureInterval);
+      captureInterval = undefined;
       chrome.runtime.sendMessage({ type: "atlas:bridge-status", status: "stopped" }).catch(() => {});
     }
   });

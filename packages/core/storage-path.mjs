@@ -16,3 +16,7 @@ export function getDataDirectory(platform = process.platform, home = os.homedir(
 export function getSnapshotPath(platform, home, env) {
   return path.join(getDataDirectory(platform, home, env), "latest-atlas-snapshot.json");
 }
+
+export function getQuoteSnapshotPath(platform, home, env) {
+  return path.join(getDataDirectory(platform, home, env), "latest-atlas-quotes.json");
+}

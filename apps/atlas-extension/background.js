@@ -8,11 +8,11 @@ function setStatus(status, detail = "") {
 }
 
 function validatePayload(payload) {
-  if (!payload || payload.schema !== "atlas.visible-table.v1") return "Unsupported snapshot schema";
+  if (!payload || !["atlas.visible-table.v1", "atlas.visible-quotes.v1"].includes(payload.schema)) return "Unsupported snapshot schema";
   const expectedKeys = ["schema", "pageOrigin", "capturedAt", "headers", "rows"];
   if (Object.keys(payload).sort().join(",") !== expectedKeys.sort().join(",")) return "Unexpected snapshot fields";
   if (payload.pageOrigin !== ATLAS_ORIGIN) return "Snapshot origin is not Atlas";
-  if (!Array.isArray(payload.headers) || payload.headers.length > 24) return "Invalid table headers";
+  if (!Array.isArray(payload.headers) || payload.headers.length > 24 || (payload.schema === "atlas.visible-quotes.v1" && payload.headers.length < 2)) return "Invalid table headers";
   if (!Array.isArray(payload.rows) || payload.rows.length > MAX_ROWS) return "Invalid table rows";
   if (payload.headers.some(cell => typeof cell !== "string" || cell.length > 128)) return "Invalid table header";
   const cells = payload.rows.reduce((count, row) => count + (Array.isArray(row) ? row.length : 0), 0);
@@ -35,7 +35,7 @@ function getNativePort() {
   if (nativePort) return nativePort;
   nativePort = chrome.runtime.connectNative(NATIVE_HOST);
   nativePort.onMessage.addListener(response => {
-    if (response?.ok) setStatus("connected", "Snapshot received locally");
+    if (response?.ok) setStatus("connected", response.quotes ? "Visible Atlas quotes received locally" : "Visible Atlas positions received locally");
     else setStatus("error", response?.error || "Local host rejected snapshot");
   });
   nativePort.onDisconnect.addListener(() => {
@@ -52,10 +52,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const tab = await chrome.tabs.get(message.tabId);
       const url = new URL(tab.url || "");
       if (url.origin !== ATLAS_ORIGIN) throw new Error("Open an Atlas dashboard tab first");
+      setStatus("connecting", "Waiting for a visible Atlas positions table or watchlist module");
       getNativePort();
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
       await chrome.tabs.sendMessage(tab.id, { type: "atlas:begin-capture" });
-      setStatus("connecting", "Waiting for a visible positions table");
       sendResponse({ ok: true });
     })().catch(error => {
       disconnectNative();
@@ -103,7 +103,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let senderOrigin = "";
     try { senderOrigin = new URL(sender.url || "").origin; } catch {}
     if (senderOrigin === ATLAS_ORIGIN && message.status === "no-table") {
-      setStatus("no-table", "Open the visible Atlas positions table");
+      setStatus("no-table", "Open visible Atlas positions or add instruments to its watchlist module");
     }
     return false;
   }

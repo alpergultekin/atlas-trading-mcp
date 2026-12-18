@@ -5,9 +5,9 @@ Bu paket bir masaüstü kurulum dosyası değildir. macOS üzerinde Node.js ve C
 ## Neler çalışıyor
 
 - Dashboard, kullanıcının bilgisayarında `127.0.0.1` üzerinde açılır.
-- Chrome eklentisi, Atlas sekmesinde kullanıcı Bağlan'a bastıktan sonra görünür pozisyon tablosunu yerel uygulamaya aktarır.
+- Chrome eklentisi, Atlas sekmesinde kullanıcı Bağlan'a bastıktan sonra görünür pozisyon tablosunu ve desteklenen takip listesi kotasyon tablosunu yerel uygulamaya aktarır.
 - Takip listesine ABD veya BIST piyasasından hisse, ETF ya da diğer semboller eklenebilir. Liste seçili tarayıcıda saklanır.
-- Varlık eklemek emir göndermez. Bu sürüm takip listesi sembollerinin kotasyonunu almaz.
+- Uygulamanın yerel takip listesine sembol eklemek Atlas hesabınıza sembol eklemez ve emir göndermez. Kotasyon ancak seçili sembol Atlas'ta görünür takip listesinde bulunduğunda yakalanır.
 - Gerçek alım, satım veya emir iptali yoktur. Otomatik canlı işlem özelliği henüz uygulanmadı.
 
 ## Geliştirme ortamında çalıştırma
@@ -35,12 +35,12 @@ Sunucuyu terminal penceresinde çalışır durumda bırakın. Durdurmak için `C
 6. Chrome'u tamamen kapatıp yeniden açın.
 7. `https://atlas.getmidas.com` adresini açın ve Atlas'ta portföy pozisyonlarının görünür olduğu sayfaya gidin.
 8. Atlas Connect simgesini açıp **Bu Atlas sekmesine bağlan** düğmesine basın.
-9. Dashboard'da son tablo okuma zamanını ve yakalanan pozisyonları kontrol edin. Kaynak piyasa zaman damgası bu sürümde alınmadığı için bu zamanı borsa kotasyon zamanı olarak yorumlamayın.
+9. Dashboard'da son tablo okuma zamanını, pozisyonları ve Atlas'ta görünür olan kotasyonları kontrol edin. Kaynak piyasa zaman damgası bu sürümde alınmadığı için bu zamanı borsa kotasyon zamanı olarak yorumlamayın.
 10. İşiniz bittiğinde Atlas Connect penceresindeki **Bağlantıyı durdur** düğmesine basın.
 
 ## Yeni hisse veya ETF ekleme
 
-Takip listesi formunda sembolü yazın, varlık türünü ve piyasayı seçin, ardından **Ekle** düğmesine basın. Sembol yazım biçimi denetlenir ve aynı piyasa içindeki tekrarlar engellenir. Kod henüz sembolün Atlas'ta işlem gördüğünü doğrulamaz. Kaydedilen takip listesi yerel tarayıcı verisidir. Atlas'tan sadece pozisyon tablosu okunduğu için listede olup portföyde bulunmayan sembollerin fiyatı gösterilmez.
+Takip listesi formunda sembolü yazın, varlık türünü ve piyasayı seçin, ardından **Ekle** düğmesine basın. Sembol yazım biçimi denetlenir ve aynı piyasa içindeki tekrarlar engellenir. Kod henüz sembolün Atlas'ta işlem gördüğünü doğrulamaz. Kaydedilen takip listesi yerel tarayıcı verisidir. Atlas köprüsü bu sembolü Atlas'a eklemez. Fiyat, yalnızca sembol Atlas'taki görünür takip listesinde yer alırsa ve desteklenen tablo biçiminde gösterilirse alınır.
 
 ## Verinin saklandığı yer
 

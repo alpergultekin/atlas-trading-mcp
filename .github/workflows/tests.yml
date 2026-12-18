@@ -13,3 +13,4 @@ jobs:
         with:
           node-version: 22
       - run: npm run verify
+      - run: python -m py_compile apps/mcp-server/server.py
