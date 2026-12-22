@@ -10,9 +10,13 @@ const candidates = [
   "apps/native-host/host.mjs",
   "apps/core/local-server.mjs",
   "apps/dashboard/app.js",
+  "apps/dashboard/daily-swing-ui.js",
+  "apps/dashboard/notifications.mjs",
   "apps/dashboard/watchlist.mjs",
   "apps/dashboard/styles.css",
   "packages/core/atlas-parser.mjs",
+  "packages/core/atlas-quote-parser.mjs",
+  "packages/core/multi-asset-orb-paper.mjs",
   "packages/core/snapshot-status.mjs"
 ];
 const failures = [];

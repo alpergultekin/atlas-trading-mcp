@@ -20,6 +20,7 @@
           <a class="nav-item" href="#watchlist" data-view="watchlist"><span>☆</span> Takip Listeleri</a>
           <a class="nav-item" href="#scanner" data-view="scanner"><span>⌕</span> Fırsat Tarayıcı</a>
           <a class="nav-item" href="#council" data-view="council"><span>✳</span> AI Council</a>
+          <a class="nav-item" href="#daily-swing"><span>∿</span> Daily Swing</a>
           <a class="nav-item" href="#paper" data-view="paper"><span>▱</span> Paper Trading</a>
         </nav>
         <div class="sidebar-bottom">
@@ -32,7 +33,7 @@
       <main class="main-content">
         <header class="topbar">
           <div class="breadcrumbs"><span>Workspace</span><b>/</b><strong id="crumb-current">Genel Bakış</strong></div>
-          <div class="top-actions"><span class="mode-pill"><i></i> Paper mode</span><button class="icon-button" aria-label="Bildirimler">♧</button><button class="help-button">Yardım</button></div>
+          <div class="top-actions"><span class="mode-pill"><i></i><span id="mode-pill-label">Analiz</span></span><button class="icon-button" aria-label="Bildirimler">♧</button><button class="help-button">Yardım</button></div>
         </header>
 
         <section class="page-head">
@@ -53,10 +54,10 @@
 
         <section class="content-grid">
           <article class="panel portfolio-panel" id="portfolio-panel">
-            <div class="panel-head"><div><h2>Portföy görünümü</h2><p>Atlas'tan alınan son görünür pozisyonlar</p></div><button class="text-button" data-view-link="portfolio">Tümünü gör <span>→</span></button></div>
+            <div class="panel-head"><div><h2>Portföy görünümü</h2><p>İlk 12 yakalanan satırın dağılımı</p></div><button class="text-button" data-view-link="portfolio">Tümünü gör <span>→</span></button></div>
             <div class="chart-topline"><div><strong id="chart-total">—</strong><span>Listelenen pozisyonların toplamı</span></div><div class="chart-period"><button class="selected">1G</button><button disabled>1H</button><button disabled>1A</button><button disabled>1Y</button></div></div>
             <div class="chart-empty" id="chart-empty"><div class="chart-empty-icon">⌁</div><strong>Henüz Atlas verisi alınmadı</strong><span>Bağlandıktan sonra görünür pozisyon dağılımı burada gösterilir.</span><button id="demo-button" class="text-button">Demo veriyi göster</button></div>
-            <div class="chart-wrap hidden" id="chart-wrap"><svg id="portfolio-chart" viewBox="0 0 760 230" preserveAspectRatio="none" role="img" aria-label="Pozisyon değeri çubuk grafiği"></svg><div class="chart-legend"><span><i></i> Pozisyon değeri</span><span id="chart-source">Atlas · görünür tablo</span></div></div>
+            <div class="chart-wrap hidden" id="chart-wrap"><svg id="portfolio-chart" viewBox="0 0 760 230" preserveAspectRatio="none" role="img" aria-label="Pozisyon değeri çubuk grafiği"></svg><div class="chart-legend"><span><i></i> İlk 12 pozisyon değeri</span><span id="chart-source">Atlas · görünür tablo</span></div></div>
           </article>
           <article class="panel watchlist-panel">
             <div class="panel-head"><div><h2>Takip listen</h2><p>Kendi sembollerini ekleyebilirsin</p></div><button class="square-button" id="add-symbol-open" aria-label="Sembol ekle">＋</button></div>
@@ -68,22 +69,162 @@
 
         <section class="content-grid lower-grid">
           <article class="panel positions-panel" id="positions-panel">
-            <div class="panel-head"><div><h2>Görünür pozisyonlar</h2><p id="positions-caption">Atlas tablo yakalaması bekleniyor</p></div><span class="live-badge" id="snapshot-badge"><i></i> Bağlantı yok</span></div>
+            <div class="panel-head"><div><h2>Atlas'tan yakalanan pozisyonlar</h2><p id="positions-caption">Atlas tablo yakalaması bekleniyor</p></div><span class="live-badge" id="snapshot-badge"><i></i> Bağlantı yok</span></div>
             <div class="table-wrap"><table><thead><tr><th>SEMBOL</th><th>FİYAT</th><th>MIKTAR</th><th>POZİSYON</th><th>GÜNLÜK</th><th></th></tr></thead><tbody id="positions-body"><tr class="empty-row"><td colspan="6">Atlas'a bağlandığında görünür pozisyonlar burada listelenecek.</td></tr></tbody></table></div>
+            <p class="paper-disclaimer">Burada yakalanan tüm satırlar gösterilir. Atlas sanal kaydırma kullanıyorsa henüz sayfaya yüklenmemiş satırlar Bridge tarafından okunamaz. Sayım, Atlas'a yüklenmiş satır sayısıdır.</p>
           </article>
           <article class="panel operations-panel">
             <div class="panel-head"><div><h2>Kontrol merkezi</h2><p>Modlar ve bağlantı güvenliği</p></div><span class="shield">♢</span></div>
             <div class="control-row"><span class="control-icon">◉</span><div><strong>Atlas Bridge</strong><small id="bridge-control-state">Bağlantı kapalı</small></div><span class="tag neutral" id="bridge-tag">Bekliyor</span></div>
-            <div class="control-row"><span class="control-icon">▱</span><div><strong>Paper trading</strong><small>V1'de emir simülasyonu kapalı</small></div><span class="toggle disabled" aria-label="Paper trading kapalı"><i></i></span></div>
+            <div class="control-row"><span class="control-icon">▱</span><div><strong>Paper trading</strong><small id="paper-status">Yerel simülasyon hazır</small></div><span class="tag neutral" id="paper-tag">Kapalı</span></div>
             <div class="control-row"><span class="control-icon">⌁</span><div><strong>Canlı emir yürütme</strong><small>Aracı kurum API'si bağlanmadı</small></div><span class="tag locked">Kapalı</span></div>
-            <div class="risk-note"><span>✓</span><p><strong>Güvenlik sınırı</strong> Bu sürüm sadece görünür portföy verisini okur. Alım, satım ve emir iptali aracı yoktur.</p></div>
+            <div class="risk-note"><span>✓</span><p><strong>Güvenlik sınırı</strong> Paper işlemler yerel simülasyondur. Canlı emir için aracı kurum adaptörü yoktur.</p></div>
           </article>
         </section>
 
-        <footer><span>Atlas Trading MCP <b>v0.2.0</b></span><span>Bağımsız yerel prototip <i>·</i> Midas tarafından onaylanmamıştır</span><a href="https://github.com/alpergultekin/atlas-trading-mcp" target="_blank" rel="noopener noreferrer">Açık kaynak</a></footer>
+        <section class="panel research-panel" id="daily-swing">
+          <div class="research-heading"><div><div class="eyebrow">SEANS ARAŞTIRMASI</div><h2>Daily Swing</h2><p>Son altı tamamlanmış mum, trend gücü ve seans seviyeleri.</p></div><span class="tag neutral">Emir yok</span></div>
+          <form id="daily-form" class="research-schedule">
+            <label>Sembol <input id="daily-symbol" value="SOXL" maxlength="12" required></label>
+            <label>Mum aralığı <select id="daily-interval"><option value="15">15 dakika</option><option value="60" selected>1 saat</option></select></label>
+            <button class="button primary" type="submit">6 mumu incele</button>
+            <label><input id="daily-enabled" type="checkbox"> Otomatik izle</label>
+            <button class="button secondary" id="daily-save" type="button">İzlemeyi kaydet</button>
+          </form>
+          <p class="field-hint">Normal seansın tamamlanan mumları kullanılır. 1 saatlik aralıkta son 30 dakikalık eksik mum dışarıda kalır. İzleme sunucu açıkken çalışır.</p>
+          <p class="field-hint" id="daily-status" role="status"></p><div id="daily-result"></div>
+          <div class="research-divider"></div>
+          <div class="research-heading"><div><h2>Strateji karşılaştırması ve paper</h2><p>Beş yöntemi geçmiş 15 dakikalık mumlarda ayrı sanal hesaplarla karşılaştır.</p></div><span class="tag locked">Canlı emir kapalı</span></div>
+          <form id="strategy-form" class="research-schedule">
+            <label>Sembol <input id="strategy-symbol" value="SOXL" maxlength="12" required></label>
+            <label>Paper yöntemi <select id="strategy-method"><option value="vwap">VWAP dönüşü</option><option value="orb">ORB geri test</option><option value="sweep">Likidite süpürme</option><option value="rsi-bb">RSI / Bollinger</option><option value="grid">Sınırlı grid</option></select></label>
+            <label>Komisyon (bps) <input id="strategy-fee" type="number" min="0" max="100" step="0.1" value="2" required></label>
+            <label>Kayma (bps) <input id="strategy-slip" type="number" min="0" max="100" step="0.1" value="5" required></label>
+            <button class="button primary" type="submit">5 yöntemi karşılaştır</button>
+            <label><input id="strategy-enabled" type="checkbox"> Otomatik paper</label>
+            <button class="button secondary" id="strategy-save" type="button">Paper ayarını kaydet</button>
+          </form>
+          <p class="field-hint" id="strategy-risk"></p>
+          <p class="field-hint" id="strategy-status" role="status"></p><div id="strategy-result"></div>
+          <div class="research-box">
+            <h3>SOXL · Atlas canlı paper</h3>
+            <p>Atlas’ın görünür 5 dk grafiğinden normal seans ORB/VWAP ve seans dışı kırılım/ortalama dönüşü izlenir. Seans dışı aralık ilk gözlenen 15 dk üzerinden hesaplanır.</p>
+            <p>Grafik zamanı doğrulanamaz. Mumlar yerel yakalama zamanına göre gruplanır. Seans dışı kayma varsayımı işlem başına 25 bps. Gerçek emir gönderilmez.</p>
+            <div class="research-schedule"><button type="button" class="button primary" id="atlas-paper-start">Atlas paper başlat</button><button type="button" class="button secondary" id="atlas-paper-stop" disabled>İzlemeyi durdur</button></div>
+            <p id="atlas-paper-status" role="status">Durum yükleniyor.</p>
+            <div id="atlas-paper-result"></div>
+          </div>
+          <div class="research-box" id="multi-asset-paper-panel">
+            <h3>Çoklu sembol · Atlas ORB paper</h3>
+            <p>Atlas ekranında o anda görünür olan ABD/USD sembolleri arasından fiyat-temelli 15 dk açılış aralığı kırılımı, geri test ve momentum izlenir. Tek ortak paper hesabı, en fazla bir açık pozisyon ve dashboard’daki sermaye, emir ve günlük zarar sınırları kullanılır.</p>
+            <p>Bu akış görünür fiyat örneklerini kullanır. Hacim teyidi yoktur ve örnekler borsa zaman damgası taşımaz. Gerçek emir gönderilmez.</p>
+            <div class="research-schedule"><button type="button" class="button primary" id="multi-asset-paper-start">Çoklu paper başlat</button><button type="button" class="button secondary" id="multi-asset-paper-stop" disabled>İzlemeyi durdur</button></div>
+            <p id="multi-asset-paper-status" role="status">Durum yükleniyor.</p>
+            <div id="multi-asset-paper-summary"></div>
+          </div>
+          <div class="research-box">
+            <h3>SOXL · 5 dk gün içi paper</h3>
+            <p>15 dk açılış aralığı geri testi ve VWAP dönüşü bağımsız sanal hesaplarda izlenir. Yalnızca normal seans kullanılır.</p>
+            <div class="research-schedule"><button type="button" class="button primary" id="intra-start">5 dk paper başlat</button><button type="button" class="button secondary" id="intra-stop" disabled>İzlemeyi durdur</button></div>
+            <p id="intra-status" role="status">Durum yükleniyor.</p>
+            <div id="intra-result"></div>
+          </div>
+          <div class="research-box" id="parallel-panel">
+            <h3>SOXL · ORB ve VWAP paralel paper</h3>
+            <div class="research-box">
+              <h3>SOXL · Seans öncesi gözlem</h3>
+              <p>Bu gözlem normal seans paper işlemlerinden ayrıdır. Seans öncesi emir simüle edilmez.</p>
+              <button type="button" class="button secondary" id="premarket-check">Son veriyi kontrol et</button>
+              <p id="premarket-status" role="status">Kontrol bekleniyor.</p>
+              <div id="premarket-result"></div>
+            </div>
+            <p>İki bağımsız sanal hesap aynı tamamlanan 15 dk mumları kullanır. Başlangıçta dashboard risk sınırları ve yukarıdaki maliyetler kaydedilir.</p>
+            <div class="research-schedule"><button type="button" class="button primary" id="parallel-start">Paralel paper başlat</button><button type="button" class="button secondary" id="parallel-stop" disabled>İzlemeyi durdur</button></div>
+            <p id="parallel-status" role="status">Durum yükleniyor.</p>
+            <div id="parallel-result"></div>
+          </div>
+          <details class="research-box"><summary>Yöntemlerin kuralları ve riskleri</summary>
+            <p>VWAP alt bandından dönüş ortalamaya dönüşü arar. Trend günlerinde ters yönde kalabilir.</p>
+            <p>ORB ilk 30 dakikanın üst sınırını kırıp geri test eden kapanışı arar. Sahte kırılım riski vardır.</p>
+            <p>Süpürme önceki seans dibinin altından kapanışla dönüşü arar. Gerçek stop emirlerinin varlığını ölçmez.</p>
+            <p>RSI ve Bollinger alt bandına temas sonrası yükseliş mumu aranır. Güçlü düşüşte erken kalabilir.</p>
+            <p>Grid en fazla üç kademe kullanır. Tek yönlü düşüşte zarar büyüyebilir. Her kademede toplam sermaye sınırı uygulanır.</p>
+            <p>Yalnızca uzun pozisyonlar simüle edilir. Sinyal kapanışta, varsayımsal işlem sonraki mum açılışında değerlendirilir. Aynı mumda stop ve hedef görülürse stop önce kabul edilir.</p>
+          </details>
+        </section>
+        <section class="panel research-panel" id="research-panel" aria-labelledby="research-title">
+          <div class="research-heading"><div><div class="eyebrow">AI COUNCIL · SWING ARAŞTIRMASI</div><h2 id="research-title">İstenen sembolü incele</h2><p>Tek sembol için teknik seviyeler, hacim ve model görüşleri.</p></div><span class="tag neutral">Yalnızca analiz</span></div>
+          <form id="research-form" class="research-form"><label for="research-symbol">ABD sembolü</label><div><input id="research-symbol" value="SOXL" maxlength="12" required autocomplete="off" spellcheck="false"><button class="button primary" type="submit">Sembolü incele</button></div></form>
+          <p id="research-message" class="field-hint" role="status"></p>
+          <div id="research-detail" class="research-detail" aria-live="polite"><p class="field-hint">Analiz için bir sembol gir.</p></div>
+          <div class="research-divider"></div>
+          <div class="research-heading"><div><h2>Portföy değerlendirmesi</h2><p>Atlas’ta yakalanan ABD pozisyonlarını sırayla inceler. Emir oluşturmaz.</p></div></div>
+          <form id="research-schedule" class="research-schedule"><label><input type="checkbox" id="research-enabled"> Otomatik değerlendirme</label><label for="research-frequency">Seans başına</label><select id="research-frequency"><option value="1">1 kez</option><option value="2">2 kez</option></select><button class="button secondary" type="submit">Zamanlamayı kaydet</button><button class="button secondary" type="button" id="research-run-portfolio">Şimdi değerlendir</button></form>
+          <p class="field-hint">ABD Doğu saatiyle 10.15 ve ikinci çalışma açıksa 15.30. Kısa seanslarda 12.30. Yerel sunucunun açık olması gerekir.</p>
+          <p id="research-portfolio-status" class="field-hint" role="status"></p>
+          <div class="table-wrap research-table"><table><thead><tr><th>Sembol</th><th>Fiyat</th><th>Trend</th><th>Hacim farkı</th><th>Destek</th><th>Direnç</th><th>Konsey</th><th>Detay</th></tr></thead><tbody id="research-portfolio-body"><tr><td colspan="8">Henüz rapor yok.</td></tr></tbody></table></div>
+        </section>
+        <section class="panel council-panel" id="council-panel" aria-labelledby="council-title">
+          <div class="panel-head"><div><h2 id="council-title">Yerel kontrol özeti</h2><p>Veri güncelliği ve portföy kontrolleri.</p></div></div>
+          <p class="field-hint" id="council-captured-at">Atlas verisi henüz alınmadı</p>
+          <div class="council-grid" id="council-results" aria-live="polite"></div>
+          <article class="strategy-proposal" aria-labelledby="strategy-title"><div><span class="tag locked" id="strategy-state">Henüz uygulanmadı</span><h3 id="strategy-title">SOXL bekleme planı · yalnızca Paper Trading</h3><p id="strategy-entry">Plan oluşturuluyor.</p><p id="strategy-risk"></p><p id="strategy-rationale"></p></div><button class="button secondary" id="apply-strategy">Paper planını uygula</button></article>
+          <p class="paper-disclaimer">Model görüşleri yukarıdaki swing araştırmasında yer alır. Yerel kontroller gelecek fiyatı garanti etmez.</p>
+        </section>
+
+        <section class="panel paper-panel" id="paper-panel" aria-labelledby="paper-title">
+          <div class="panel-head"><div><h2 id="paper-title">İşlem modları ve risk sınırları</h2><p>Seçimler bu tarayıcıda yerel olarak saklanır. Canlı emir yürütme bu prototipte kullanılamaz.</p></div><span class="tag locked">Canlı emir kapalı</span></div>
+          <section class="trade-alert-center" aria-labelledby="trade-alert-heading">
+            <div class="trade-alert-heading"><div><h3 id="trade-alert-heading">İşlem gözetimi ve uyarılar</h3><p>Paper işlemleri ve stop/hedefe yaklaşma uyarıları. Broker bağlantısı olmadığı için Midas gerçek emirleri ve gerçekleşmeler burada izlenemez.</p></div><button class="button secondary" id="enable-trade-notifications" type="button">Tarayıcı bildirimlerini aç</button></div>
+            <p class="field-hint" id="trade-alert-permission" aria-live="polite">Dashboard açıkken paper sinyalleri ve risk seviyeleri izlenir.</p>
+            <div id="trade-alert-list" aria-live="polite" aria-relevant="additions"><p class="field-hint">Henüz işlem uyarısı yok.</p></div>
+          </section>
+          <div class="paper-grid">
+            <div class="paper-settings">
+              <label for="trading-mode">Çalışma modu</label>
+              <select id="trading-mode">
+                <option value="analysis">1 · Analiz — veri oku, emir yok</option>
+                <option value="paper">2 · Paper trading — sanal emir</option>
+                <option value="assisted">3 · Destekli — taslak, sonra onay</option>
+                <option value="live">4 · Otonom canlı — entegrasyon gerekli</option>
+              </select>
+              <p class="field-hint" id="mode-description" aria-live="polite"></p>
+              <div class="risk-fields">
+                <label>Sanal sermaye (USD)<input id="risk-capital" type="number" min="1" step="1" inputmode="decimal"></label>
+                <label>Emir üst sınırı (USD)<input id="risk-order-limit" type="number" min="1" step="1" inputmode="decimal"></label>
+                <label>Günlük azami zarar (%)<input id="risk-daily-loss" type="number" min="0.1" max="100" step="0.1" inputmode="decimal"></label>
+                <label>İşlem stop eşiği (%)<input id="risk-stop-loss" type="number" min="0.1" max="100" step="0.1" inputmode="decimal"></label>
+              </div>
+              <button class="button secondary" id="save-risk">Risk ayarlarını kaydet</button>
+              <p class="field-hint" id="risk-summary"></p>
+            </div>
+            <form class="paper-order" id="paper-order-form">
+              <h3>Sanal emir</h3>
+              <p>Yalnızca Atlas ekranında görünür ve güncel USD fiyatı bulunan sembollerle çalışır.</p>
+              <label for="paper-symbol">Sembol</label><select id="paper-symbol" required></select>
+              <label for="paper-side">Yön</label><select id="paper-side"><option value="buy">Al (sanal)</option><option value="sell">Sat (sanal)</option></select>
+              <label for="paper-quantity">Adet</label><input id="paper-quantity" type="number" min="0.00000001" step="any" required>
+              <div class="quote-preview" id="paper-quote">Güncel görünür Atlas fiyatı bekleniyor.</div>
+              <button class="button primary" id="paper-submit" type="submit">Sanal emri uygula</button>
+              <div class="draft-actions hidden" id="assisted-actions"><button class="button secondary" id="draft-button" type="button">Plan taslağı oluştur</button><button class="button primary hidden" id="approve-draft" type="button">Sanal planı onayla</button></div>
+              <p class="field-hint" id="paper-message" aria-live="polite"></p>
+            </form>
+          </div>
+          <div class="paper-account"><span>Sanal nakit <strong id="paper-cash">$100.00</strong></span><span>Gerçekleşen günlük zarar <strong id="paper-daily-loss">$0.00</strong></span><span>Açık sanal pozisyon <strong id="paper-position-count">0</strong></span><button class="text-button" id="reset-paper" type="button">Sanal hesabı sıfırla</button></div>
+          <div class="table-wrap"><table><thead><tr><th>ZAMAN</th><th>SEMBOL</th><th>YÖN</th><th>MIKTAR</th><th>FİYAT</th><th>DURUM</th></tr></thead><tbody id="paper-trades"><tr class="empty-row"><td colspan="6">Henüz sanal işlem yok.</td></tr></tbody></table></div>
+          <p class="paper-disclaimer">Sanal işlem simülasyonu. Fiyat Atlas ekranından okunur ve gecikebilir. Stop eşiği boşluklu fiyat hareketlerinde belirtilen zararı garanti etmez. Bu mod gerçek emir göndermez.</p>
+          <article class="live-gate" aria-labelledby="live-title">
+            <div><h3 id="live-title">Gerçek Trading · kilitli seçenek</h3><p>Dördüncü mod arayüzde görünür. Bu yerel sürümde aracı kurum API adaptörü, emir önizleme ve canlı risk kontrolleri bulunmadığından etkinleştirilemez.</p></div>
+            <button class="button secondary" type="button" disabled>Canlı emir yürütme kullanılamıyor</button>
+          </article>
+        </section>
+
+        <footer><span>Atlas Trading MCP <b>v0.2.7</b></span><span>Bağımsız yerel prototip <i>·</i> Midas tarafından onaylanmamıştır</span><a href="https://github.com/alpergultekin/atlas-trading-mcp" target="_blank" rel="noopener noreferrer">Açık kaynak</a></footer>
       </main>
     </div>
     <div class="toast" id="toast" role="status"></div>
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/research-ui.js"></script>
+    <script type="module" src="/daily-swing-ui.js"></script>
   </body>
 </html>

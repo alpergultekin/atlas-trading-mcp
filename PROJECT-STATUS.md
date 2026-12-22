@@ -1,41 +1,29 @@
 # Project status — 2026-12-18
 
-## Implemented in v0.2.0
+## Implemented in v0.2.7
 
-- Local dark-mode dashboard with a synthetic demo view, editable local watchlist, snapshot status, and position table.
-- Watchlist entries now store symbol, instrument type, and market. Existing string-only watchlists are migrated locally.
-- Watchlist validation and duplicate handling are tested. The UI identifies whether a symbol appears in the last captured portfolio snapshot.
-- A user-visible Atlas watchlist quote parser now accepts only symbol and price columns, with optional market, currency, and change fields. Portfolio columns are rejected.
-- Atlas portfolio and quote snapshots are validated and saved into separate user-only files. Quotes are exposed on a separate loopback API route and MCP tool.
-- The dashboard can display Atlas-visible quote rows with local capture age and stale-state labeling. Local app watchlist entries remain separate from Atlas's own list.
-- Chrome Manifest V3 extension source, with user-triggered capture on an Atlas tab.
-- Semantic table/ARIA grid reader, a custom rendered-grid adapter for the current Atlas positions layout, and an accessible-row reader for the observed watchlist quote layout.
-- Native Messaging host, bounded JSON framing, per-user installer for macOS/Linux, schema validation, and restrictive local snapshot file permissions.
-- Optional Python MCP server with read-only connection, portfolio, and watchlist quote tools.
-- Portfolio and quote parsers, paper-order risk checks, source documentation, and GitHub Actions test workflow.
+- User-started Chrome extension reads rendered Atlas portfolio and supported visible quote rows, then forwards separate validated snapshots through a per-user Native Messaging host.
+- Local dashboard displays every position row in the latest received snapshot. Portfolio chart intentionally displays the first 12 rows.
+- Virtualized Atlas tables can expose only rows currently loaded in the page. The snapshot count reports captured page rows and does not claim that unloaded Atlas rows were captured.
+- Dashboard offers four selectable modes. Analysis, Paper Trading, Assisted, and Autonomous Live. Live mode remains locked because the project has no authorized broker order adapter.
+- Paper account offers configurable virtual capital, order value limit, daily loss percent, and per-position stop threshold. The ledger and controls are local to the browser.
+- Assisted mode creates a draft and needs a separate user approval before applying a simulated order. Paper buys and sells use a fresh visible Atlas USD quote. Stop thresholds are simulated and cannot guarantee an execution price.
+- AI Council navigation now opens a four-lens local rules preview covering portfolio capture, concentration, quote freshness, and execution safety. It sends no data to external providers and does not call an LLM.
+- Council can apply a local SOXL wait plan to Paper Trading. It never opens a position automatically and remains no-entry without fresh SOXL quotes and usable trend history.
+- Optional MCP server exposes read-only connection, portfolio, and visible quote tools.
 
-## Verification completed
+## Verification
 
-- `npm run verify`: 37 tests passed, 0 failed.
-- Node syntax checks: passed for the extension, core, and host.
-- Python syntax compilation: passed for the MCP adapter.
-- Extension manifest JSON validation: passed.
-- Native Messaging handshake: passed with a synthetic Chrome extension origin.
-- Local server smoke test: passed with a synthetic snapshot.
-- Static security checks: passed. This does not constitute an independent security audit.
-- Public source repository created under `alpergultekin` at https://github.com/alpergultekin/atlas-trading-mcp.
-- Synthetic quote parser, separate native-host storage, and local API integration tests pass.
-- Synthetic content-script test confirms the accessible-row quote adapter only captures rows inside the watchlist module.
-- MCP stdio smoke test passed with the installed official SDK 1.29 compatibility path. The declared SDK 2.x runtime path still needs a 2.x environment test.
+- `npm run verify` includes parser, snapshot, native host, paper trading, and local council tests.
+- Live portfolio and a visible Atlas watchlist quote have been received by the local API. Atlas source market timestamps remain unavailable.
+- Live order execution has not been implemented or enabled. No real orders were placed.
+- Static security checks pass, but this is not an independent security audit.
 
 ## Still pending
 
-- Load the unpacked extension into the user's Chrome and register the native host on the user's Mac.
-- The extension is not installed and has not captured live Atlas quotes. The visible watchlist row structure and `Son fiyat` label were inspected, but first-cell symbol extraction and extension-to-host capture remain unverified end-to-end.
-- No instrument was added to the user's Atlas list. The available market/exchange field and refresh cadence remain unknown.
-- The bridge checks the visible DOM every 10 seconds while active. This is a local read interval, not an Atlas or exchange quote update guarantee.
-- Confirm Midas terms and permitted programmatic use for external display or automation.
-- Obtain an exchange/source timestamp. `capturedAt` currently means the time the browser DOM was read, not the time the market data was generated.
-- Run the optional MCP adapter with the declared official SDK 2.x version and verify registration using MCP Inspector or a 2.x client.
+- Determine whether Atlas has loaded every row in the account when using a virtualized view. This bridge reads visible, rendered page data only.
+- Add LLM provider adapters only after choosing a provider and approving any external transfer of portfolio data.
+- Add a broker order adapter only for an authorized, documented API with order preview, firm risk checks, an emergency stop, and an explicit live enable workflow.
+- Confirm the permitted use of captured Atlas data for external display or automation.
+- Verify MCP server operation against the declared official SDK 2.x runtime.
 - Build a signed desktop installer. The current dashboard is a local web app, not a `.dmg` or `.exe`.
-- Implement LLM provider adapters, full paper-trading automation, and any authorized real-order adapter.

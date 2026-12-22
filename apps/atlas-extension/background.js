@@ -8,6 +8,15 @@ function setStatus(status, detail = "") {
 }
 
 function validatePayload(payload) {
+  if(payload?.schema==="atlas.visible-chart.v1"){
+    const keys=["schema","pageOrigin","capturedAt","symbol","interval","currency","price","open","high","low","close","volume"];
+    if(Object.keys(payload).sort().join(",")!==keys.sort().join(",")||payload.pageOrigin!==ATLAS_ORIGIN||
+      !/^[A-Z][A-Z0-9.-]{0,11}$/.test(payload.symbol||"")||payload.interval!=="5m"||payload.currency!=="USD"||
+      !Number.isFinite(Date.parse(payload.capturedAt))||
+      ["price","open","high","low","close","volume"].some(k=>typeof payload[k]!=="string"||payload[k].length>64))
+      return "Invalid visible chart";
+    return null;
+  }
   if (!payload || !["atlas.visible-table.v1", "atlas.visible-quotes.v1"].includes(payload.schema)) return "Unsupported snapshot schema";
   const expectedKeys = ["schema", "pageOrigin", "capturedAt", "headers", "rows"];
   if (Object.keys(payload).sort().join(",") !== expectedKeys.sort().join(",")) return "Unexpected snapshot fields";
@@ -35,7 +44,7 @@ function getNativePort() {
   if (nativePort) return nativePort;
   nativePort = chrome.runtime.connectNative(NATIVE_HOST);
   nativePort.onMessage.addListener(response => {
-    if (response?.ok) setStatus("connected", response.quotes ? "Visible Atlas quotes received locally" : "Visible Atlas positions received locally");
+    if (response?.ok) setStatus("connected", response.chart ? "Visible Atlas chart received locally" : response.quotes ? "Visible Atlas quotes received locally" : "Visible Atlas positions received locally");
     else setStatus("error", response?.error || "Local host rejected snapshot");
   });
   nativePort.onDisconnect.addListener(() => {

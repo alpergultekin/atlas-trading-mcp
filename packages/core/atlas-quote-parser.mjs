@@ -9,6 +9,13 @@ const HEADER_ALIASES = {
   currency: ["para birimi", "currency"],
   change: ["degisim", "gunluk degisim", "daily change", "day change", "change", "degisim yuzdesi", "daily change percent"]
 };
+const PERIOD_HEADER_ALIASES = {
+  "1D": ["1d", "1g", "gunluk", "daily"],
+  "1W": ["1w", "1h", "haftalik", "weekly"],
+  "1M": ["1m", "1a", "aylik", "monthly"],
+  "3M": ["3m", "3a", "3 aylik", "quarterly"],
+  "1Y": ["1y", "yillik", "yearly", "annual"]
+};
 const FORBIDDEN_POSITION_HEADERS = ["adet", "miktar", "quantity", "shares", "pozisyon", "position", "market value", "ort maliyet", "average cost"];
 
 function normalizeHeader(value) {
@@ -57,6 +64,10 @@ export function parseAtlasVisibleQuotes(payload) {
     throw new Error("Portfolio columns are not valid in a quote table");
   }
   const indices = Object.fromEntries(Object.keys(HEADER_ALIASES).map(field => [field, headerIndex(payload.headers, field)]));
+  const periodIndices = Object.fromEntries(Object.entries(PERIOD_HEADER_ALIASES).map(([period, aliases]) => [period, payload.headers.findIndex(header => {
+    const normalized = normalizeHeader(header).replace(/^%\s*/, "");
+    return normalized.includes("%") || aliases.some(alias => normalized === alias || normalized.startsWith(`${alias} `));
+  })]));
   for (const required of ["symbol", "price"]) {
     if (indices[required] < 0) throw new Error(`Missing required quote column: ${required}`);
   }
@@ -77,22 +88,26 @@ export function parseAtlasVisibleQuotes(payload) {
       indices.currency >= 0 ? currencyFromText(row[indices.currency]) : null
     ].filter(Boolean);
     const currencies = new Set(currencyCandidates);
-    const key = `${market || "?"}:${symbol}`;
+    const resolvedMarket = market || (currencies.size === 1 && currencies.has("USD") ? "US" : null);
+    const key = `${resolvedMarket || "?"}:${symbol}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const returns = Object.fromEntries(Object.entries(periodIndices).map(([period, index]) => [period, index >= 0 ? parseLocaleNumber(row[index] || "") : null]));
+    if (returns["1D"] === null && indices.change >= 0 && changeUnit === "percent") returns["1D"] = parseLocaleNumber(row[indices.change] || "");
     quotes.push({
       symbol,
-      market,
+      market: resolvedMarket,
       price,
       currency: currencies.size === 1 ? [...currencies][0] : null,
       change: indices.change >= 0 ? parseLocaleNumber(row[indices.change] || "") : null,
-      changeUnit: indices.change >= 0 ? changeUnit : null
+      changeUnit: indices.change >= 0 ? changeUnit : null,
+      returns
     });
   }
   if (!quotes.length) throw new Error("No valid quotes found in visible watchlist table");
   return {
     schema: "atlas.quote-snapshot.v1",
-    source: "midas-atlas-visible-watchlist",
+    source: "midas-atlas-visible-quote-table",
     pageOrigin: `https://${HOST}`,
     capturedAt: new Date(Date.parse(payload.capturedAt)).toISOString(),
     receivedAt: new Date().toISOString(),

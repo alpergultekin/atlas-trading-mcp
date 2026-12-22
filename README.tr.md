@@ -2,7 +2,7 @@
 
 Midas Atlas'ta kullanıcıya görünen portföy ve takip listesi kotasyon verisini yerel olarak okumak, farklı LLM sağlayıcılarıyla piyasa araştırması yapmak ve stratejileri sanal işlemde denemek için açık kaynaklı bir proje.
 
-**Durum: erken prototip.** Kullanıcının başlattığı Chrome eklentisi Atlas'ta çizilmiş pozisyon grid'ini ve desteklenen görünür takip listesi kotasyon tablolarını okuyup ayrı doğrulanmış anlık görüntüleri yerel Native Messaging uygulamasına aktarır. Gizli uygulama durumuna, tarayıcı depolamasına veya ağ trafiğine erişmez. Kotasyon tablosu canlı Atlas modülünde henüz uçtan uca test edilmemiştir. Proje gerçek emir göndermez, değiştirmez veya iptal etmez. Midas'ın resmî API'si ve üçüncü taraf otomasyona izin verdiği doğrulanmamıştır.
+**Durum: erken prototip.** Kullanıcının başlattığı Chrome eklentisi Atlas'ta çizilmiş pozisyon grid'ini ve desteklenen görünür takip listesi kotasyon tablolarını okuyup ayrı doğrulanmış anlık görüntüleri yerel Native Messaging uygulamasına aktarır. Gizli uygulama durumuna, tarayıcı depolamasına veya ağ trafiğine erişmez. Canlı portföy ve görünür takip listesi fiyatının yerel API'ye aktarımı doğrulandı. Kaynak piyasa zaman damgası alınmıyor. v0.2.7 son Atlas snapshot'ındaki bütün satırları gösterir ve veri dışarı göndermeyen yerel Council önizlemesine SOXL Paper bekleme planı ekler. Paper Trading simülasyondur. Gerçek Trading seçeneği görünür, ancak yetkili aracı kurum emir adaptörü olmadığı için kilitlidir.
 
 Herkese açık kaynak kod deposu [github.com/alpergultekin/atlas-trading-mcp](https://github.com/alpergultekin/atlas-trading-mcp) adresindedir.
 
@@ -18,6 +18,11 @@ Herkese açık kaynak kod deposu [github.com/alpergultekin/atlas-trading-mcp](ht
 - ABD ve BIST değerleri tek para biriminde değilse dashboard toplam veya karşılaştırmalı grafik üretmez. Kaynak satırındaki para birimi belirsizse satırda `?` işareti görülür.
 - Bu prototipte LLM sağlayıcıları ve gerçek emir yürütme bağlantısı yoktur. MCP çıktısı, MCP istemcisi tarafından modele gönderilebilir. Gelecekteki entegrasyonları açmadan önce sağlayıcı gizlilik ayarlarını inceleyin.
 - Paper trading ile canlı emir yürütme ayrı kalmalıdır. Canlı işlem için izinli ve belgelenmiş aracı kurum arayüzü ve ayrıca etkinleştirilen bir işlem adaptörü gerekir.
+- Dashboard dört mod sunar. Analiz, Paper Trading, Destekli ve Otonom Canlı. Canlı mod seçilebilir ancak aracı kurum adaptörü olmadığı için emir girişi kilitli kalır.
+- Paper Trading başlangıçta $100 sanal sermaye kullanır. Sermaye, emir üst sınırı, günlük zarar yüzdesi ve pozisyon başına stop eşiği dashboard'dan değiştirilebilir ve tarayıcının yerel depolamasında tutulur. Destekli modda sanal emir taslağı ayrıca onaylanır.
+- Sanal stop eşiği görünür kotasyonla simüle edilir. Fiyat boşlukları, gecikme veya görünür kotasyonun kaybolması sonucu etkileyebilir. Simülatör aracı kuruma emir göndermez.
+- AI Council bölümü dört yerel kural kontrolü sunar. LLM çağrısı yapmaz ve portföy verisini dış sağlayıcıya göndermez.
+- SOXL bekleme planı Paper Trading'e uygulanabilir. Güncel SOXL kotasyonu veya kullanılabilir trend geçmişi yoksa giriş yapmaz. Planı uygulamak emir göndermez.
 
 ## Klasör yapısı
 
@@ -79,11 +84,11 @@ python apps/mcp-server/server.py
 
 ## Sınırlamalar
 
-- Atlas'ın görünür arayüz yapısı değişebilir. Pozisyon adaptörü incelenen sanal grid'i destekler. Kotasyon yakalama anlamsal tabloları, ARIA grid'lerini ve canlı takip listesi modülünde gözlemlenen erişilebilir fiyat satırlarını destekler. Eklentiden yerel uygulamaya uçtan uca yakalama henüz doğrulanmadı.
-- Prototip henüz Chrome'a yüklenmedi. Pozisyon grid'inin geometrisi ve takip satırlarının yapısı incelendi; pozisyon veya kotasyon değerleri saklanmadı. Canlı eklenti yakalaması doğrulanmadı. Gözlemlenen fiyat etiketi `Son fiyat`; kaynak zaman damgası ve güncelleme sıklığı bilinmiyor. Sürekli fiyat akışı, geçmiş mum verileri veya programatik veri kullanım hakları doğrulanmış değildir.
+- Atlas'ın görünür arayüz yapısı değişebilir. Pozisyon adaptörü incelenen sanal grid'i destekler. Kotasyon yakalama anlamsal tabloları, ARIA grid'lerini ve görünür takip listesi modülünde gözlemlenen erişilebilir fiyat satırlarını destekler. Adaptör, Atlas sembol ve fiyat hücrelerini ayrı sütunlarda gösterdiğinde görünür satır hizasına göre eşleştirir. Uçtan uca görünür fiyat aktarımı yerel API'ye doğrulandı.
+- Paketlenmemiş prototip Chrome'a yüklendi ve canlı portföy aktarımı yerel olarak doğrulandı. Gözlemlenen fiyat etiketi `Son fiyat`; kaynak zaman damgası ve güncelleme sıklığı bilinmiyor. Sürekli fiyat akışı, geçmiş mum verileri veya programatik veri kullanım hakları doğrulanmış değildir.
 - [Atlas'ın resmî ürün sayfası](https://www.getmidas.com/atlas/) Atlas kullanıcılarına canlı piyasa verisi sunduğunu belirtir. Bu prototipte belgelenmiş üçüncü taraf fiyat API'si veya değerleri dışarıda gösterme izni doğrulanmamıştır. Görünür fiyatın kaynağa ait zaman damgası da henüz alınmıyor.
 - Veri güncelliği son başarılı tablo yakalama zamanına göre hesaplanır. Bu, Atlas'ın borsadan gerçek zamanlı veri aldığına dair kanıt değildir.
-- Kimlik bilgisi, emir aracı, emir API'si veya LLM API anahtarı uygulanmadı.
+- Kimlik bilgisi, gerçek emir API adaptörü veya LLM API anahtarı uygulanmadı. Gerçek Trading modunun etkinleşmesi için yetkilendirilmiş broker API'si ve bağımsız yürütme güvenlik kontrolleri gerekir.
 - Yazılım henüz bağımsız denetimden geçmedi ve yatırım tavsiyesi değildir.
 
 ## Lisans

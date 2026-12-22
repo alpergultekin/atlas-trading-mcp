@@ -9,7 +9,7 @@
 - [x] Snapshot parser and risk-rule tests
 - [x] Inspect current Atlas positions grid structure and design a rendered-grid adapter
 - [x] Confirm the Atlas dashboard exposes a built-in watchlist module with visible instrument search
-- [ ] Install in Chrome and test against live Atlas DOM
+- [x] Install in Chrome and test against live Atlas DOM
 - [ ] Measure observed update cadence and stale-data behavior
 - [ ] Confirm Midas terms and data-use permissions
 
@@ -18,7 +18,7 @@
 - [x] Add user-editable watchlists, market/type fields, validation, and legacy migration
 - [ ] Verify visible quote columns, source timestamp, and update cadence in Atlas
 - [x] Add fail-closed parsing and separate storage/API/MCP exposure for visible Atlas watchlist quotes
-- [ ] Validate quote-table selectors and header aliases against a populated Atlas watchlist module
+- [x] Validate quote-table selectors and header aliases against a populated Atlas watchlist module
 - [ ] Connect the local app watchlist to already-visible Atlas symbols without adding securities to the user's Atlas list
 - [x] Show local DOM capture age and stale-data warnings
 - [ ] Obtain an upstream source or exchange timestamp
