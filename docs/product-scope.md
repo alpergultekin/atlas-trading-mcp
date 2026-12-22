@@ -19,7 +19,7 @@ Build an open-source, local-first trading research and strategy platform. Atlas 
 3. **Assisted trading:** Prepare a plan for a user to review.
 4. **Autonomous live execution:** Future optional mode, off by default, requiring an authorized broker integration, user-set limits, an explicit enable flow, an emergency stop, and independent risk checks.
 
-The current prototype implements the connection proof of concept and a dashboard shell. It does not implement real-money execution or the LLM provider adapters.
+The local prototype implements Atlas portfolio and visible quote capture, the four-mode dashboard selector, editable paper risk controls, a paper order ledger with simulated per-position stops, and a rules-based local council preview. It does not implement real-money execution or the LLM provider adapters. The dashboard defaults to a $100 virtual budget, which the user can change. That value is a default, not a fixed ceiling. Mode four remains visibly locked until an authorized broker adapter and independent execution safeguards are implemented.
 
 ## Ownership and publication
 

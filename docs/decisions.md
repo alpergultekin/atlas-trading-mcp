@@ -12,7 +12,7 @@
 | Watchlist market data | Read only rows already visible in Atlas | A locally saved symbol alone is not added to Atlas and does not create a quote feed |
 | Capture timestamp | Local DOM read time | Must not be presented as an exchange timestamp |
 | Mixed-currency totals | Suppressed when currency is mixed or unknown | Avoids adding TRY and USD without a verified conversion rate |
-| Live trading | Future optional mode, disabled by default | Requires documented broker authorization and independent safeguards |
-| Paper trading | Separate from live execution | Supports safe strategy tests |
+| Live trading | Dashboard exposes a locked fourth mode | No broker API is available. Selecting it never enables order entry |
+| Paper trading | Browser-local ledger with configurable user risk limits | Simulated only. Initial virtual budget is $100, with no hard-coded maximum budget |
 | Public source | `https://github.com/alpergultekin/atlas-trading-mcp` | Initial public prototype published under the requested account |
-| Current implementation | v0.2.0 local quote and portfolio bridge, dashboard, and read-only MCP tools | Live extension capture remains uninstalled and not yet end-to-end tested |
+| Current implementation | v0.2.7 local quote and portfolio bridge, full received-snapshot table, local council preview, SOXL paper wait plan, four-mode dashboard, configurable paper controls, and read-only MCP tools | The portfolio display shows every row in the latest captured snapshot. SOXL strategy stays no-entry without fresh quotes and trend history. Live execution remains locked |
