@@ -21,7 +21,7 @@ Public source repository: [github.com/alpergultekin/atlas-trading-mcp](https://g
 - The SOXL wait plan can be applied to Paper Trading. It remains in a no-entry state unless fresh SOXL quotes and usable trend history become available. Applying it sends no order.
 - `capturedAt` means when the browser read the displayed table. It does not give the source-market timestamp. The local reader checks the DOM every 10 seconds while the user-started bridge is active. That does not establish Atlas's quote update cadence.
 - The dashboard does not add across currencies or compare positions in a chart when their currency is mixed or unknown.
-- LLM providers and real-order execution are not connected in this prototype. MCP outputs can be sent to a model provider by the MCP client, so inspect provider privacy settings before enabling future integrations.
+- Research analysis can send market data to configured LLM providers (Gemini, OpenRouter, Groq, Cloudflare, and an optional local model). Real-order execution is not connected. MCP outputs can be sent to a model provider by the MCP client, so inspect provider privacy settings before enabling integrations.
 - Paper trading and live execution must remain separate. Any future live execution requires an authorized, documented broker interface and a separately enabled execution adapter.
 
 ## Repository layout
@@ -88,7 +88,7 @@ python apps/mcp-server/server.py
 - The unpacked prototype has been loaded in Chrome and live portfolio capture has been verified locally. The observed Atlas price label is `Son fiyat`; source timestamp and update cadence remain unknown. This does not confirm continuous quote streaming, historical candles, or programmatic data rights.
 - The official [Atlas product page](https://www.getmidas.com/atlas/) describes live market data for Atlas users. This prototype does not have a documented third-party quote API or verified permission for external display, and it cannot confirm the timestamp behind a visible value.
 - Data freshness is measured from the last successful visible-table capture. It is not proof that Atlas itself is receiving exchange-real-time data.
-- No credentials, trade tools, order APIs, or LLM API keys are implemented.
+- Optional LLM API keys can be configured for research. No trade tools or broker order APIs are implemented.
 - This software is unaudited and is not investment advice.
 
 ## License

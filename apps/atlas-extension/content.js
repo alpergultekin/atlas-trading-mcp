@@ -228,15 +228,15 @@
   }
 
   function extractAccessibleWatchlistRows() {
-    const priceNodes = [...document.querySelectorAll("*")].filter(element => {
-      if (element.children.length !== 0 || !isVisible(element) || !isWatchlistModule(element)) return false;
+    const leafNodes = [...document.querySelectorAll("*")].filter(element => element.children.length === 0);
+    const priceNodes = leafNodes.filter(element => {
+      if (!isVisible(element) || !isWatchlistModule(element)) return false;
       const label = normalize(element.getAttribute("aria-label"));
       const rendered = cellText(element);
       return /^(son fiyat|last price|price)\s+/.test(label) || /^(?:[$€£]\s*|USD\s*|TRY\s*|₺\s*)\d/.test(rendered);
     });
     // Atlas may render symbols as a different leaf element than span/div.
-    const symbolNodes = [...document.querySelectorAll("*")].filter(element => {
-      if (element.children.length !== 0) return false;
+    const symbolNodes = leafNodes.filter(element => {
       if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(cellText(element).toUpperCase())) return false;
       return isVisible(element) && isWatchlistModule(element);
     });
