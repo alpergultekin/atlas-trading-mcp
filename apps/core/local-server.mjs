@@ -1,3 +1,5 @@
+import { handleBotApi } from "../../packages/core/bot-api.mjs";
+import { createBotService } from "../../packages/core/bot-service.mjs";
 import { mergeAtlasLiveQuotes } from "../../packages/core/atlas-live-quotes.mjs";
 import { createAtlasPaperService } from "../../packages/core/atlas-paper-service.mjs";
 import { createIntradayPaperService } from "../../packages/core/intraday-paper-service.mjs";
@@ -85,9 +87,10 @@ const dailySwing=createDailySwingService({enabledTimer:port===4173});
 const paperStrategies=createPaperStrategyService({enabledTimer:port===4173});
 const multiAssetPaper=createMultiAssetPaperService({enabledTimer:port===4173,loadVisibleQuotes:getWatchlistQuotes});
 const research = createResearchService({getSnapshot,getQuotes,scheduleEnabled:port===4173 && process.env.ATLAS_RESEARCH_SCHEDULER!=="off"});
+const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes });
 async function readJson(request) {
   let body="";
-  for await (const chunk of request) { body+=chunk; if(body.length>2048)throw Error("İstek çok büyük"); }
+  for await (const chunk of request) { body+=chunk; if(body.length>8192)throw Error("İstek çok büyük"); }
   return JSON.parse(body || "{}");
 }
 let councilRunning = false;
@@ -96,6 +99,7 @@ const server = http.createServer(async (request, response) => {
   if (!request.url) { response.writeHead(400).end(); return; }
   const url = new URL(request.url, `http://${bind}:${port}`);
   const { pathname } = url;
+  if (await handleBotApi({ request, response, url, port, bot, readJson })) return;
   if(pathname.startsWith("/api/multi-asset-paper/")){
     const hosts=[`127.0.0.1:${port}`,`localhost:${port}`];
     if(!hosts.includes(request.headers.host)||(request.method==="POST"&&request.headers.origin!==`http://${request.headers.host}`)){
@@ -279,6 +283,6 @@ server.listen(port, bind, () => {
   process.stdout.write(`Atlas Trading dashboard at http://${bind}:${port}\n`);
 });
 
-function shutdown() { paperParallel.stop(); dailySwing.stop(); paperStrategies.stop(); research.stop(); server.close(() => process.exit(0)); }
+function shutdown() { bot.stopTimer(); paperParallel.stop(); dailySwing.stop(); paperStrategies.stop(); research.stop(); server.close(() => process.exit(0)); }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

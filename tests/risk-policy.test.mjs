@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { DEFAULT_RISK_POLICY, loadRiskPolicy, normalizeRiskPolicy, saveRiskPolicy } from "../packages/core/risk-policy.mjs";
+
+test("default risk policy matches the single v0.3.0 source of truth", () => {
+  const policy = normalizeRiskPolicy();
+  assert.equal(policy.capital, 100);
+  assert.equal(policy.maxOrderValue, 100);
+  assert.equal(policy.maxDailyLossPercent, 3);
+  assert.equal(policy.maxOpenPositions, 1);
+  assert.equal(policy.maxTradesPerDay, 5);
+  assert.equal(policy.killSwitch, false);
+  assert.deepEqual(policy.allowedSymbols, []);
+});
+
+test("rejects invalid risk policy values in Turkish", () => {
+  assert.throws(() => normalizeRiskPolicy({ capital: 0 }), /Sermaye/);
+  assert.throws(() => normalizeRiskPolicy({ capital: 100, maxOrderValue: 150 }), /Emir üst sınırı/);
+  assert.throws(() => normalizeRiskPolicy({ maxDailyLossPercent: 0 }), /Günlük zarar/);
+  assert.throws(() => normalizeRiskPolicy({ maxDrawdownPercent: 120 }), /düşüş/);
+  assert.throws(() => normalizeRiskPolicy({ maxOpenPositions: 0 }), /açık pozisyon/);
+  assert.throws(() => normalizeRiskPolicy({ allowedSymbols: ["bad symbol"] }), /Geçersiz sembol/);
+  assert.throws(() => normalizeRiskPolicy({ killSwitch: "yes" }), /Kill Switch/);
+});
+
+test("risk policy persists as the server-side source of truth", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-risk-"));
+  const reader = async (name, fallback) => {
+    try { return JSON.parse(await fs.readFile(path.join(directory, name), "utf8")); } catch { return fallback; }
+  };
+  const writer = async (name, value) => {
+    await fs.writeFile(path.join(directory, name), JSON.stringify(value));
+  };
+  const saved = await saveRiskPolicy({ ...DEFAULT_RISK_POLICY, capital: 250, maxOrderValue: 80, allowedSymbols: ["aapl", "NVDA"] }, writer);
+  assert.deepEqual(saved.allowedSymbols, ["AAPL", "NVDA"]);
+  const loaded = await loadRiskPolicy(reader);
+  assert.equal(loaded.capital, 250);
+  assert.equal(loaded.maxOrderValue, 80);
+  await fs.rm(directory, { recursive: true, force: true });
+});

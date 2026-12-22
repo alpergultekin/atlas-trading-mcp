@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — v0.3.0 Phase 2 / Phase 4 foundation
+
+- Added a server-side `risk-policy.json` source of truth and veto-capable `evaluateRisk` engine, including a hard Kill Switch.
+- Consolidated autonomous paper trading onto one `paper-ledger.json` and a structured `decision-log.jsonl`. Legacy paper files are preserved.
+- Added a shared strategy-mode contract for `day`, `breakout`, and `momentum`, with `swing`, `trend_following`, and `sector` registered as coming soon.
+- Added `PaperExecutor` / disabled `BrokerExecutor` separation and a paper qualification gate. Live execution remains locked.
+- Documented the educational paper-first path in `docs/paper-first-gecis.tr.md`.
+
 ## 0.2.7 — 2026-12-18
 
 - Added a Council-generated, local SOXL paper-only wait plan with user-configured order and loss thresholds.
