@@ -13,7 +13,9 @@ export const DEFAULT_RISK_POLICY = Object.freeze({
   maxDrawdownPercent: 10,
   maxTradesPerDay: 5,
   allowedSymbols: Object.freeze([]),
-  killSwitch: false
+  killSwitch: false,
+  maxConsecutiveLosses: 3,
+  blockEntriesInRiskOff: false
 });
 
 const PERCENT_FIELDS = [
@@ -75,7 +77,9 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
     maxDrawdownPercent: finiteNumber(source.maxDrawdownPercent, base.maxDrawdownPercent),
     maxTradesPerDay: finiteNumber(source.maxTradesPerDay, base.maxTradesPerDay),
     allowedSymbols: source.allowedSymbols === undefined ? [...(base.allowedSymbols || [])] : normalizeAllowedSymbols(source.allowedSymbols),
-    killSwitch: source.killSwitch === undefined ? Boolean(base.killSwitch) : source.killSwitch
+    killSwitch: source.killSwitch === undefined ? Boolean(base.killSwitch) : source.killSwitch,
+    maxConsecutiveLosses: finiteNumber(source.maxConsecutiveLosses, base.maxConsecutiveLosses ?? 3),
+    blockEntriesInRiskOff: source.blockEntriesInRiskOff === undefined ? Boolean(base.blockEntriesInRiskOff) : source.blockEntriesInRiskOff
   };
 
   requirePositive("capital", policy.capital, "Sermaye");
@@ -85,17 +89,19 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
   requirePositiveInt(policy.maxOpenPositions, "Azami açık pozisyon", 50);
   requirePositiveInt(policy.maxTradesPerDay, "Günlük azami işlem", 200);
   if (typeof policy.killSwitch !== "boolean") throw new Error("Kill Switch yalnızca açık veya kapalı olabilir");
+  requirePositiveInt(policy.maxConsecutiveLosses, "Ardışık zarar freni", 20);
+  if (typeof policy.blockEntriesInRiskOff !== "boolean") throw new Error("Risk-off giriş engeli yalnızca açık veya kapalı olabilir");
   policy.allowedSymbols = normalizeAllowedSymbols(policy.allowedSymbols);
   return policy;
 }
 
 export async function loadRiskPolicy(reader = readResearchFile) {
   const saved = await reader(RISK_POLICY_FILE, null);
-  if (!saved) return { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
+  if (!saved) return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false };
   try {
     return normalizeRiskPolicy(saved);
   } catch {
-    return { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
+    return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false };
   }
 }
 

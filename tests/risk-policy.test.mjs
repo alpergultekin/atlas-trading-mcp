@@ -14,6 +14,8 @@ test("default risk policy matches the single v0.3.0 source of truth", () => {
   assert.equal(policy.maxTradesPerDay, 5);
   assert.equal(policy.killSwitch, false);
   assert.deepEqual(policy.allowedSymbols, []);
+  assert.equal(policy.maxConsecutiveLosses, 3);
+  assert.equal(policy.blockEntriesInRiskOff, false);
 });
 
 test("rejects invalid risk policy values in Turkish", () => {
@@ -24,6 +26,8 @@ test("rejects invalid risk policy values in Turkish", () => {
   assert.throws(() => normalizeRiskPolicy({ maxOpenPositions: 0 }), /açık pozisyon/);
   assert.throws(() => normalizeRiskPolicy({ allowedSymbols: ["bad symbol"] }), /Geçersiz sembol/);
   assert.throws(() => normalizeRiskPolicy({ killSwitch: "yes" }), /Kill Switch/);
+  assert.throws(() => normalizeRiskPolicy({ maxConsecutiveLosses: 0 }), /Ardışık zarar/);
+  assert.throws(() => normalizeRiskPolicy({ blockEntriesInRiskOff: "yes" }), /Risk-off/);
 });
 
 test("risk policy persists as the server-side source of truth", async () => {

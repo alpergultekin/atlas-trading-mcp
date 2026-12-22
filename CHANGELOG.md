@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 — 2026-12-22
+
+- Added a paper-only stock candidate screener with market regime (`risk_on` / `neutral` / `risk_off`) and a 0–100 readiness score from tightness, relative strength, RVOL, breakout proximity, and SMA20/SMA50 alignment.
+- Added a nightly decision post-mortem over `decision-log.jsonl` and `paper-ledger.json`, including veto counts and hypothetical follow-up when a later price exists.
+- Added optional layered risk guards: consecutive-loss circuit breaker (default 3) and a user-toggleable risk-off entry block (default off).
+- Exposed `GET /api/research/candidates` and `GET /api/bot/postmortem`, plus read-only MCP tools `get_stock_candidates` and `get_postmortem_summary`.
+- Showed candidate research and post-mortem cards on the existing Performans tab, and layered risk controls in the Ayarlar drawer. Live execution remains locked.
+
 ## 0.3.0 — 2026-12-22
 
 - Removed unused `risk-engine.mjs`, `TRADING_MODES`, `executeCouncilPaperOrder`, and `POST /api/council`. Research continues through `/api/research/*`.

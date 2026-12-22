@@ -10,6 +10,7 @@ import { createPaperStrategyService } from "../../packages/core/paper-strategy-s
 import { createMultiAssetPaperService } from "../../packages/core/multi-asset-orb-paper.mjs";
 import { createResearchService } from "../../packages/core/research-service.mjs";
 import { loadHistory } from "../../packages/core/market-history.mjs";
+import { buildCandidateReport } from "../../packages/core/research-candidates.mjs";
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -185,6 +186,12 @@ const server = http.createServer(async (request, response) => {
     try {
       if(request.method==="GET" && pathname==="/api/research/status") {
         response.writeHead(200).end(JSON.stringify(await research.status()));return;
+      }
+      if(request.method==="GET" && pathname==="/api/research/candidates") {
+        const extraSymbols = String(url.searchParams.get("symbols") || "").split(",").map(item => item.trim()).filter(Boolean);
+        const quotes = await getQuotes();
+        response.writeHead(200).end(JSON.stringify(await buildCandidateReport({ quotes, extraSymbols })));
+        return;
       }
       if(request.method==="POST" && pathname==="/api/research/analyze") {
         const body=await readJson(request);

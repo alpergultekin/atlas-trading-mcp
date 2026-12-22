@@ -19,6 +19,8 @@ const DEFAULT_POLICY = Object.freeze({
   maxTradesPerDay: 5,
   allowedSymbols: [],
   killSwitch: false,
+  maxConsecutiveLosses: 3,
+  blockEntriesInRiskOff: false,
   mode: "day"
 });
 
@@ -108,6 +110,8 @@ function readPolicyForm() {
     maxTradesPerDay: Number($("#risk-trades").value),
     allowedSymbols: Array.isArray(state.policy.allowedSymbols) ? state.policy.allowedSymbols : [],
     killSwitch: state.killSwitch,
+    maxConsecutiveLosses: Number($("#risk-consecutive")?.value || state.policy.maxConsecutiveLosses || 3),
+    blockEntriesInRiskOff: Boolean($("#risk-riskoff")?.checked),
     mode
   };
   normalizeRiskSettings(policy);
@@ -133,6 +137,8 @@ function fillPolicyForm(policy) {
   $("#risk-exposure").value = policy.maxTotalExposurePercent;
   $("#risk-drawdown").value = policy.maxDrawdownPercent;
   $("#risk-trades").value = policy.maxTradesPerDay;
+  if ($("#risk-consecutive")) $("#risk-consecutive").value = policy.maxConsecutiveLosses ?? 3;
+  if ($("#risk-riskoff")) $("#risk-riskoff").checked = Boolean(policy.blockEntriesInRiskOff);
   const mode = ACTIVE_MODES.has(policy.mode) ? policy.mode : "day";
   const input = document.querySelector(`input[name="mode"][value="${mode}"]`);
   if (input) input.checked = true;
@@ -606,6 +612,23 @@ $("#kill-dialog").addEventListener("close", async () => {
   const value = $("#kill-dialog").returnValue;
   if (value === "hold") await applyKillSwitch(false);
   if (value === "close") await applyKillSwitch(true);
+});
+
+$("#save-layered-risk")?.addEventListener("click", async () => {
+  try {
+    const policy = {
+      ...state.policy,
+      maxConsecutiveLosses: Number($("#risk-consecutive").value),
+      blockEntriesInRiskOff: Boolean($("#risk-riskoff").checked),
+      killSwitch: state.killSwitch
+    };
+    const message = await savePolicy(policy);
+    $("#layered-risk-message").textContent = "Katmanlı risk kaydedildi.";
+    showToast(message);
+    fillPolicyForm(state.policy);
+  } catch (error) {
+    $("#layered-risk-message").textContent = error.message;
+  }
 });
 
 $("#reset-defaults").addEventListener("click", async () => {

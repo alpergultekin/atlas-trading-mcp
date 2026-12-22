@@ -39,7 +39,7 @@ export async function readDecisions({ directory = getDataDirectory(), limit = 10
     const raw = await fs.readFile(decisionLogPath(directory), "utf8");
     const lines = raw.split("\n").map(line => line.trim()).filter(Boolean);
     const parsed = [];
-    for (const line of lines.slice(-Math.max(1, Math.min(limit, 500)))) {
+    for (const line of lines.slice(-Math.max(1, Math.min(limit, 2000)))) {
       try { parsed.push(normalizeDecisionEntry(JSON.parse(line))); } catch { /* skip malformed historical lines */ }
     }
     return parsed.reverse();

@@ -144,6 +144,90 @@ def get_risk_policy() -> str:
     return json.dumps({"available": True, "policy": policy, "writable": False}, ensure_ascii=False)
 
 
+def read_jsonl_tail(filename: str, limit: int = 200) -> list:
+    try:
+        file = data_directory() / filename
+        if not file.exists() or file.stat().st_size > 2_000_000:
+            return []
+        rows = []
+        for line in file.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+        return rows[-limit:]
+    except OSError:
+        return []
+
+
+@server.tool()
+def get_stock_candidates() -> str:
+    """Read-only paper research candidates and market regime. Does not place orders."""
+    saved = read_json_file("research-candidates.json")
+    if isinstance(saved, dict) and isinstance(saved.get("candidates"), list):
+        return json.dumps({
+            "available": True,
+            "execution": "paper",
+            "liveExecution": "locked",
+            "regime": saved.get("regime"),
+            "regimeDetail": saved.get("regimeDetail"),
+            "candidates": saved.get("candidates")[:20],
+            "generatedAt": saved.get("generatedAt")
+        }, ensure_ascii=False)
+    policy = read_json_file("risk-policy.json") or {}
+    quotes = quote_snapshot() or {}
+    symbols = []
+    for item in (policy.get("allowedSymbols") or []) + [quote.get("symbol") for quote in quotes.get("quotes") or []]:
+        if isinstance(item, str) and item not in symbols:
+            symbols.append(item)
+    return json.dumps({
+        "available": False,
+        "reason": "Aday taraması henüz yerel panoda çalışmadı",
+        "execution": "paper",
+        "liveExecution": "locked",
+        "symbols": symbols[:40]
+    }, ensure_ascii=False)
+
+
+@server.tool()
+def get_postmortem_summary() -> str:
+    """Read-only nightly paper post-mortem. Does not change the ledger or risk policy."""
+    saved = read_json_file("postmortem.json")
+    if isinstance(saved, dict) and isinstance(saved.get("highlights"), list):
+        return json.dumps({
+            "available": True,
+            "execution": "paper",
+            "liveExecution": "locked",
+            **{key: saved.get(key) for key in (
+                "generatedAt", "counts", "byMode", "byVetoRule", "topProtectiveRule",
+                "bestMode", "worstMode", "avoidedLosses", "missedGains", "realizedPnl", "highlights"
+            )}
+        }, ensure_ascii=False)
+    decisions = read_jsonl_tail("decision-log.jsonl", 200)
+    ledger = read_json_file("paper-ledger.json") or {}
+    executed = [item for item in decisions if item.get("action") in ("buy", "sell") and (item.get("quantity") or 0) > 0]
+    holds = [item for item in decisions if item.get("action") == "hold"]
+    vetoed = [item for item in decisions if item.get("action") == "buy" and not (item.get("quantity") or 0)]
+    return json.dumps({
+        "available": True,
+        "execution": "paper",
+        "liveExecution": "locked",
+        "counts": {
+            "decisions": len(decisions),
+            "executed": len(executed),
+            "holds": len(holds),
+            "vetoed": len(vetoed),
+            "closedTrades": len([trade for trade in (ledger.get("trades") or []) if trade.get("side") in ("sell", "stop")])
+        },
+        "highlights": [
+            f"İnceleme: {len(executed)} gerçekleşen paper işlem, {len(holds)} bekleme, {len(vetoed)} risk vetosu.",
+            "Ayrıntılı gün sonu özeti dashboard açıldığında yerel dosyaya yazılır."
+        ]
+    }, ensure_ascii=False)
+
+
 @server.tool()
 def get_decision_log() -> str:
     """Read-only recent paper decision log entries."""

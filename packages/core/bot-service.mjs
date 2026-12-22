@@ -19,7 +19,10 @@ import {
 import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-qualification.mjs";
 import { marketClock, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
 import { DEFAULT_RISK_POLICY, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
+import { loadDailyBars } from "./market-history.mjs";
+import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
+import { buildPostmortem } from "./postmortem-service.mjs";
 
 const BOT_STATE_FILE = "bot-state.json";
 const MAX_SAMPLES = 80;
@@ -63,7 +66,8 @@ export function createBotService({
   writer = writeResearchFile,
   directory = getDataDirectory(),
   intervalMs = 10_000,
-  nowFn = () => Date.now()
+  nowFn = () => Date.now(),
+  loadBars = loadDailyBars
 } = {}) {
   let policy = { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
   let ledger = createPaperLedger(policy);
@@ -71,6 +75,7 @@ export function createBotService({
   let qualificationThresholds = { ...DEFAULT_QUALIFICATION };
   let runningCycle = false;
   let ready = null;
+  let lastRegime = { regime: "neutral", at: 0 };
 
   const persist = async () => {
     await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy, updatedAt: new Date(nowFn()).toISOString() });
@@ -206,11 +211,30 @@ export function createBotService({
       const symbols = markedQuotes.map(quote => quote.symbol);
       const archive = await reader("atlas-chart-history.json", []);
       const bars = mergeBars(loadChartBars(archive, symbols, now), quotesToSampleBars(state.samples));
+      if (now - lastRegime.at > 60_000) {
+        try {
+          const local = await reader("daily-history.json", {});
+          const benchmarkBars = {};
+          for (const symbol of ["SPY", "QQQ"]) {
+            const saved = Array.isArray(local?.[symbol]) ? local[symbol] : local?.[symbol]?.bars;
+            if (Array.isArray(saved) && saved.length) {
+              benchmarkBars[symbol] = saved;
+            } else {
+              const pending = Promise.resolve(loadBars(symbol, "US"));
+              const timeout = new Promise(resolve => setTimeout(() => resolve([]), 1500));
+              benchmarkBars[symbol] = (await Promise.race([pending, timeout])) || [];
+            }
+          }
+          lastRegime = { ...classifyMarketRegime({ benchmarkBars, fallbackBars: {} }), at: now };
+        } catch {
+          lastRegime = { regime: lastRegime.regime || "neutral", at: now };
+        }
+      }
       const decisions = mode.decide({ bars, quotes, positions: ledger.positions, policy, clock }) || [];
       if (!decisions.length) decisions.push({ action: "hold", symbol: null, reason: "Mod karar üretmedi" });
 
       for (const decision of decisions) {
-        const verdict = evaluateRisk({ decision, ledger, policy, quotes, clock });
+        const verdict = evaluateRisk({ decision, ledger, policy, quotes, clock, regime: lastRegime.regime });
         if (decision.action === "hold" || !verdict.allowed) {
           await log({
             time, mode: state.mode, symbol: decision.symbol, action: !verdict.allowed && decision.action === "buy" ? "buy" : (decision.action === "hold" || !verdict.allowed ? "hold" : decision.action),
@@ -278,6 +302,7 @@ export function createBotService({
       badge: "CANLI · kilitli",
       executor: describeExecutors(),
       policy: publicRiskPolicy(policy),
+      regime: lastRegime.regime || "neutral",
       ledger: publicLedger(ledger, policy),
       qualification: evaluatePaperQualification({ ledger, policy, thresholds: qualificationThresholds })
     };
@@ -354,6 +379,11 @@ export function createBotService({
     async decisions(limit = 100) {
       await ready;
       return { execution: "paper", decisions: await readDecisions({ directory, limit }) };
+    },
+    async postmortem() {
+      await ready;
+      const quotes = await loadQuotes();
+      return buildPostmortem({ quotes, directory, reader, writer });
     },
     async getLedger() {
       await ready;

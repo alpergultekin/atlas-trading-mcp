@@ -52,6 +52,10 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /CANLI · kilitli/);
   assert.match(html, /PAPER/);
   assert.equal((html.match(/data-tab="/g) || []).length, 2);
+  assert.match(html, /Aday Hisseler \(Araştırma\)/);
+  assert.match(html, /Gün Sonu İnceleme \(Post-Mortem\)/);
+  assert.match(html, /id="risk-consecutive"/);
+  assert.match(html, /id="risk-riskoff"/);
 });
 
 test("dashboard removes dead controls and keeps readable empty states", async () => {
@@ -105,6 +109,9 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.equal(app.includes("atlas-risk-settings"), false);
   assert.match(app, /Kill Switch/);
   assert.match(app, /status !== 404/);
+  const performance = await readDashboard("daily-swing-ui.js");
+  assert.equal(performance.includes("/api/research/candidates"), true);
+  assert.equal(performance.includes("/api/bot/postmortem"), true);
 });
 
 test("local server serves the minimal dashboard shell", async () => {

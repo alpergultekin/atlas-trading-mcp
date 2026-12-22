@@ -132,6 +132,36 @@
           <article class="metric"><span>Kapanan işlem</span><strong id="perf-closed">—</strong></article>
         </div>
 
+        <article class="card" id="candidates-card">
+          <div class="card-head">
+            <h2>Aday Hisseler (Araştırma)</h2>
+            <p>Takip listesi ve görünür semboller paper araştırma için puanlanır. Emir gönderilmez.</p>
+          </div>
+          <div class="regime-row">
+            <span class="badge" id="regime-badge">Rejim bekleniyor</span>
+            <p id="regime-explanation">Piyasa rejimi yerel geçmiş yüklendiğinde görünür.</p>
+          </div>
+          <div id="candidate-list" class="candidate-list">
+            <p class="empty-state">Aday taraması bekleniyor. Takip listesine sembol ekleyebilirsin.</p>
+          </div>
+        </article>
+
+        <article class="card" id="postmortem-card">
+          <div class="card-head">
+            <h2>Gün Sonu İnceleme (Post-Mortem)</h2>
+            <p>Gerçekleşen paper işlemler, beklemeler ve risk vetoları özetlenir.</p>
+          </div>
+          <div class="postmortem-metrics" id="postmortem-metrics">
+            <div><span>İşlem</span><strong id="pm-executed">—</strong></div>
+            <div><span>Bekle</span><strong id="pm-holds">—</strong></div>
+            <div><span>Veto</span><strong id="pm-vetoed">—</strong></div>
+          </div>
+          <p id="pm-filter" class="hint">Koruyucu filtre özeti bekleniyor.</p>
+          <ul class="highlight-list" id="pm-highlights">
+            <li>Henüz gün sonu incelemesi yok.</li>
+          </ul>
+        </article>
+
         <article class="card">
           <div class="card-head">
             <h2>Özsermaye</h2>
@@ -217,6 +247,19 @@
         <h3>Eklenti ve yerel köprü</h3>
         <p id="settings-health">Yerel sunucu durumu bekleniyor.</p>
         <p class="hint">Okuma zamanı yerel yakalama anıdır; borsa zaman damgası değildir.</p>
+      </section>
+      <section class="drawer-section">
+        <h3>Katmanlı risk</h3>
+        <p>Bu korumalar yalnızca paper girişlerini etkiler. Canlı emir yolu kapalıdır.</p>
+        <label>Ardışık zarar freni
+          <input id="risk-consecutive" type="number" min="1" max="20" step="1" inputmode="numeric">
+        </label>
+        <label class="toggle-row">
+          <input id="risk-riskoff" type="checkbox">
+          Risk-off rejiminde yeni girişi durdur
+        </label>
+        <button type="button" class="button secondary" id="save-layered-risk">Katmanlı riski kaydet</button>
+        <p class="hint" id="layered-risk-message" role="status"></p>
       </section>
       <section class="drawer-section">
         <h3>Gelişmiş varsayılanlar</h3>

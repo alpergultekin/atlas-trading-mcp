@@ -1,4 +1,4 @@
-import { ledgerDrawdownPercent, ledgerEquity, ledgerExposure } from "./paper-ledger.mjs";
+import { consecutiveLosingTrades, ledgerDrawdownPercent, ledgerEquity, ledgerExposure } from "./paper-ledger.mjs";
 import { normalizeRiskPolicy, SYMBOL_PATTERN } from "./risk-policy.mjs";
 
 const MAX_QUOTE_AGE_MS = 30_000;
@@ -57,7 +57,7 @@ export function sizeBuyQuantity({ price, stop, ledger, policy }) {
   return Math.floor(notional / price * 1_000_000) / 1_000_000;
 }
 
-export function evaluateRisk({ decision = {}, ledger, policy, quotes, clock } = {}) {
+export function evaluateRisk({ decision = {}, ledger, policy, quotes, clock, regime } = {}) {
   const checks = [];
   const reasons = [];
   let risk;
@@ -106,6 +106,10 @@ export function evaluateRisk({ decision = {}, ledger, policy, quotes, clock } = 
     const alreadyOpen = Boolean(position);
     check(checks, reasons, "maxOpenPositions", alreadyOpen || openCount < risk.maxOpenPositions, "Azami açık pozisyon sayısına ulaşıldı");
     check(checks, reasons, "duplicatePosition", !alreadyOpen, "Bu sembolde zaten açık pozisyon var");
+    const lossStreak = consecutiveLosingTrades(ledger);
+    check(checks, reasons, "consecutiveLosses", lossStreak < risk.maxConsecutiveLosses, `Ardışık zarar freni · ${risk.maxConsecutiveLosses} kayıptan sonra yeni giriş yok`);
+    const riskOffBlocked = Boolean(risk.blockEntriesInRiskOff) && regime === "risk_off";
+    check(checks, reasons, "riskOff", !riskOffBlocked, "Piyasa rejimi risk-off · yeni giriş yok");
   }
 
   if (isExit) {

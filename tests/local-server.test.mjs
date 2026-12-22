@@ -126,7 +126,9 @@ test("read API routes reject requests with an invalid Host header", async () => 
       "/api/market/history?symbol=SOXL&market=US",
       "/api/bot/status",
       "/api/risk-policy",
-      "/api/paper/ledger"
+      "/api/paper/ledger",
+      "/api/research/candidates",
+      "/api/bot/postmortem"
     ];
     for (const requestPath of paths) {
       const denied = await requestWithHost({ port, path: requestPath, host: "evil.example" });
