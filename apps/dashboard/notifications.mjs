@@ -76,10 +76,10 @@ export function initTradeAlerts(){
   const update=()=>{
     const available=typeof window!=="undefined"&&typeof window.Notification==="function";
     button.disabled=!available||Notification.permission==="granted";
-    status.textContent=!available?"Tarayıcı bildirimi desteklenmiyor · uygulama içi uyarılar açık":
-      Notification.permission==="granted"?"Tarayıcı bildirimleri açık · dashboard açıkken izlenir":
-      Notification.permission==="denied"?"Tarayıcı izni kapalı · uygulama içi uyarılar açık":
-      "Bildirim izni kapalı · uygulama içi uyarılar açık";
+    status.textContent=!available?"Tarayıcı bildirimi desteklenmiyor. Uygulama içi uyarılar açık.":
+      Notification.permission==="granted"?"Tarayıcı bildirimleri açık. Dashboard açıkken izlenir.":
+      Notification.permission==="denied"?"Tarayıcı izni kapalı. Uygulama içi uyarılar açık.":
+      "Bildirim izni kapalı. Uygulama içi uyarılar açık.";
   };
   button.addEventListener("click",async()=>{
     if(typeof window==="undefined"||typeof window.Notification!=="function")return;

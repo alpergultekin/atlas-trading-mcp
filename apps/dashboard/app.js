@@ -1,542 +1,630 @@
-import {initTradeAlerts,publishTradeAlert,watchLongLevels} from "/notifications.mjs";
-import { DEFAULT_WATCHLIST, matchWatchlistQuote, normalizeWatchlist, PERFORMANCE_PERIODS, quoteFromPosition, quotePeriodReturns, returnsFromAtlas, validateWatchlistEntry } from "/watchlist.mjs";
-import { DEFAULT_RISK_SETTINGS, applyPaperOrder, createPaperAccount, evaluatePaperOrder, normalizeRiskSettings, triggerPaperStops } from "/paper-engine.mjs";
-import { buildLocalCouncil, buildPaperStrategyProposal } from "/council-engine.mjs";
+import { DEFAULT_RISK_SETTINGS, normalizeRiskSettings } from "/paper-engine.mjs";
+import { initTradeAlerts } from "/notifications.mjs";
 
 const $ = selector => document.querySelector(selector);
-const money = (value, currency) => currency && ["USD", "TRY"].includes(currency)
-  ? new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(value)
-  : `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value)} ?`;
-const number = value => new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value);
-const DEMO = {
-  source: "SYNTHETIC DEMO — not Atlas data",
-  connected: false,
-  snapshot: {
-    capturedAt: new Date().toISOString(),
-    listedPositionValue: 18240.55,
-    positions: [
-      { symbol: "SOXL", price: 43.11, quantity: 50, positionValue: 2155.5, dailyReturn: -75.62, totalReturn: 188.73, currency: "USD" },
-      { symbol: "NVDA", price: 171.2, quantity: 12, positionValue: 2054.4, dailyReturn: 31.4, totalReturn: 215.8, currency: "USD" },
-      { symbol: "QLD", price: 92.5, quantity: 18, positionValue: 1665, dailyReturn: -18.2, totalReturn: 104.2, currency: "USD" },
-      { symbol: "FAS", price: 121.4, quantity: 7, positionValue: 849.8, dailyReturn: 9.1, totalReturn: -38.5, currency: "USD" },
-      { symbol: "MSFT", price: 480.3, quantity: 5, positionValue: 2401.5, dailyReturn: 4.7, totalReturn: 211.5, currency: "USD" }
-    ]
-  }
+const MODE_LABELS = {
+  day: "Gün içi",
+  breakout: "Kırılım",
+  momentum: "Momentum",
+  swing: "Swing",
+  trend_following: "Trend",
+  sector: "Sektör"
+};
+const ACTIVE_MODES = new Set(["day", "breakout", "momentum"]);
+const DEFAULT_POLICY = Object.freeze({
+  ...DEFAULT_RISK_SETTINGS,
+  maxOpenPositions: 1,
+  maxTotalExposurePercent: 100,
+  maxDrawdownPercent: 10,
+  maxTradesPerDay: 5,
+  allowedSymbols: [],
+  killSwitch: false,
+  mode: "day"
+});
+
+const state = {
+  tab: "bot",
+  policy: { ...DEFAULT_POLICY },
+  policySource: "defaults",
+  botApi: false,
+  botRunning: false,
+  killSwitch: false,
+  connection: "Kapalı",
+  quotes: null,
+  snapshot: null,
+  ledger: emptyLedger(),
+  decisions: [],
+  health: null,
+  toastTimer: 0,
+  lastFocus: null
 };
 
-let currentData = null;
-let currentQuoteData = null;
-let demoMode = false;
-let toastTimer;
-const readLocal = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
-let riskSettings;
-try { riskSettings = normalizeRiskSettings(readLocal("atlas-risk-settings", DEFAULT_RISK_SETTINGS)); }
-catch { riskSettings = normalizeRiskSettings(); }
-let paperAccount = createPaperAccount(riskSettings, readLocal("atlas-paper-account", {}));
-let tradingMode = readLocal("atlas-trading-mode", "analysis");
-let assistedDraft = null;
-let riskFormDirty = false;
-let activePaperStrategy = readLocal("atlas-paper-strategy", null);
-
-function savePaperAccount() { localStorage.setItem("atlas-paper-account", JSON.stringify(paperAccount)); }
-
-function currentDailyLoss() {
-  const today = new Date().toLocaleDateString("en-CA");
-  return paperAccount.trades.filter(trade => trade.at && new Date(trade.at).toLocaleDateString("en-CA") === today && Number(trade.realizedPnl) < 0)
-    .reduce((sum, trade) => sum + Math.abs(trade.realizedPnl), 0);
+function emptyLedger() {
+  return { cash: DEFAULT_POLICY.capital, equity: DEFAULT_POLICY.capital, dailyLoss: 0, maxDrawdownPct: 0, positions: [], trades: [], source: "empty" };
 }
 
-function matchingPaperQuotes() {
-  if (!currentQuoteData?.connected || currentQuoteData.stale) return [];
-  return (currentQuoteData.snapshot?.quotes || []).filter(item => item.currency === "USD" && Number.isFinite(item.price) && item.price > 0);
+function money(value) {
+  return Number.isFinite(value)
+    ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value)
+    : "—";
 }
 
-function paperPrice(symbol) { return matchingPaperQuotes().find(item => item.symbol === symbol)?.price ?? null; }
-
-function renderPaper() {
-  const mode = $("#trading-mode");
-  if (!mode) return;
-  mode.value = tradingMode;
-  const descriptions = {
-    analysis: "Yalnızca Atlas verisini oku ve analiz et. Emir formu kapalıdır.",
-    paper: "Güncel, görünür Atlas kotasyonuyla yerel sanal alım ve satım simüle edilir.",
-    assisted: "Önce emir taslağı oluşturulur. Ardından ayrıca onaylayarak yalnızca sanal işlem yapılır.",
-    live: "Canlı modu seçtin. Aracı kurum API'si ve ayrı güvenlik incelemesi bulunmadığı için canlı emir yürütme kilitli kalır."
-  };
-  const modeLabels = { analysis: "Analiz", paper: "Paper Trading", assisted: "Destekli", live: "Canlı · kilitli" };
-  $("#mode-pill-label").textContent = modeLabels[tradingMode] || modeLabels.analysis;
-  $("#mode-description").textContent = descriptions[tradingMode] || descriptions.analysis;
-  $("#paper-submit").classList.toggle("hidden", tradingMode !== "paper");
-  $("#assisted-actions").classList.toggle("hidden", tradingMode !== "assisted");
-  $("#paper-order-form").classList.toggle("inactive", !["paper", "assisted"].includes(tradingMode));
-  $("#paper-order-form").querySelectorAll("select,input").forEach(input => { input.disabled = !["paper", "assisted"].includes(tradingMode); });
-  $("#paper-tag").textContent = tradingMode === "paper" || tradingMode === "assisted" ? "Hazır" : tradingMode === "live" ? "Kilitli" : "Kapalı";
-  $("#paper-status").textContent = tradingMode === "live" ? "Broker adaptörü yok · emir gönderilmez" : tradingMode === "analysis" ? "Analiz modu · emir kapalı" : "Yerel sanal işlem simülatörü";
-  if (!riskFormDirty) {
-    $("#risk-capital").value = riskSettings.capital;
-    $("#risk-order-limit").value = riskSettings.maxOrderValue;
-    $("#risk-daily-loss").value = riskSettings.maxDailyLossPercent;
-    $("#risk-stop-loss").value = riskSettings.stopLossPercent;
-  }
-  const positions = paperAccount.positions;
-  const quotes = matchingPaperQuotes();
-  const heldSymbols = positions.map(item => item.symbol);
-  const choices = [...new Set([...quotes.map(item => item.symbol), ...heldSymbols])];
-  const symbolSelect = $("#paper-symbol");
-  const previousSymbol = symbolSelect.value;
-  symbolSelect.innerHTML = choices.length ? choices.map(symbol => `<option value="${escapeHtml(symbol)}">${escapeHtml(symbol)}</option>`).join("") : '<option value="">Güncel görünür USD kotasyonu yok</option>';
-  if (choices.includes(previousSymbol)) symbolSelect.value = previousSymbol;
-  updatePaperQuote();
-  const dailyLossLimit = riskSettings.capital * riskSettings.maxDailyLossPercent / 100;
-  $("#paper-cash").textContent = money(paperAccount.cash, "USD");
-  $("#paper-daily-loss").textContent = `${money(currentDailyLoss(), "USD")} / ${money(dailyLossLimit, "USD")}`;
-  $("#paper-position-count").textContent = String(positions.length);
-  $("#risk-summary").textContent = `Günlük sanal zarar tavanı ${money(dailyLossLimit, "USD")} · Her sanal pozisyonda stop eşiği ${riskSettings.stopLossPercent}%`;
-  $("#paper-trades").innerHTML = paperAccount.trades.length ? paperAccount.trades.slice(0, 12).map(trade => {
-    const side = trade.side === "stop" ? "Stop simülasyonu" : trade.side === "buy" ? "Alım simülasyonu" : "Satım simülasyonu";
-    return `<tr><td>${new Date(trade.at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</td><td>${escapeHtml(trade.symbol)}</td><td>${side}</td><td>${number(trade.quantity)}</td><td>${money(trade.price, "USD")}</td><td>${trade.reason ? escapeHtml(trade.reason) : "Paper"}</td></tr>`;
-  }).join("") : '<tr class="empty-row"><td colspan="6">Henüz sanal işlem yok.</td></tr>';
+function number(value) {
+  return Number.isFinite(value) ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(value) : "—";
 }
 
-function updatePaperQuote() {
-  const symbol = $("#paper-symbol")?.value;
-  const price = paperPrice(symbol);
-  const position = paperAccount.positions.find(item => item.symbol === symbol);
-  $("#paper-quote").textContent = price == null ? "Güncel görünür USD kotasyonu yok. Bu sembolde simüle işlem açılamaz." : `Atlas ekranı ${symbol} · ${money(price, "USD")} · son yerel okuma`;
-  $("#paper-side").querySelector('option[value="sell"]').disabled = !position;
-  $("#paper-submit").disabled = price == null;
-  $("#draft-button").disabled = price == null;
-}
-
-function acceptPaperAction() {
-  const side = $("#paper-side").value;
-  const symbol = $("#paper-symbol").value;
-  const quantity = Number($("#paper-quantity").value);
-  const price = paperPrice(symbol);
-  const evaluated = evaluatePaperOrder({ side, symbol, quantity, price, account: paperAccount, settings: riskSettings, dailyLoss: currentDailyLoss() });
-  if (!evaluated.allowed) throw new Error(evaluated.errors.join(". "));
-  paperAccount = applyPaperOrder({ side, symbol, quantity, price, account: paperAccount, settings: riskSettings });
-  const newTrade=paperAccount.trades[0];
-  publishTradeAlert({id:"local-paper/"+newTrade.at+"/"+newTrade.symbol+"/"+newTrade.side,
-    title:"Paper "+(side==="buy"?"alım":"satım")+" kaydedildi",
-    body:symbol+" · "+quantity+" adet · $"+price.toFixed(2)+" · "+money(newTrade.value,"USD")+" · Gerçek emir gönderilmedi."});
-  savePaperAccount();
-  assistedDraft = null;
-  $("#approve-draft").classList.add("hidden");
-  $("#paper-message").textContent = `Sanal ${side === "buy" ? "alım" : "satım"} simülasyonu kaydedildi. Gerçek emir gönderilmedi.`;
-  renderPaper();
-}
-
-function monitorPaperStops() {
-  if (!["paper", "assisted"].includes(tradingMode) || paperAccount.positions.length === 0) return;
-  const quotes=matchingPaperQuotes();
-  for(const position of paperAccount.positions){
-    const quote=quotes.find(item=>item.symbol===position.symbol);
-    if(!quote)continue;
-    const stop=position.averageEntry*(1-riskSettings.stopLossPercent/100);
-    watchLongLevels({scope:"local-paper",sessionId:"manual",symbol:position.symbol,price:quote.price,stop,capturedAt:quote.capturedAt});
-  }
-  const { account, triggered } = triggerPaperStops({ account: paperAccount, quotes, settings: riskSettings });
-  if (!triggered.length) return;
-  paperAccount = account;
-  savePaperAccount();
-  renderPaper();
-  for(const trade of triggered)publishTradeAlert({id:"local-stop/"+trade.at+"/"+trade.symbol,level:"risk",
-    title:"Paper stop tetiklendi",body:trade.symbol+" · "+trade.quantity+" adet sanal pozisyon $"+
-      trade.price.toFixed(2)+" seviyesinde kapatıldı. Gerçek hesap etkilenmedi."});
-  showToast(`Stop eşiğine ulaşan ${triggered.length} sanal pozisyon kapatıldı.`);
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
 
 function showToast(message) {
   const toast = $("#toast");
   toast.textContent = message;
   toast.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("show"), 2300);
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
 }
 
-function setConnection(state, ageMs = null) {
-  const online = state.connected && !state.stale;
-  const banner = $("#connection-banner");
-  $("#connection-title").textContent = demoMode ? "Sentetik demo verisi gösteriliyor" : online ? "Atlas yerel köprüye bağlı" : state.stale ? "Atlas verisi güncel değil" : "Atlas bağlantısı kapalı";
-  $("#connection-description").textContent = demoMode ? "Bu örnek veriler gerçek hesap veya piyasa verisi içermez." : online ? "Bu zaman, Atlas ekranındaki tablonun son okuma anıdır. Kaynağın piyasa zaman damgası alınmıyor." : state.stale ? "Son görünür tablo okuması 30 saniyeyi geçti. Bu bilgi canlı piyasa zamanı değildir." : "Atlas Connect eklentisinden bağlantıyı başlat. Bu ekran canlı veri uydurmaz.";
-  $("#connection-age").textContent = demoMode ? "DEMO" : ageMs == null ? "Henüz veri yok" : ageMs < 1000 ? "Az önce" : `${Math.floor(ageMs / 1000)} sn önce`;
-  $("#side-source-state").textContent = demoMode ? "Demo" : online ? "Bağlı" : state.stale ? "Eski veri" : "Kapalı";
-  $("#bridge-control-state").textContent = demoMode ? "Sentetik örnek" : online ? "Yerel köprü bağlı" : state.stale ? "Güncellik sınırı aşıldı" : "Bağlantı kapalı";
-  $("#bridge-tag").textContent = demoMode ? "Demo" : online ? "Bağlı" : state.stale ? "Eski" : "Bekliyor";
-  $("#snapshot-badge").classList.toggle("off", !online && !demoMode);
-  $("#snapshot-badge").innerHTML = `<i></i> ${demoMode ? "Sentetik veri" : online ? "Atlas verisi" : state.stale ? "Eski veri" : "Bağlantı yok"}`;
-  banner.classList.toggle("connected", online);
+async function request(path, options = {}) {
+  try {
+    const response = await fetch(path, { cache: "no-store", ...options });
+    let data = null;
+    try { data = await response.json(); } catch { data = null; }
+    return { ok: response.ok, status: response.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
 }
 
-function renderPositions(snapshot) {
-  const positions = snapshot?.positions || [];
-  const currencies = [...new Set(positions.map(item => item.currency || null))];
-  const commonCurrency = positions.length && currencies.length === 1 ? currencies[0] : null;
-  const sum = commonCurrency ? positions.reduce((total, item) => total + item.positionValue, 0) : null;
-  $("#total-value").textContent = positions.length ? (sum == null ? "—" : money(sum, commonCurrency)) : "—";
-  $("#chart-total").textContent = positions.length ? (sum == null ? "—" : money(sum, commonCurrency)) : "—";
-  $("#positions-count").textContent = positions.length ? String(positions.length) : "—";
-  const allDailyReturnsKnown = positions.length && positions.every(item => Number.isFinite(item.dailyReturn));
-  $("#daily-return").textContent = commonCurrency && allDailyReturnsKnown ? money(positions.reduce((total, item) => total + item.dailyReturn, 0), commonCurrency) : "—";
-  $("#total-foot").textContent = positions.length ? (sum == null ? "Para birimi doğrulanamadı" : "Görünür pozisyonların toplamı") : "Atlas bağlantısı bekleniyor";
-  $("#positions-caption").textContent = positions.length ? `${positions.length} yakalanan satır · ${new Date(snapshot.capturedAt).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "Atlas tablo yakalaması bekleniyor";
+async function firstAvailable(paths, options) {
+  let last = { ok: false, status: 404, data: null, path: null };
+  for (const path of paths) {
+    const result = await request(path, options);
+    last = { ...result, path };
+    if (result.status !== 404) return last;
+  }
+  return last;
+}
 
+function jsonPost(body) {
+  return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) };
+}
+
+function jsonPut(body) {
+  return { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) };
+}
+
+function readPolicyForm() {
+  const mode = document.querySelector('input[name="mode"]:checked')?.value || "day";
+  if (!ACTIVE_MODES.has(mode)) throw new Error("Bu mod henüz seçilemez.");
+  const policy = {
+    capital: Number($("#risk-capital").value),
+    maxOrderValue: Number($("#risk-order").value),
+    maxDailyLossPercent: Number($("#risk-daily").value),
+    stopLossPercent: Number($("#risk-stop").value),
+    maxOpenPositions: Number($("#risk-positions").value),
+    maxTotalExposurePercent: Number($("#risk-exposure").value),
+    maxDrawdownPercent: Number($("#risk-drawdown").value),
+    maxTradesPerDay: Number($("#risk-trades").value),
+    allowedSymbols: Array.isArray(state.policy.allowedSymbols) ? state.policy.allowedSymbols : [],
+    killSwitch: state.killSwitch,
+    mode
+  };
+  normalizeRiskSettings(policy);
+  for (const [key, min, max] of [
+    ["maxOpenPositions", 1, 20],
+    ["maxTotalExposurePercent", 1, 100],
+    ["maxDrawdownPercent", 0.1, 100],
+    ["maxTradesPerDay", 1, 100]
+  ]) {
+    if (!Number.isFinite(policy[key]) || policy[key] < min || policy[key] > max) {
+      throw new Error("Limit değerleri geçerli aralıkta olmalı.");
+    }
+  }
+  return policy;
+}
+
+function fillPolicyForm(policy) {
+  $("#risk-capital").value = policy.capital;
+  $("#risk-order").value = policy.maxOrderValue;
+  $("#risk-daily").value = policy.maxDailyLossPercent;
+  $("#risk-stop").value = policy.stopLossPercent;
+  $("#risk-positions").value = policy.maxOpenPositions;
+  $("#risk-exposure").value = policy.maxTotalExposurePercent;
+  $("#risk-drawdown").value = policy.maxDrawdownPercent;
+  $("#risk-trades").value = policy.maxTradesPerDay;
+  const mode = ACTIVE_MODES.has(policy.mode) ? policy.mode : "day";
+  const input = document.querySelector(`input[name="mode"][value="${mode}"]`);
+  if (input) input.checked = true;
+}
+
+function connectionLabel(snapshot, quotes) {
+  const live = [quotes, snapshot].filter(item => item?.connected);
+  if (live.length) return "Bağlı";
+  if (snapshot?.stale || quotes?.stale) return "Eski veri";
+  return "Kapalı";
+}
+
+function normalizeLedger(raw, fallbackCapital) {
+  if (!raw || typeof raw !== "object") return emptyLedger();
+  const positions = Array.isArray(raw.positions) ? raw.positions
+    : raw.position ? [raw.position]
+    : raw.openPosition ? [raw.openPosition]
+    : Array.isArray(raw.state?.positions) ? raw.state.positions
+    : raw.state?.openPosition ? [raw.state.openPosition]
+    : [];
+  const trades = Array.isArray(raw.trades) ? raw.trades
+    : Array.isArray(raw.state?.trades) ? raw.state.trades
+    : [];
+  const cash = Number(raw.cash ?? raw.state?.cash ?? fallbackCapital);
+  const equity = Number(raw.equity ?? cash);
+  const dailyLoss = Number(raw.dailyLoss ?? raw.state?.dailyLoss ?? 0);
+  return {
+    cash: Number.isFinite(cash) ? cash : fallbackCapital,
+    equity: Number.isFinite(equity) ? equity : fallbackCapital,
+    dailyLoss: Number.isFinite(dailyLoss) ? dailyLoss : 0,
+    maxDrawdownPct: Number(raw.maxDrawdownPct ?? raw.maxDrawdownPercent ?? 0) || 0,
+    positions: positions.filter(item => item && item.symbol),
+    trades,
+    source: raw.source || "ledger"
+  };
+}
+
+function fallbackDecisions(multi, quotes) {
+  const trades = multi?.report?.trades || multi?.state?.trades || [];
+  const fromTrades = trades.slice(0, 12).map(trade => ({
+    time: trade.time || trade.at,
+    symbol: trade.symbol,
+    mode: state.policy.mode,
+    action: trade.side === "buy" ? "buy" : "sell",
+    reason: trade.reason || (trade.side === "buy" ? "Paper alım kaydedildi." : "Paper satım kaydedildi."),
+    checks: []
+  }));
+  if (fromTrades.length) return fromTrades;
+  if (!quotes?.connected) {
+    return [{
+      time: new Date().toISOString(),
+      symbol: "—",
+      mode: state.policy.mode,
+      action: "hold",
+      reason: quotes?.stale ? "Veri eski olduğu için bot bekliyor." : "Atlas verisi yok. Bot yeni giriş yapmaz.",
+      checks: [{ name: "Veri güncelliği", passed: false }]
+    }];
+  }
+  if (state.killSwitch) {
+    return [{
+      time: new Date().toISOString(),
+      symbol: "—",
+      mode: state.policy.mode,
+      action: "hold",
+      reason: "Kill Switch açık. Yeni giriş yok.",
+      checks: [{ name: "Kill Switch", passed: false }]
+    }];
+  }
+  return [{
+    time: new Date().toISOString(),
+    symbol: "—",
+    mode: state.policy.mode,
+    action: "hold",
+    reason: state.botRunning ? (multi?.report?.status || "Koşul oluşmadı, bot bekliyor.") : "Bot durdu. Başlatınca kararlar burada görünür.",
+    checks: [{ name: "Bot durumu", passed: state.botRunning }]
+  }];
+}
+
+function actionLabel(action) {
+  if (action === "buy" || action === "BUY") return "Al";
+  if (action === "sell" || action === "SELL") return "Sat";
+  return "Bekle";
+}
+
+function renderStatus() {
+  $("#status-connection").textContent = state.connection;
+  $("#status-mode").textContent = MODE_LABELS[state.policy.mode] || "Gün içi";
+  const limit = state.policy.capital * state.policy.maxDailyLossPercent / 100;
+  const used = Math.max(0, state.ledger.dailyLoss || 0);
+  const pct = limit > 0 ? Math.min(100, used / limit * 100) : 0;
+  $("#status-loss-text").textContent = `${money(used)} / ${money(limit)}`;
+  $("#status-loss-fill").style.width = `${pct}%`;
+  $("#status-loss-meter").setAttribute("aria-valuenow", String(Math.round(pct)));
+  const kill = $("#kill-switch");
+  kill.setAttribute("aria-pressed", state.killSwitch ? "true" : "false");
+  kill.textContent = state.killSwitch ? "Kill Switch açık" : "Kill Switch";
+}
+
+function renderBotState() {
+  const banner = $("#bot-state");
+  if (state.killSwitch) {
+    banner.textContent = "Kill Switch açık. Yeni giriş yok. Devam etmek için Kill Switch’i kapat.";
+    return;
+  }
+  if (state.connection === "Kapalı") {
+    banner.textContent = "Atlas bağlantısı kapalı. Atlas sekmesinde eklentiyi açıp bağlantıyı başlat.";
+    return;
+  }
+  if (state.connection === "Eski veri") {
+    banner.textContent = "Atlas verisi eski. Bot yeni giriş yapmaz; görünür listeyi yenile.";
+    return;
+  }
+  if (state.botRunning) {
+    banner.textContent = "Bot çalışıyor. Limitler ve seçilen mod içinde paper karar verir.";
+    return;
+  }
+  banner.textContent = "Bot durdu. Limitleri kaydet ve Botu başlat.";
+}
+
+function renderPositions() {
+  const positions = state.ledger.positions || [];
+  $("#positions-caption").textContent = positions.length ? `${positions.length} açık paper pozisyon` : "Paper pozisyon yok.";
   if (!positions.length) {
-    $("#positions-body").innerHTML = '<tr class="empty-row"><td colspan="6">Atlas\'a bağlandığında görünür pozisyonlar burada listelenecek.</td></tr>';
-    $("#chart-empty strong").textContent = "Henüz Atlas verisi alınmadı";
-    $("#chart-empty span").textContent = "Bağlandıktan sonra görünür pozisyon dağılımı burada gösterilir.";
-    $("#chart-empty").classList.remove("hidden");
-    $("#chart-wrap").classList.add("hidden");
+    $("#positions-body").innerHTML = '<tr class="empty-row"><td colspan="7">Açık paper pozisyon yok. Limitleri kaydedip botu başlat.</td></tr>';
     return;
   }
   $("#positions-body").innerHTML = positions.map(item => {
-    const change = item.dailyReturn;
-    const changeClass = change == null ? "" : change >= 0 ? "return-pos" : "return-neg";
-    return `<tr><td><span class="symbol-cell"><span class="symbol-avatar">${escapeHtml(item.symbol.slice(0, 2))}</span>${escapeHtml(item.symbol)}</span></td><td>${money(item.price, item.currency)}</td><td>${number(item.quantity)}</td><td>${money(item.positionValue, item.currency)}</td><td class="${changeClass}">${change == null ? "—" : `${change >= 0 ? "+" : "−"}${money(Math.abs(change), item.currency)}`}</td><td>···</td></tr>`;
+    const qty = Number(item.quantity);
+    const entry = Number(item.averageEntry ?? item.entry ?? item.entryPrice);
+    const last = Number(item.lastPrice ?? item.price);
+    const stop = Number(item.stop ?? (Number.isFinite(entry) ? entry * (1 - state.policy.stopLossPercent / 100) : NaN));
+    const target = Number(item.target);
+    const pnl = Number.isFinite(last) && Number.isFinite(entry) && Number.isFinite(qty) ? (last - entry) * qty : Number(item.pnl);
+    const pnlClass = !Number.isFinite(pnl) ? "" : pnl >= 0 ? "return-pos" : "return-neg";
+    return `<tr>
+      <td>${escapeHtml(item.symbol)}</td>
+      <td>${number(qty)}</td>
+      <td>${money(entry)}</td>
+      <td>${money(last)}</td>
+      <td>${money(stop)}</td>
+      <td>${money(target)}</td>
+      <td class="${pnlClass}">${money(pnl)}</td>
+    </tr>`;
   }).join("");
-  if (!commonCurrency) {
-    $("#chart-empty").classList.remove("hidden");
-    $("#chart-empty strong").textContent = "Ortak para birimi belirlenemedi";
-    $("#chart-empty span").textContent = "Farklı veya bilinmeyen para birimleriyle toplam ve grafik gösterilmiyor.";
-    $("#chart-wrap").classList.add("hidden");
+}
+
+function renderDecisions() {
+  const list = $("#decision-list");
+  if (!state.decisions.length) {
+    list.innerHTML = '<li class="empty-state">Henüz karar yok. Bot başlayınca gerekçeler burada görünür.</li>';
     return;
   }
-  $("#chart-empty strong").textContent = "Henüz Atlas verisi alınmadı";
-  $("#chart-empty span").textContent = "Bağlandıktan sonra görünür pozisyon dağılımı burada gösterilir.";
-  $("#chart-empty").classList.add("hidden");
-  $("#chart-wrap").classList.remove("hidden");
-  renderChart(positions);
-}
-
-function renderCouncil() {
-  const list = buildLocalCouncil({
-    portfolio: currentData?.snapshot,
-    portfolioConnected: Boolean(currentData?.connected),
-    portfolioStale: Boolean(currentData?.stale),
-    quotes: currentQuoteData?.snapshot,
-    quotesConnected: Boolean(currentQuoteData?.connected),
-    quotesStale: Boolean(currentQuoteData?.stale)
-  });
-  $("#council-results").innerHTML = list.map(item => `<article class="council-card"><span class="tag ${item.state.includes("eski") || item.state.includes("bekleniyor") ? "locked" : "neutral"}">${escapeHtml(item.state)}</span><h3>${escapeHtml(item.role)}</h3><p>${escapeHtml(item.detail)}</p></article>`).join("");
-  $("#council-captured-at").textContent = currentData?.snapshot?.capturedAt
-    ? `Portföy ekranı yerel okuma zamanı ${new Date(currentData.snapshot.capturedAt).toLocaleTimeString("tr-TR")}`
-    : "Atlas verisi henüz alınmadı";
-  const proposal = buildPaperStrategyProposal({
-    quotes: currentQuoteData?.snapshot,
-    quotesConnected: Boolean(currentQuoteData?.connected),
-    quotesStale: Boolean(currentQuoteData?.stale),
-    ...riskSettings
-  });
-  $("#strategy-state").textContent = activePaperStrategy?.id === proposal.id ? "Paper'a uygulandı · giriş beklemede" : proposal.state;
-  $("#strategy-entry").textContent = proposal.entryPolicy;
-  $("#strategy-risk").textContent = proposal.riskPolicy;
-  $("#strategy-rationale").textContent = proposal.rationale;
-  $("#apply-strategy").textContent = activePaperStrategy?.id === proposal.id ? "Plan Paper modunda" : "Paper planını uygula";
-  $("#apply-strategy").disabled = activePaperStrategy?.id === proposal.id;
-}
-
-function renderChart(positions) {
-  const svg = $("#portfolio-chart");
-  const sorted = [...positions].sort((a, b) => b.positionValue - a.positionValue).slice(0, 12);
-  const maximum = Math.max(...sorted.map(item => item.positionValue), 1);
-  const barWidth = 32;
-  const gap = 22;
-  const chartHeight = 172;
-  const chartTop = 10;
-  const chartBottom = 188;
-  const bars = sorted.map((item, index) => {
-    const height = Math.max(4, (item.positionValue / maximum) * chartHeight);
-    const x = 34 + index * (barWidth + gap);
-    const y = chartBottom - height;
-    return `<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" rx="5" fill="${index === 0 ? "#86b5ff" : "#527db1"}" opacity="${index === 0 ? "1" : ".72"}"><title>${escapeHtml(item.symbol)} ${money(item.positionValue, item.currency)}</title></rect><text x="${x + barWidth / 2}" y="210" text-anchor="middle" fill="#8190a3" font-size="9">${escapeHtml(item.symbol)}</text>`;
+  list.innerHTML = state.decisions.slice(0, 20).map(item => {
+    const failed = (item.checks || []).filter(check => check && check.passed === false);
+    const time = item.time ? new Date(item.time).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+    return `<li class="decision">
+      <div class="decision-top">
+        <span>${escapeHtml(time)}</span>
+        <strong>${escapeHtml(item.symbol || "—")}</strong>
+        <span>${escapeHtml(MODE_LABELS[item.mode] || MODE_LABELS[state.policy.mode])}</span>
+        <span class="decision-action">${escapeHtml(actionLabel(item.action))}</span>
+      </div>
+      <p>${escapeHtml(item.reason || "Gerekçe yok.")}</p>
+      ${failed.length ? `<div class="check-fail">Risk kontrolü kaldı: ${failed.map(check => escapeHtml(check.name || "kontrol")).join(", ")}</div>` : '<div class="check-pass">Risk kontrolleri geçti veya bekleniyor.</div>'}
+    </li>`;
   }).join("");
-  const lines = [0, 1, 2, 3].map(i => `<line x1="15" y1="${chartTop + i * 56}" x2="745" y2="${chartTop + i * 56}" stroke="#25303d" stroke-width="1"/>`).join("");
-  svg.innerHTML = `${lines}${bars}`;
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+function renderControls() {
+  $("#bot-start").disabled = state.botRunning || state.killSwitch;
+  $("#bot-stop").disabled = !state.botRunning;
+  $("#risk-apply-note").textContent = state.botRunning
+    ? "Bot çalışıyor. Kaydedilen limitler bir sonraki döngüden itibaren uygulanır."
+    : "Bot dururken kaydedilen limitler hemen geçerli olur.";
+}
+
+function renderSettings() {
+  $("#settings-connection").textContent = state.connection === "Bağlı"
+    ? "Atlas yerel köprüye bağlı."
+    : state.connection === "Eski veri"
+      ? "Son Atlas okuması güncel değil."
+      : "Atlas bağlantısı kapalı.";
+  const health = state.health;
+  $("#settings-health").textContent = health?.ok
+    ? "Yerel sunucu çalışıyor. Canlı emir yürütme kapalı."
+    : "Yerel sunucuya ulaşılamadı. Uygulamayı yeniden başlat.";
+}
+
+function renderAll() {
+  renderStatus();
+  renderBotState();
+  renderPositions();
+  renderDecisions();
+  renderControls();
+  renderSettings();
+  window.dispatchEvent(new CustomEvent("atlas:state", { detail: getPublicState() }));
+}
+
+function getPublicState() {
+  return {
+    policy: { ...state.policy },
+    ledger: state.ledger,
+    quotes: state.quotes,
+    snapshot: state.snapshot,
+    connection: state.connection,
+    botRunning: state.botRunning,
+    killSwitch: state.killSwitch
+  };
+}
+
+async function loadPolicy() {
+  const result = await request("/api/risk-policy");
+  if (result.ok && result.data) {
+    state.botApi = true;
+    state.policy = { ...DEFAULT_POLICY, ...result.data, mode: result.data.mode || state.policy.mode };
+    state.killSwitch = Boolean(result.data.killSwitch);
+    state.policySource = "server";
+    fillPolicyForm(state.policy);
+    return;
+  }
+  if (state.policySource === "defaults") fillPolicyForm(state.policy);
+  state.policySource = result.status === 404 ? "fallback" : state.policySource;
+}
+
+async function savePolicy(policy) {
+  const put = await request("/api/risk-policy", jsonPut(policy));
+  if (put.ok) {
+    state.botApi = true;
+    state.policy = { ...state.policy, ...policy, ...(put.data || {}) };
+    state.policySource = "server";
+    return "Risk limitleri kaydedildi.";
+  }
+  if (put.status !== 404 && put.data?.error) throw new Error(put.data.error);
+  const legacy = {
+    capital: policy.capital,
+    maxOrderValue: policy.maxOrderValue,
+    maxDailyLossPercent: policy.maxDailyLossPercent,
+    stopLossPercent: policy.stopLossPercent
+  };
+  const configured = await request("/api/multi-asset-paper/configure", jsonPost({ risk: legacy }));
+  state.policy = { ...state.policy, ...policy };
+  state.policySource = "fallback";
+  if (configured.ok) return "Limitler kaydedildi. Ek bot limitleri yeni sunucu hazır olunca uygulanır.";
+  if (configured.status === 400) return "Limitler bu ekranda tutuldu. Çalışan paper hesabı durunca yeniden kaydet.";
+  return "Limitler bu oturumda uygulandı. Sunucu risk kaydı henüz yok.";
 }
 
 async function refresh() {
-  if (demoMode) {
-    currentData = DEMO;
-    currentQuoteData = null;
-    setConnection({ connected: false }, null);
-    renderPositions(DEMO.snapshot);
-    renderWatchlist();
-    renderPaper();
-    renderCouncil();
+  const [health, snapshot, quotes, botStatus, ledgerNew, decisionsNew, multi] = await Promise.all([
+    request("/api/health"),
+    request("/api/atlas/snapshot"),
+    request("/api/atlas/quotes"),
+    firstAvailable(["/api/bot/status"]),
+    firstAvailable(["/api/paper/ledger", "/api/bot/ledger"]),
+    firstAvailable(["/api/bot/decisions"]),
+    request("/api/multi-asset-paper/status")
+  ]);
+
+  state.health = health.data;
+  state.snapshot = snapshot.data;
+  state.quotes = quotes.data;
+  state.connection = connectionLabel(snapshot.data, quotes.data);
+
+  if (botStatus.ok && botStatus.data) {
+    state.botApi = true;
+    state.botRunning = Boolean(botStatus.data.running ?? botStatus.data.enabled);
+    if (botStatus.data.mode) state.policy.mode = botStatus.data.mode;
+    if (typeof botStatus.data.killSwitch === "boolean") state.killSwitch = botStatus.data.killSwitch;
+  } else {
+    state.botRunning = Boolean(multi.data?.config?.enabled);
+  }
+
+  if (ledgerNew.ok && ledgerNew.data) {
+    state.ledger = normalizeLedger(ledgerNew.data, state.policy.capital);
+  } else if (multi.ok && multi.data) {
+    state.ledger = normalizeLedger({
+      ...(multi.data.report || {}),
+      ...(multi.data.state || {}),
+      cash: multi.data.report?.cash ?? multi.data.state?.cash,
+      equity: multi.data.report?.equity,
+      dailyLoss: multi.data.report?.dailyLoss ?? multi.data.state?.dailyLoss,
+      position: multi.data.report?.position ?? multi.data.state?.openPosition,
+      trades: multi.data.report?.trades ?? multi.data.state?.trades,
+      source: "fallback"
+    }, state.policy.capital);
+  } else {
+    state.ledger = emptyLedger();
+    state.ledger.cash = state.policy.capital;
+    state.ledger.equity = state.policy.capital;
+  }
+
+  if (decisionsNew.ok && Array.isArray(decisionsNew.data?.decisions || decisionsNew.data)) {
+    state.decisions = decisionsNew.data.decisions || decisionsNew.data;
+  } else {
+    state.decisions = fallbackDecisions(multi.data, quotes.data);
+  }
+
+  renderAll();
+}
+
+async function startBot() {
+  const policy = readPolicyForm();
+  await savePolicy(policy);
+  const started = await firstAvailable(["/api/bot/start"], jsonPost({ mode: policy.mode }));
+  if (started.ok) {
+    showToast("Bot başlatıldı.");
+    await refresh();
     return;
   }
-  try {
-    const [response, quoteResponse] = await Promise.all([
-      fetch("/api/atlas/snapshot", { cache: "no-store" }),
-      fetch("/api/atlas/quotes", { cache: "no-store" })
+  if (started.status !== 404 && started.data?.error) throw new Error(started.data.error);
+  const fallback = await request("/api/multi-asset-paper/start", jsonPost({
+    risk: {
+      capital: policy.capital,
+      maxOrderValue: policy.maxOrderValue,
+      maxDailyLossPercent: policy.maxDailyLossPercent,
+      stopLossPercent: policy.stopLossPercent
+    }
+  }));
+  if (!fallback.ok) throw new Error(fallback.data?.error || "Bot başlatılamadı. Atlas’ta en az iki güncel USD sembolü görünür olmalı.");
+  showToast("Paper bot başlatıldı.");
+  await refresh();
+}
+
+async function stopBot() {
+  const stopped = await firstAvailable(["/api/bot/stop"], jsonPost({}));
+  if (stopped.ok) {
+    showToast("Bot durduruldu.");
+    await refresh();
+    return;
+  }
+  const fallback = await request("/api/multi-asset-paper/stop", jsonPost({}));
+  if (!fallback.ok && fallback.status !== 404) throw new Error(fallback.data?.error || "Bot durdurulamadı.");
+  showToast("Bot durduruldu.");
+  await refresh();
+}
+
+async function applyKillSwitch(closePositions) {
+  const payload = { enabled: true, closePositions: Boolean(closePositions) };
+  const killed = await firstAvailable(["/api/bot/kill-switch", "/api/bot/kill"], jsonPost(payload));
+  if (!killed.ok) {
+    await Promise.all([
+      request("/api/multi-asset-paper/stop", jsonPost({})),
+      request("/api/atlas-paper/stop", jsonPost({})),
+      request("/api/intraday-paper/stop", jsonPost({})),
+      request("/api/paper-parallel/stop", jsonPost({}))
     ]);
-    const [data, quoteData] = await Promise.all([response.json(), quoteResponse.json()]);
-    currentData = data;
-    currentQuoteData = quoteData;
-    const states = [data, quoteData].filter(item => item.connected || item.stale).sort((a, b) => (a.ageMs ?? Infinity) - (b.ageMs ?? Infinity));
-    const newest = states.find(item => item.connected) || states[0] || data;
-    setConnection(newest, newest.ageMs);
-    renderPositions(data.snapshot);
-    renderWatchlist();
-    monitorPaperStops();
-    renderPaper();
-    renderCouncil();
-  } catch {
-    setConnection({ connected: false }, null);
-    renderPositions(null);
-    currentData = null;
-    currentQuoteData = null;
-    renderWatchlist();
-    renderPaper();
-    renderCouncil();
+  }
+  state.killSwitch = true;
+  state.botRunning = false;
+  showToast(closePositions ? "Kill Switch açıldı. Açık paper pozisyonları kapatma isteği gönderildi." : "Kill Switch açıldı. Yeni giriş yok.");
+  await refresh();
+}
+
+async function clearKillSwitch() {
+  const cleared = await firstAvailable(["/api/bot/kill-switch", "/api/bot/kill"], jsonPost({ enabled: false }));
+  if (!cleared.ok && cleared.status !== 404 && cleared.data?.error) throw new Error(cleared.data.error);
+  if (state.policySource === "server") {
+    await request("/api/risk-policy", jsonPut({ ...state.policy, killSwitch: false }));
+  }
+  state.killSwitch = false;
+  showToast("Kill Switch kapatıldı.");
+  await refresh();
+}
+
+function setTab(tab) {
+  state.tab = tab === "performance" ? "performance" : "bot";
+  for (const button of document.querySelectorAll(".tab")) {
+    const active = button.dataset.tab === state.tab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  const bot = $("#view-bot");
+  const performance = $("#view-performance");
+  bot.classList.toggle("hidden", state.tab !== "bot");
+  performance.classList.toggle("hidden", state.tab !== "performance");
+  bot.hidden = state.tab !== "bot";
+  performance.hidden = state.tab !== "performance";
+}
+
+function openSettings() {
+  state.lastFocus = document.activeElement;
+  $("#settings-drawer").hidden = false;
+  $("#settings-backdrop").hidden = false;
+  $("#settings-backdrop").classList.remove("hidden");
+  $("#settings-open").setAttribute("aria-expanded", "true");
+  $("#settings-close").focus();
+}
+
+function closeSettings() {
+  $("#settings-drawer").hidden = true;
+  $("#settings-backdrop").hidden = true;
+  $("#settings-backdrop").classList.add("hidden");
+  $("#settings-open").setAttribute("aria-expanded", "false");
+  (state.lastFocus || $("#settings-open")).focus();
+}
+
+function trapDrawerFocus(event) {
+  if ($("#settings-drawer").hidden || event.key !== "Tab") return;
+  const focusable = [...$("#settings-drawer").querySelectorAll("button, [href], input, select, textarea")].filter(item => !item.disabled);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
   }
 }
 
-function getWatchlist() {
-  try {
-    const saved = JSON.parse(localStorage.getItem("atlas-watchlist") || "null");
-    if (Array.isArray(saved)) {
-      const normalized = normalizeWatchlist(saved);
-      if (saved.some(item => typeof item === "string")) localStorage.setItem("atlas-watchlist", JSON.stringify(normalized));
-      return normalized;
-    }
-  } catch {}
-  return [...DEFAULT_WATCHLIST];
-}
-
-function saveWatchlist(items) {
-  localStorage.setItem("atlas-watchlist", JSON.stringify(items));
-  renderWatchlist();
-}
-
-const watchHistory = new Map();
-let historyQueue = [];
-let runningHistory = 0;
-
-function requestWatchHistory(entry, key) {
-  if (demoMode || watchHistory.get(key)?.expires > Date.now()) return;
-  watchHistory.set(key, { expires: Infinity });
-  historyQueue.push({ entry, key });
-  drainHistoryQueue();
-}
-
-function drainHistoryQueue() {
-  while (runningHistory < 4 && historyQueue.length) {
-    const { entry, key } = historyQueue.shift();
-    runningHistory++;
-    const query = new URLSearchParams({ symbol: entry.symbol, market: entry.market });
-    fetch(`/api/market/history?${query}`)
-      .then(response => response.ok ? response.json() : null)
-      .catch(() => null)
-      .then(data => {
-        watchHistory.set(key, { data, expires: Date.now() + (data ? 300000 : 30000) });
-        runningHistory--;
-        drainHistoryQueue();
-        renderWatchlist();
-      });
-  }
-}
-
-function renderWatchlist() {
-  const items = getWatchlist();
-  const atlasQuotes = demoMode || !currentQuoteData?.connected || currentQuoteData.stale ? [] : currentQuoteData?.snapshot?.quotes || [];
-  const atlasEntries = atlasQuotes.flatMap(quote => {
-    const market = quote.market || (quote.currency === "USD" ? "US" : quote.currency === "TRY" ? "BIST" : null);
-    if (!market || items.some(item => item.symbol === quote.symbol && item.market === market)) return [];
-    return [{ symbol: quote.symbol, market, assetType: "OTHER", atlasQuote: quote }];
-  });
-  const displayedItems = [...items, ...atlasEntries];
-  const positions = currentData?.connected && !currentData.stale ? currentData?.snapshot?.positions || [] : [];
-  const hasSnapshot = Array.isArray(currentData?.snapshot?.positions);
-  const marketLabels = { US: "ABD", BIST: "BIST" };
-  const typeLabels = { ETF: "ETF", STOCK: "Hisse", OTHER: "Diğer" };
-  const template = items.length ? "" : '<div class="watch-item"><span class="watch-meta">Kayıtlı sembol yok. Yukarıdaki formdan ekleyebilir veya örnek listeyi yükleyebilirsin.</span><button class="button" data-watch-template>SOXL ve SOXS örneğini ekle</button></div>';
-  $("#watchlist-items").innerHTML = template + displayedItems.map(entry => {
-    const inPositions = positions.some(position => position.symbol === entry.symbol);
-    const status = demoMode ? (inPositions ? "Demo portföyünde" : "Demo veride yok") : hasSnapshot ? (inPositions ? "Portföyde" : "Pozisyon listesinde yok") : "Atlas verisi bekleniyor";
-    const key = `${entry.market}:${entry.symbol}`;
-    const quoteState = entry.atlasQuote ? { quote: entry.atlasQuote } : matchWatchlistQuote(entry, items, atlasQuotes);
-    const positionQuote = !demoMode && !quoteState?.quote && quoteState?.status !== "ambiguous" ? quoteFromPosition(entry, positions) : null;
-    requestWatchHistory(entry, key);
-    const history = watchHistory.get(key)?.data;
-    const quote = quoteState?.quote || positionQuote;
-    let quoteMarkup = "";
-    let periodMarkup = "";
-    if (quote) {
-      const isPositionQuote = Boolean(positionQuote && !quoteState?.quote);
-      const dataState = isPositionQuote ? currentData : currentQuoteData;
-      const age = dataState?.ageMs;
-      const ageLabel = age == null ? "okuma zamanı bilinmiyor" : age < 1000 ? "az önce okundu" : `${Math.floor(age / 1000)} sn önce okundu`;
-      const freshness = dataState?.stale ? `Eski Atlas ekranı · ${ageLabel}` : `${isPositionQuote ? "Atlas portföyü" : "Atlas takip listesi"} · ${ageLabel}`;
-      const returns = quotePeriodReturns(quote);
-      const daily = returns["1D"];
-      const dailyMarkup = Number.isFinite(daily) ? `<span class="return-pill ${daily >= 0 ? "return-pos" : "return-neg"}">${daily >= 0 ? "+" : "−"}${Math.abs(daily).toFixed(2)}%</span>` : "";
-      quoteMarkup = `<span class="watch-quote"><strong>${money(quote.price, quote.currency)} ${dailyMarkup}</strong><small class="${dataState?.stale ? "stale" : ""}">${freshness}</small></span>`;
-
-    } else if (!demoMode) {
-      quoteMarkup = `<span class="watch-quote empty">${quoteState?.status === "ambiguous" ? "Piyasa eşleşmesi belirsiz" : "Atlas görünür fiyatı bekleniyor"}</span>`;
-    }
-    if (history) {
-      const returns = quote ? returnsFromAtlas(quote, history) : quotePeriodReturns(history);
-      periodMarkup = `<span class="watch-performance">${PERFORMANCE_PERIODS.map(period => { const value = returns[period.id]; return `<span class="performance-value ${Number.isFinite(value) ? value >= 0 ? "return-pos" : "return-neg" : "unavailable"}" title="${period.title}"><small>${period.label}</small><b>${Number.isFinite(value) ? `${value >= 0 ? "+" : "−"}${Math.abs(value).toFixed(2)}%` : "—"}</b></span>`; }).join("")}</span>`;
-      periodMarkup += `<span class="watch-meta">${quote ? "Atlas fiyatı / Yahoo geçmiş kapanışları" : "Yahoo Finance · günlük geçmiş"} · ${escapeHtml(history.asOf.slice(0, 10))}</span>`;
-    } else {
-      const returns = quotePeriodReturns(quote);
-      periodMarkup = `<span class="watch-performance">${PERFORMANCE_PERIODS.map(period => { const value = returns[period.id]; return `<span class="performance-value ${Number.isFinite(value) ? value >= 0 ? "return-pos" : "return-neg" : "unavailable"}" title="${period.title}"><small>${period.label}</small><b>${Number.isFinite(value) ? `${value >= 0 ? "+" : "−"}${Math.abs(value).toFixed(2)}%` : "—"}</b></span>`; }).join("")}</span>`;
-    }
-    return `<div class="watch-item"><span class="watch-symbol">${escapeHtml(entry.symbol)}</span><span class="watch-meta">${marketLabels[entry.market]} · ${status}</span><span class="watch-type">${typeLabels[entry.assetType]}</span>${entry.atlasQuote ? "" : `<button class="remove-symbol" data-remove="${escapeHtml(key)}" aria-label="${escapeHtml(entry.symbol)} sembolünü çıkar">×</button>`}${quoteMarkup}${periodMarkup}</div>`;
-  }).join("");
-}
-
-$("#symbol-form").addEventListener("submit", event => {
+document.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click", () => setTab(button.dataset.tab)));
+document.querySelectorAll("[data-tab-link]").forEach(link => link.addEventListener("click", event => {
   event.preventDefault();
-  const input = $("#symbol-input");
-  const result = validateWatchlistEntry(input.value, $("#asset-type").value, $("#market").value);
-  if (!result.ok) { showToast(result.error); return; }
-  const entry = result.entry;
-  const items = getWatchlist();
-  if (items.some(item => item.market === entry.market && item.symbol === entry.symbol)) { showToast(`${entry.symbol} zaten bu piyasada takip listende.`); return; }
-  saveWatchlist([...items, entry]);
-  input.value = "";
-  showToast(`${entry.symbol} takip listene eklendi.`);
-});
-
-$("#watchlist-items").addEventListener("click", event => {
-  if (event.target.closest("[data-watch-template]") && !getWatchlist().length) {
-    saveWatchlist(["SOXL", "SOXS"].map(symbol => ({ symbol, market: "US", assetType: "ETF" })));
-    return;
-  }
-  const button = event.target.closest("[data-remove]");
-  if (!button) return;
-  const [market, symbol] = button.dataset.remove.split(":");
-  saveWatchlist(getWatchlist().filter(entry => entry.market !== market || entry.symbol !== symbol));
-  showToast(`${symbol} listeden çıkarıldı.`);
-});
-
-$("#add-symbol-open").addEventListener("click", () => $("#symbol-input").focus());
-$("#refresh-button").addEventListener("click", () => { demoMode = false; refresh(); showToast("Atlas bağlantı durumu yenilendi."); });
-$("#connect-button").addEventListener("click", () => showToast("Atlas sekmesinde Atlas Connect eklentisini açıp bağlantıyı başlat."));
-$("#demo-button").addEventListener("click", () => { demoMode = true; refresh(); showToast("Sentetik demo verisi gösteriliyor."); });
-$("#apply-strategy").addEventListener("click", () => {
-  const proposal = buildPaperStrategyProposal({
-    quotes: currentQuoteData?.snapshot,
-    quotesConnected: Boolean(currentQuoteData?.connected),
-    quotesStale: Boolean(currentQuoteData?.stale),
-    ...riskSettings
-  });
-  activePaperStrategy = { ...proposal, appliedAt: new Date().toISOString() };
-  localStorage.setItem("atlas-paper-strategy", JSON.stringify(activePaperStrategy));
-  tradingMode = "paper";
-  localStorage.setItem("atlas-trading-mode", JSON.stringify(tradingMode));
-  renderPaper();
-  renderCouncil();
-  $("#paper-message").textContent = "SOXL Paper bekleme planı uygulandı. Kotasyon ve trend geçmişi doğrulanmadığı için sanal emir açılmadı.";
-  showToast("Paper bekleme planı etkin. Emir gönderilmedi.");
-});
-
-$("#trading-mode").addEventListener("change", event => {
-  tradingMode = event.target.value;
-  localStorage.setItem("atlas-trading-mode", JSON.stringify(tradingMode));
-  assistedDraft = null;
-  $("#approve-draft").classList.add("hidden");
-  $("#paper-message").textContent = tradingMode === "live" ? "Canlı yürütme kilitli. Hiçbir aracı kurum bağlantısı veya emir API'si yok." : "";
-  renderPaper();
-});
-
-$("#save-risk").addEventListener("click", async () => {
-  try {
-    const next = normalizeRiskSettings({
-      capital: Number($("#risk-capital").value),
-      maxOrderValue: Number($("#risk-order-limit").value),
-      maxDailyLossPercent: Number($("#risk-daily-loss").value),
-      stopLossPercent: Number($("#risk-stop-loss").value)
-    });
-    const balance = Math.round((paperAccount.cash + next.capital - riskSettings.capital) * 100) / 100;
-    if (balance < 0) throw new Error("Sermaye düşüşü mevcut sanal nakdi aşamaz. Önce pozisyonları kapat veya sanal hesabı sıfırla.");
-    paperAccount.cash = balance;
-    riskSettings = next;
-    riskFormDirty = false;
-    localStorage.setItem("atlas-risk-settings", JSON.stringify(riskSettings));
-    savePaperAccount();
-    renderPaper();
-    try {
-      const response = await fetch("/api/multi-asset-paper/configure", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ risk: riskSettings }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Çoklu paper hesabı güncellenemedi");
-      $("#paper-message").textContent = "Dashboard ve kapalı çoklu paper hesabının risk sınırları güncellendi.";
-      showToast("Kullanıcı risk ayarları kaydedildi.");
-    } catch (error) {
-      $("#paper-message").textContent = "Dashboard risk ayarları kaydedildi. Çoklu paper hesabı güncellenemedi: " + error.message;
-      showToast("Dashboard risk ayarları kaydedildi.");
-    }
-  } catch (error) { $("#paper-message").textContent = error.message; }
-});
-
-document.querySelectorAll("#risk-capital,#risk-order-limit,#risk-daily-loss,#risk-stop-loss").forEach(input => input.addEventListener("input", () => { riskFormDirty = true; }));
-
-$("#paper-symbol").addEventListener("change", updatePaperQuote);
-$("#paper-side").addEventListener("change", () => { assistedDraft = null; $("#approve-draft").classList.add("hidden"); });
-$("#paper-order-form").addEventListener("submit", event => {
-  event.preventDefault();
-  if (tradingMode !== "paper") return;
-  try { acceptPaperAction(); }
-  catch (error) { $("#paper-message").textContent = error.message; }
-});
-
-$("#draft-button").addEventListener("click", () => {
-  const side = $("#paper-side").value;
-  const symbol = $("#paper-symbol").value;
-  const quantity = Number($("#paper-quantity").value);
-  const price = paperPrice(symbol);
-  const result = evaluatePaperOrder({ side, symbol, quantity, price, account: paperAccount, settings: riskSettings, dailyLoss: currentDailyLoss() });
-  if (!result.allowed) { $("#paper-message").textContent = result.errors.join(". "); return; }
-  assistedDraft = { side, symbol, quantity, price };
-  $("#paper-message").textContent = `Taslak ${side} ${quantity} ${symbol} · ${money(result.orderValue, "USD")}. Ayrı onayın sanal simülasyonu kaydeder.`;
-  $("#approve-draft").classList.remove("hidden");
-});
-
-$("#approve-draft").addEventListener("click", () => {
-  if (!assistedDraft || tradingMode !== "assisted") return;
-  if (paperPrice(assistedDraft.symbol) !== assistedDraft.price) {
-    assistedDraft = null;
-    $("#approve-draft").classList.add("hidden");
-    $("#paper-message").textContent = "Fiyat taslak sonrası değişti. Yeni bir taslak oluştur.";
-    return;
-  }
-  try { acceptPaperAction(); }
-  catch (error) { $("#paper-message").textContent = error.message; }
-});
-
-$("#reset-paper").addEventListener("click", () => {
-  if (!window.confirm("Sanal hesap bakiyesini, pozisyonlarını ve işlem geçmişini sıfırlamak istiyor musun?")) return;
-  paperAccount = createPaperAccount(riskSettings);
-  savePaperAccount();
-  $("#paper-message").textContent = "Sanal hesap sıfırlandı. Gerçek hesap etkilenmedi.";
-  renderPaper();
-});
-
-document.querySelectorAll("[data-view], [data-view-link]").forEach(link => link.addEventListener("click", event => {
-  event.preventDefault();
-  const view = link.dataset.view || link.dataset.viewLink;
-  if (view === "portfolio") $("#positions-panel").scrollIntoView({ behavior: "smooth" });
-  else if (view === "watchlist") $(".watchlist-panel").scrollIntoView({ behavior: "smooth" });
-  else if (view === "daily-swing") $("#daily-swing").scrollIntoView({ behavior: "smooth" });
-  else if (view === "paper") $("#paper-panel").scrollIntoView({ behavior: "smooth" });
-  else if (view === "council") { $("#research-panel").scrollIntoView({ behavior: "smooth" }); renderCouncil(); }
-  else if (view !== "overview") showToast(`${link.textContent.trim()} bölümü sonraki geliştirme aşamasında.`);
-  document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item.dataset.view === view));
-  $("#crumb-current").textContent = link.textContent.trim();
+  setTab(link.dataset.tabLink);
 }));
 
+$("#settings-open").addEventListener("click", openSettings);
+$("#settings-close").addEventListener("click", closeSettings);
+$("#settings-backdrop").addEventListener("click", closeSettings);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !$("#settings-drawer").hidden) closeSettings();
+  trapDrawerFocus(event);
+});
+
+$("#risk-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  try {
+    const policy = readPolicyForm();
+    const message = await savePolicy(policy);
+    $("#risk-message").textContent = message;
+    showToast(message);
+    renderAll();
+  } catch (error) {
+    $("#risk-message").textContent = error.message;
+  }
+});
+
+document.querySelectorAll('input[name="mode"]').forEach(input => input.addEventListener("change", async () => {
+  if (!ACTIVE_MODES.has(input.value)) return;
+  state.policy.mode = input.value;
+  renderStatus();
+  if (state.botApi) {
+    await request("/api/bot/mode", jsonPost({ mode: input.value }));
+  }
+}));
+
+$("#bot-start").addEventListener("click", async () => {
+  try { await startBot(); }
+  catch (error) { $("#risk-message").textContent = error.message; showToast(error.message); }
+});
+
+$("#bot-stop").addEventListener("click", async () => {
+  try { await stopBot(); }
+  catch (error) { $("#risk-message").textContent = error.message; }
+});
+
+$("#kill-switch").addEventListener("click", async () => {
+  if (state.killSwitch) {
+    try { await clearKillSwitch(); }
+    catch (error) { showToast(error.message); }
+    return;
+  }
+  const dialog = $("#kill-dialog");
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else if (window.confirm("Kill Switch açılsın mı? Tamam: pozisyonları kapat. İptal: yalnızca durdur.")) await applyKillSwitch(true);
+  else await applyKillSwitch(false);
+});
+
+$("#kill-dialog").addEventListener("close", async () => {
+  const value = $("#kill-dialog").returnValue;
+  if (value === "hold") await applyKillSwitch(false);
+  if (value === "close") await applyKillSwitch(true);
+});
+
+$("#reset-defaults").addEventListener("click", async () => {
+  try {
+    fillPolicyForm(DEFAULT_POLICY);
+    const message = await savePolicy({ ...DEFAULT_POLICY, killSwitch: state.killSwitch });
+    $("#risk-message").textContent = message;
+    showToast("Varsayılan limitler yüklendi.");
+    closeSettings();
+    renderAll();
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+
+window.AtlasApp = { getState: getPublicState, refresh, money, escapeHtml };
+
 initTradeAlerts();
-renderWatchlist();
-renderPaper();
-renderCouncil();
-$("#date-label").textContent = new Intl.DateTimeFormat("tr-TR", { dateStyle: "full" }).format(new Date()).toLocaleUpperCase("tr-TR");
-refresh();
-setInterval(() => { if (!demoMode) refresh(); }, 2500);
+fillPolicyForm(state.policy);
+setTab(location.hash === "#performance" ? "performance" : "bot");
+loadPolicy().then(refresh);
+setInterval(refresh, 2500);
