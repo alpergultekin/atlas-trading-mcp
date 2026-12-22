@@ -54,3 +54,19 @@ test("3 percent stop trigger closes the paper position only when an eligible quo
   assert.equal(stopped.positions.length, 0);
   assert.equal(stopped.trades[0].realizedPnl, -2.4);
 });
+
+test("paper profits persist when a saved account is reloaded", () => {
+  let account = createPaperAccount(DEFAULT_RISK_SETTINGS);
+  assert.equal(account.cash, 100);
+  account = applyPaperOrder({ side: "buy", symbol: "SOXL", quantity: 2, price: 40, account, settings: DEFAULT_RISK_SETTINGS });
+  account = applyPaperOrder({ side: "sell", symbol: "SOXL", quantity: 2, price: 50, account, settings: DEFAULT_RISK_SETTINGS });
+  assert.equal(account.cash, 120);
+  const reloaded = createPaperAccount(DEFAULT_RISK_SETTINGS, JSON.parse(JSON.stringify(account)));
+  assert.equal(reloaded.cash, 120);
+  assert.equal(reloaded.positions.length, 0);
+});
+
+test("reloaded paper cash cannot be negative", () => {
+  const reloaded = createPaperAccount(DEFAULT_RISK_SETTINGS, { cash: -12.5, positions: [], trades: [] });
+  assert.equal(reloaded.cash, 0);
+});

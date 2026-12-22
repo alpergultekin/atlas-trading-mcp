@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — 2026-12-22
+
+- Removed unused `risk-engine.mjs`, `TRADING_MODES`, `executeCouncilPaperOrder`, and `POST /api/council`. Research continues through `/api/research/*`.
+- Paper cash above starting capital now persists across account reload. Cash still cannot be negative.
+- All `/api/*` routes share one Host/Origin check. A second local server cannot bind the same data directory. Shutdown stops every paper and research timer.
+- JavaScript and Python resolve the same Atlas data directory. Extension manifest and popup versions follow `package.json`.
+- Watchlist quote capture uses a single leaf-element DOM scan.
+
 ## 0.2.7 — 2026-12-18
 
 - Added a Council-generated, local SOXL paper-only wait plan with user-configured order and loss thresholds.
