@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {parseAtlasVisibleChart} from "../../packages/core/atlas-chart-parser.mjs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -42,8 +43,28 @@ async function saveQuoteSnapshot(payload) {
   return writeSnapshot(parseAtlasVisibleQuotes(payload), "latest-atlas-quotes.json");
 }
 
+async function saveChart(payload) {
+  const chart=parseAtlasVisibleChart(payload);
+  const dir=getDataDirectory(),file=path.join(dir,"atlas-chart-history.json");
+  let history=[];
+  try{history=JSON.parse(await fs.readFile(file,"utf8"));}catch(error){if(error.code!=="ENOENT")throw error;}
+  if(!Array.isArray(history))throw Error("Geçersiz grafik arşivi");
+  const key=x=>x.symbol+"/"+x.bucket;
+  const map=new Map(history.map(x=>[key(x),x]));
+  const previous=map.get(key(chart));
+  if(!previous||Date.parse(previous.capturedAt)<Date.parse(chart.capturedAt))map.set(key(chart),chart);
+  history=[...map.values()].sort((a,b)=>a.capturedAt.localeCompare(b.capturedAt)).slice(-12000);
+  await writeSnapshot(chart,"latest-atlas-chart.json");
+  await writeSnapshot(history,"atlas-chart-history.json");
+  return chart;
+}
+
 async function handle(message) {
   if (message?.type === "atlas.bridge.hello.v1") return { ok: true, host: EXPECTED_HOST };
+  if(message?.schema==="atlas.visible-chart.v1"){
+    try{const chart=await saveChart(message);return {ok:true,chart:true,symbol:chart.symbol,capturedAt:chart.capturedAt};}
+    catch(error){return {ok:false,error:error.message};}
+  }
   try {
     const snapshot = message?.schema === "atlas.visible-quotes.v1"
       ? await saveQuoteSnapshot(message)
