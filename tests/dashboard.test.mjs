@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const dashboard = path.join(root, "apps/dashboard");
+const serverPath = path.join(root, "apps/core/local-server.mjs");
+
+async function readDashboard(name) {
+  return fs.readFile(path.join(dashboard, name), "utf8");
+}
+
+async function availablePort() {
+  const listener = net.createServer();
+  await new Promise((resolve, reject) => listener.listen(0, "127.0.0.1", resolve).once("error", reject));
+  const { port } = listener.address();
+  await new Promise(resolve => listener.close(resolve));
+  return port;
+}
+
+async function waitForServer(url, child) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (child.exitCode !== null) throw new Error("Local server exited before responding");
+    try {
+      const response = await fetch(`${url}/api/health`);
+      if (response.ok) return;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error("Local server did not become ready");
+}
+
+test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
+  const html = await readDashboard("index.html");
+  assert.equal(html.includes('class="sidebar"'), false);
+  assert.equal(html.includes("Fırsat Tarayıcı"), false);
+  assert.equal(html.includes("Bildirimler"), false);
+  assert.equal(html.includes("Yardım"), false);
+  assert.equal(html.includes("•••"), false);
+  assert.equal(html.includes("Atlas'a bağlan"), false);
+  assert.equal(html.includes("Otomatik gerçek emir"), false);
+  assert.match(html, /id="tab-bot"[^>]*>Bot</);
+  assert.match(html, /id="tab-performance"[^>]*>Performans</);
+  assert.match(html, /id="settings-open"/);
+  assert.match(html, /id="settings-drawer"/);
+  assert.match(html, /id="kill-switch"/);
+  assert.match(html, /CANLI · kilitli/);
+  assert.match(html, /PAPER/);
+  assert.equal((html.match(/data-tab="/g) || []).length, 2);
+});
+
+test("dashboard removes dead controls and keeps readable empty states", async () => {
+  const html = await readDashboard("index.html");
+  const app = await readDashboard("app.js");
+  assert.equal(html.includes("disabled>1H"), false);
+  assert.equal(html.includes("1A"), false);
+  assert.equal(html.includes("1Y"), false);
+  assert.equal(app.includes("···"), false);
+  assert.match(html, /Açık paper pozisyon yok/);
+  assert.match(html, /Henüz karar yok/);
+  assert.match(html, /Atlas bağlantısı kapalı/);
+  assert.match(html, /Yakında/);
+});
+
+test("dashboard typography never declares a font size below 13px", async () => {
+  const css = await readDashboard("styles.css");
+  const html = await readDashboard("index.html");
+  const scripts = await Promise.all(["app.js", "daily-swing-ui.js", "research-ui.js", "notifications.mjs", "watchlist.mjs"].map(readDashboard));
+  const tooSmall = /font-size:\s*(?:[0-9]|1[0-2])(?:\.[0-9]+)?px/i;
+  const fontShorthand = /font:[^;}]*\s(?:[0-9]|1[0-2])(?:\.[0-9]+)?px/i;
+  assert.equal(tooSmall.test(css), false, css.match(tooSmall)?.[0]);
+  assert.equal(fontShorthand.test(css), false, css.match(fontShorthand)?.[0]);
+  assert.equal(/font-size:\s*0(?:px)?\b/.test(css), false);
+  for (const source of [html, ...scripts]) {
+    assert.equal(tooSmall.test(source), false);
+    assert.equal(/font-size:\s*0(?:px)?\b/.test(source), false);
+  }
+  assert.match(css, /font:\s*15px/);
+  assert.match(css, /\.metric strong[\s\S]*font-size:\s*26px/);
+});
+
+test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
+  const app = await readDashboard("app.js");
+  for (const endpoint of [
+    "/api/risk-policy",
+    "/api/bot/status",
+    "/api/bot/kill-switch",
+    "/api/bot/kill",
+    "/api/bot/decisions",
+    "/api/paper/ledger",
+    "/api/bot/ledger",
+    "/api/atlas/snapshot",
+    "/api/atlas/quotes",
+    "/api/multi-asset-paper/status",
+    "/api/multi-asset-paper/start",
+    "/api/multi-asset-paper/stop"
+  ]) {
+    assert.equal(app.includes(endpoint), true, endpoint);
+  }
+  assert.equal(app.includes("atlas-risk-settings"), false);
+  assert.match(app, /Kill Switch/);
+  assert.match(app, /status !== 404/);
+});
+
+test("local server serves the minimal dashboard shell", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-dashboard-"));
+  const port = await availablePort();
+  const url = `http://127.0.0.1:${port}`;
+  const env = { ...process.env, PORT: String(port), ATLAS_TRADING_HOME: directory };
+  const child = spawn(process.execPath, [serverPath], { env, stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    await waitForServer(url, child);
+    const page = await fetch(`${url}/`);
+    const html = await page.text();
+    assert.equal(page.status, 200);
+    assert.match(html, /id="tab-bot"/);
+    assert.match(html, /id="kill-switch"/);
+    assert.equal(html.includes("sidebar"), false);
+    const css = await fetch(`${url}/styles.css`);
+    assert.equal(css.status, 200);
+    const missingBot = await fetch(`${url}/api/bot/status`);
+    assert.equal([200, 404].includes(missingBot.status), true);
+    const snapshot = await fetch(`${url}/api/atlas/snapshot`);
+    assert.equal(snapshot.status, 200);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = new Promise(resolve => child.once("close", resolve));
+      child.kill("SIGTERM");
+      await closed;
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
