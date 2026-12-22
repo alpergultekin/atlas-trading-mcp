@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased — v0.3.0 Phase 2 / Phase 4 foundation
+## 0.3.0 — 2026-12-22
 
+- Removed unused `risk-engine.mjs`, `TRADING_MODES`, `executeCouncilPaperOrder`, and `POST /api/council`. Research continues through `/api/research/*`.
+- Paper cash above starting capital now persists across account reload. Cash still cannot be negative.
+- All `/api/*` routes share one Host/Origin check. A second local server cannot bind the same data directory. Shutdown stops every paper and research timer.
+- JavaScript and Python resolve the same Atlas data directory. Extension manifest and popup versions follow `package.json`.
+- Watchlist quote capture uses a single leaf-element DOM scan.
 - Added a server-side `risk-policy.json` source of truth and veto-capable `evaluateRisk` engine, including a hard Kill Switch.
 - Consolidated autonomous paper trading onto one `paper-ledger.json` and a structured `decision-log.jsonl`. Legacy paper files are preserved.
 - Added a shared strategy-mode contract for `day`, `breakout`, and `momentum`, with `swing`, `trend_following`, and `sector` registered as coming soon.

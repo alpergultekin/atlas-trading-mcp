@@ -1,11 +1,10 @@
 """Read-only MCP adapter for the latest locally validated Atlas snapshot."""
 import json
 import math
-import os
-import platform
 import re
 from datetime import datetime, timezone
-from pathlib import Path
+
+from storage_path import data_directory
 
 try:
     from mcp.server import MCPServer
@@ -14,19 +13,6 @@ except ImportError:
     from mcp.server.fastmcp import FastMCP as MCPServer
 
 server = MCPServer("Atlas Trading MCP")
-
-
-def data_directory() -> Path:
-    override = os.environ.get("ATLAS_TRADING_HOME")
-    if override:
-        directory = Path(override).expanduser()
-    elif platform.system() == "Darwin":
-        directory = Path.home() / "Library" / "Application Support" / "Atlas Trading"
-    elif platform.system() == "Windows":
-        directory = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "Atlas Trading"
-    else:
-        directory = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "atlas-trading"
-    return directory
 
 
 def load_snapshot(filename: str, schema: str, list_key: str, source: str | tuple[str, ...]) -> dict | None:

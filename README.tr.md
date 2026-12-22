@@ -16,7 +16,7 @@ Herkese açık kaynak kod deposu [github.com/alpergultekin/atlas-trading-mcp](ht
 - Uygulamanın yerel takip listesine ABD veya BIST piyasasından hisse, ETF ya da diğer semboller eklenebilir. Liste bu tarayıcının yerel depolamasında kalır ve semboller Atlas'a otomatik eklenmez. Fiyat, yalnızca sembol Atlas'ın kendi görünür takip listesinde yer alırsa alınır.
 - `capturedAt`, tarayıcının görünür tabloyu okuduğu yerel zamandır. Kaynak piyasanın veri zamanını göstermez. Köprü aktifken DOM yerel olarak 10 saniyede bir kontrol edilir. Bu, Atlas fiyat güncelleme sıklığını garanti etmez.
 - ABD ve BIST değerleri tek para biriminde değilse dashboard toplam veya karşılaştırmalı grafik üretmez. Kaynak satırındaki para birimi belirsizse satırda `?` işareti görülür.
-- Bu prototipte LLM sağlayıcıları ve gerçek emir yürütme bağlantısı yoktur. MCP çıktısı, MCP istemcisi tarafından modele gönderilebilir. Gelecekteki entegrasyonları açmadan önce sağlayıcı gizlilik ayarlarını inceleyin.
+- Araştırma analizi, yapılandırılmış LLM sağlayıcılarına (Gemini, OpenRouter, Groq, Cloudflare ve isteğe bağlı yerel model) piyasa verisi gönderebilir. Gerçek emir yürütme bağlantısı yoktur. MCP çıktısı, MCP istemcisi tarafından modele gönderilebilir. Sağlayıcı gizlilik ayarlarını inceleyin.
 - Paper trading ile canlı emir yürütme ayrı kalmalıdır. Canlı işlem için izinli ve belgelenmiş aracı kurum arayüzü ve ayrıca etkinleştirilen bir işlem adaptörü gerekir.
 - Dashboard dört mod sunar. Analiz, Paper Trading, Destekli ve Otonom Canlı. Canlı mod seçilebilir ancak aracı kurum adaptörü olmadığı için emir girişi kilitli kalır.
 - Paper Trading başlangıçta $100 sanal sermaye kullanır. Sermaye, emir üst sınırı, günlük zarar yüzdesi ve pozisyon başına stop eşiği dashboard'dan değiştirilebilir ve tarayıcının yerel depolamasında tutulur. Destekli modda sanal emir taslağı ayrıca onaylanır.
@@ -88,7 +88,7 @@ python apps/mcp-server/server.py
 - Paketlenmemiş prototip Chrome'a yüklendi ve canlı portföy aktarımı yerel olarak doğrulandı. Gözlemlenen fiyat etiketi `Son fiyat`; kaynak zaman damgası ve güncelleme sıklığı bilinmiyor. Sürekli fiyat akışı, geçmiş mum verileri veya programatik veri kullanım hakları doğrulanmış değildir.
 - [Atlas'ın resmî ürün sayfası](https://www.getmidas.com/atlas/) Atlas kullanıcılarına canlı piyasa verisi sunduğunu belirtir. Bu prototipte belgelenmiş üçüncü taraf fiyat API'si veya değerleri dışarıda gösterme izni doğrulanmamıştır. Görünür fiyatın kaynağa ait zaman damgası da henüz alınmıyor.
 - Veri güncelliği son başarılı tablo yakalama zamanına göre hesaplanır. Bu, Atlas'ın borsadan gerçek zamanlı veri aldığına dair kanıt değildir.
-- Kimlik bilgisi, gerçek emir API adaptörü veya LLM API anahtarı uygulanmadı. Gerçek Trading modunun etkinleşmesi için yetkilendirilmiş broker API'si ve bağımsız yürütme güvenlik kontrolleri gerekir.
+- Araştırma için isteğe bağlı LLM API anahtarları yapılandırılabilir. Gerçek emir API adaptörü yoktur. Gerçek Trading modunun etkinleşmesi için yetkilendirilmiş broker API'si ve bağımsız yürütme güvenlik kontrolleri gerekir.
 - Yazılım henüz bağımsız denetimden geçmedi ve yatırım tavsiyesi değildir.
 
 ## Lisans

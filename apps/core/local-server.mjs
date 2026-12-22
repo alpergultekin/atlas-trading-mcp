@@ -9,7 +9,6 @@ import { createDailySwingService } from "../../packages/core/daily-swing-service
 import { createPaperStrategyService } from "../../packages/core/paper-strategy-service.mjs";
 import { createMultiAssetPaperService } from "../../packages/core/multi-asset-orb-paper.mjs";
 import { createResearchService } from "../../packages/core/research-service.mjs";
-import { analyzeMarketHistory, configuredProviders, configuredGeminiProvider, configuredOptionalProviders, readOpenRouterKey } from "../../packages/core/council-service.mjs";
 import { loadHistory } from "../../packages/core/market-history.mjs";
 import http from "node:http";
 import fs from "node:fs/promises";
@@ -17,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getDataDirectory, getQuoteSnapshotPath, getSnapshotPath } from "../../packages/core/storage-path.mjs";
 import { evaluateSnapshotFreshness } from "../../packages/core/snapshot-status.mjs";
+import { acquireServerLock, releaseServerLock } from "../../packages/core/server-lock.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dashboard");
 const port = Number(process.env.PORT || 4173);
@@ -30,6 +30,13 @@ function headers(response, contentType = "application/json; charset=utf-8") {
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'");
+}
+
+function isAllowedLocalApiRequest(request) {
+  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  if (!hosts.includes(request.headers.host)) return false;
+  if ((request.method === "POST" || request.method === "PUT") && request.headers.origin !== `http://${request.headers.host}`) return false;
+  return true;
 }
 
 async function getSnapshot() {
@@ -93,18 +100,22 @@ async function readJson(request) {
   for await (const chunk of request) { body+=chunk; if(body.length>8192)throw Error("İstek çok büyük"); }
   return JSON.parse(body || "{}");
 }
-let councilRunning = false;
+
+const services = [paperParallel, dailySwing, paperStrategies, research, atlasPaper, intradayPaper, multiAssetPaper];
+let lockPath = null;
+let shuttingDown = false;
+
 const server = http.createServer(async (request, response) => {
   headers(response);
   if (!request.url) { response.writeHead(400).end(); return; }
   const url = new URL(request.url, `http://${bind}:${port}`);
   const { pathname } = url;
+  if (pathname.startsWith("/api/") && !isAllowedLocalApiRequest(request)) {
+    response.writeHead(403).end("{}");
+    return;
+  }
   if (await handleBotApi({ request, response, url, port, bot, readJson })) return;
   if(pathname.startsWith("/api/multi-asset-paper/")){
-    const hosts=[`127.0.0.1:${port}`,`localhost:${port}`];
-    if(!hosts.includes(request.headers.host)||(request.method==="POST"&&request.headers.origin!==`http://${request.headers.host}`)){
-      response.writeHead(403).end("{}");return;
-    }
     try{
       const op=pathname.split("/").at(-1);let result;
       if(request.method==="GET"&&op==="status")result=await multiAssetPaper.status();
@@ -116,10 +127,6 @@ const server = http.createServer(async (request, response) => {
     }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return}
   }
   if(pathname.startsWith("/api/atlas-paper/")){
-    const hosts=[`127.0.0.1:${port}`,`localhost:${port}`];
-    if(!hosts.includes(request.headers.host)||(request.method==="POST"&&request.headers.origin!==`http://${request.headers.host}`)){
-      response.writeHead(403).end("{}");return;
-    }
     try{
       const op=pathname.split("/").at(-1);let result;
       if(request.method==="GET"&&op==="status")result=await atlasPaper.status();
@@ -130,10 +137,6 @@ const server = http.createServer(async (request, response) => {
     }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return}
   }
   if(pathname.startsWith("/api/intraday-paper/")){
-    const hosts=[`127.0.0.1:${port}`,`localhost:${port}`];
-    if(!hosts.includes(request.headers.host)||(request.method==="POST"&&request.headers.origin!==`http://${request.headers.host}`)){
-      response.writeHead(403).end("{}");return;
-    }
     try{
       const op=pathname.split("/").at(-1);
       let result;
@@ -145,17 +148,12 @@ const server = http.createServer(async (request, response) => {
     }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return}
   }
   if(pathname==="/api/soxl-premarket"){
-    const hosts=[`127.0.0.1:${port}`,`localhost:${port}`];
-    if(request.method!=="GET"||!hosts.includes(request.headers.host)){response.writeHead(403).end("{}");return}
+    if(request.method!=="GET"){response.writeHead(403).end("{}");return}
     try{response.writeHead(200).end(JSON.stringify(await loadPremarket()));}
     catch(error){response.writeHead(502).end(JSON.stringify({error:String(error.message).slice(0,150)}));}
     return;
   }
   if(pathname.startsWith("/api/paper-parallel/")){
-    const hosts=[`127.0.0.1:${port}`,`localhost:${port}`];
-    if(!hosts.includes(request.headers.host)||(request.method==="POST"&&request.headers.origin!==`http://${request.headers.host}`)){
-      response.writeHead(403).end("{}");return;
-    }
     try{
       const op=pathname.split("/").at(-1);
       let result;
@@ -167,10 +165,6 @@ const server = http.createServer(async (request, response) => {
     }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return}
   }
   if(pathname.startsWith("/api/daily-swing/")||pathname.startsWith("/api/paper-strategies/")){
-    const hosts=[`127.0.0.1:${port}`,`localhost:${port}`];
-    if(!hosts.includes(request.headers.host)||(request.method==="POST"&&request.headers.origin!==`http://${request.headers.host}`)){
-      response.writeHead(403).end("{}");return;
-    }
     try{
       const daily=pathname.startsWith("/api/daily-swing/"),service=daily?dailySwing:paperStrategies;
       const operation=pathname.split("/").at(-1);
@@ -188,10 +182,6 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(404).end("{}");return;
   }
   if (pathname.startsWith("/api/research/")) {
-    const localHosts=[`127.0.0.1:${port}`,`localhost:${port}`];
-    if(!localHosts.includes(request.headers.host) || (request.method==="POST" && request.headers.origin!==`http://${request.headers.host}`)) {
-      response.writeHead(403).end("{}");return;
-    }
     try {
       if(request.method==="GET" && pathname==="/api/research/status") {
         response.writeHead(200).end(JSON.stringify(await research.status()));return;
@@ -212,35 +202,6 @@ const server = http.createServer(async (request, response) => {
       }
     }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return;}
     response.writeHead(404).end("{}");return;
-  }
-  if (request.method === "POST" && pathname === "/api/council") {
-    if (request.headers.origin !== `http://${request.headers.host}` || ![`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host)) {
-      response.writeHead(403).end("{}");
-      return;
-    }
-    if (councilRunning) { response.writeHead(429).end("{}"); return; }
-    councilRunning = true;
-    try {
-      const [openRouterKey, gemini, optional] = await Promise.all([
-        readOpenRouterKey(), configuredGeminiProvider(), configuredOptionalProviders()
-      ]);
-      const openRouter = configuredProviders({ OPENROUTER_API_KEY: openRouterKey });
-      const providers = [gemini, ...openRouter, ...optional].filter(Boolean);
-      if (new Set(providers.map(provider => provider.providerId)).size < 2) {
-        response.writeHead(200).end(JSON.stringify({ status: "unconfigured", action: "HOLD" }));
-        return;
-      }
-      const symbol = url.searchParams.get("symbol");
-      const history = await loadHistory(symbol, "US");
-      if (!history) { response.writeHead(503).end("{}"); return; }
-      const result = await analyzeMarketHistory({ symbol, history, providers });
-      response.writeHead(200).end(JSON.stringify(result));
-    } catch {
-      response.writeHead(502).end("{}");
-    } finally {
-      councilRunning = false;
-    }
-    return;
   }
   if (request.method === "GET" && pathname === "/api/market/history") {
     const pending = loadHistory(url.searchParams.get("symbol"), url.searchParams.get("market"));
@@ -279,10 +240,33 @@ const server = http.createServer(async (request, response) => {
   response.writeHead(404).end(JSON.stringify({ error: "Not found" }));
 });
 
-server.listen(port, bind, () => {
-  process.stdout.write(`Atlas Trading dashboard at http://${bind}:${port}\n`);
-});
+async function shutdown(exitCode = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  bot.stopTimer();
+  for (const service of services) service.stop();
+  await new Promise(resolve => server.close(() => resolve()));
+  await releaseServerLock(lockPath);
+  process.exit(exitCode);
+}
 
-function shutdown() { bot.stopTimer(); paperParallel.stop(); dailySwing.stop(); paperStrategies.stop(); research.stop(); server.close(() => process.exit(0)); }
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+async function start() {
+  try {
+    lockPath = await acquireServerLock(getDataDirectory());
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    process.exit(1);
+  }
+  server.on("error", error => {
+    process.stderr.write(`${error.message}\n`);
+    shutdown(1);
+  });
+  server.listen(port, bind, () => {
+    process.stdout.write(`Atlas Trading dashboard at http://${bind}:${port}\n`);
+  });
+}
+
+process.on("SIGINT", () => { shutdown(0); });
+process.on("SIGTERM", () => { shutdown(0); });
+start();
+

@@ -56,6 +56,18 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     await waitForServer(url, child);
     assert.equal(await requestWithHost(port, "/api/bot/status", "evil.example"), 403);
     assert.equal(await requestWithHost(port, "/api/risk-policy", `127.0.0.1:${port}`), 200);
+    const putWithoutOrigin = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capital: 100 })
+    });
+    assert.equal(putWithoutOrigin.status, 403);
+    const qualificationWithoutOrigin = await fetch(`${url}/api/paper/qualification`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ minSessions: 30 })
+    });
+    assert.equal(qualificationWithoutOrigin.status, 403);
     const policy = await (await fetch(`${url}/api/risk-policy`)).json();
     assert.equal(policy.capital, 100);
     const saved = await fetch(`${url}/api/risk-policy`, {

@@ -1,10 +1,3 @@
-export const TRADING_MODES = Object.freeze({
-  analysis: "analysis",
-  paper: "paper",
-  assisted: "assisted",
-  live: "live"
-});
-
 export const DEFAULT_RISK_SETTINGS = Object.freeze({
   capital: 100,
   maxOrderValue: 100,
@@ -36,7 +29,8 @@ export function createPaperAccount(settings = DEFAULT_RISK_SETTINGS, saved = {})
     typeof trade.symbol === "string" && ["buy", "sell", "stop"].includes(trade.side) && Number.isFinite(trade.quantity) && Number.isFinite(trade.price)
   ) : [];
   const savedCash = Number(saved.cash ?? risk.capital);
-  return { cash: Math.max(0, Math.min(risk.capital, Number.isFinite(savedCash) ? savedCash : risk.capital)), positions, trades };
+  const cash = Number.isFinite(savedCash) ? Math.max(0, savedCash) : risk.capital;
+  return { cash, positions, trades };
 }
 
 export function evaluatePaperOrder({ side, symbol, quantity, price, account, settings = DEFAULT_RISK_SETTINGS, dailyLoss = 0 }) {
@@ -101,14 +95,4 @@ export function triggerPaperStops({ account, quotes, settings = DEFAULT_RISK_SET
   }
   next.trades = next.trades.slice(0, 100);
   return { account: next, triggered };
-}
-
-export function executeCouncilPaperOrder({ result, mode, price, account, settings, dailyLoss }) {
-  if (mode !== "paper" || result.status !== "consensus" || !["BUY", "SELL"].includes(result.action)) {
-    return { account, executed: false, errors: [] };
-  }
-  const order = { side: result.action.toLowerCase(), symbol: result.symbol, quantity: 1, price, account, settings, dailyLoss };
-  const evaluated = evaluatePaperOrder(order);
-  if (!evaluated.allowed) return { account, executed: false, errors: evaluated.errors };
-  return { account: applyPaperOrder(order), executed: true, errors: [] };
 }

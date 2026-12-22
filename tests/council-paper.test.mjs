@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analyzeMarketHistory, configuredProviders } from "../packages/core/council-service.mjs";
-import { createPaperAccount, executeCouncilPaperOrder } from "../packages/core/paper-engine.mjs";
+import { applyPaperOrder, createPaperAccount, evaluatePaperOrder } from "../packages/core/paper-engine.mjs";
+
+function paperGateFromCouncil({ result, mode, price, account, settings, dailyLoss }) {
+  if (mode !== "paper" || result.status !== "consensus" || !["BUY", "SELL"].includes(result.action)) {
+    return { account, executed: false, errors: [] };
+  }
+  const order = { side: result.action.toLowerCase(), symbol: result.symbol, quantity: 1, price, account, settings, dailyLoss };
+  const evaluated = evaluatePaperOrder(order);
+  if (!evaluated.allowed) return { account, executed: false, errors: evaluated.errors };
+  return { account: applyPaperOrder(order), executed: true, errors: [] };
+}
 
 test("two independent model responses reach the same paper execution and risk gates used by the dashboard", async () => {
   const packets = [];
@@ -25,12 +35,12 @@ test("two independent model responses reach the same paper execution and risk ga
   assert.equal(result.action, "BUY");
   const settings = { capital: 100, maxOrderValue: 50, maxDailyLossPercent: 3, stopLossPercent: 3 };
   const input = { result, mode: "paper", price: 45, account: createPaperAccount(settings), settings, dailyLoss: 0 };
-  const execution = executeCouncilPaperOrder(input);
+  const execution = paperGateFromCouncil(input);
   assert.equal(execution.executed, true);
   assert.equal(execution.account.cash, 55);
   assert.equal(execution.account.trades.length, 1);
   for (const override of [{ price: 51 }, { price: null }, { dailyLoss: 3 }, { mode: "live" }, { account: { ...input.account, cash: 40 } }]) {
-    const denied = executeCouncilPaperOrder({ ...input, ...override });
+    const denied = paperGateFromCouncil({ ...input, ...override });
     assert.equal(denied.executed, false);
     assert.equal(denied.account.trades.length, 0);
   }
