@@ -29,7 +29,7 @@ def data_directory() -> Path:
     return directory
 
 
-def load_snapshot(filename: str, schema: str, list_key: str, source: str) -> dict | None:
+def load_snapshot(filename: str, schema: str, list_key: str, source: str | tuple[str, ...]) -> dict | None:
     try:
         file = data_directory() / filename
         if file.stat().st_size > 1_000_000:
@@ -37,7 +37,8 @@ def load_snapshot(filename: str, schema: str, list_key: str, source: str) -> dic
         data = json.loads(file.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return None
-        if data.get("schema") != schema or data.get("source") != source or not isinstance(data.get(list_key), list) or len(data[list_key]) > 300:
+        allowed_sources = source if isinstance(source, tuple) else (source,)
+        if data.get("schema") != schema or data.get("source") not in allowed_sources or not isinstance(data.get(list_key), list) or len(data[list_key]) > 300:
             return None
         captured = datetime.fromisoformat(data["capturedAt"].replace("Z", "+00:00"))
         received = datetime.fromisoformat(data["receivedAt"].replace("Z", "+00:00"))
@@ -67,7 +68,7 @@ def portfolio_snapshot() -> dict | None:
 
 
 def quote_snapshot() -> dict | None:
-    return load_snapshot("latest-atlas-quotes.json", "atlas.quote-snapshot.v1", "quotes", "midas-atlas-visible-watchlist")
+    return load_snapshot("latest-atlas-quotes.json", "atlas.quote-snapshot.v1", "quotes", ("midas-atlas-visible-quote-table", "midas-atlas-visible-watchlist"))
 
 
 def freshness(data: dict) -> dict:
