@@ -1,0 +1,121 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const serverPath = path.join(root, "apps/core/local-server.mjs");
+
+async function availablePort() {
+  const listener = net.createServer();
+  await new Promise((resolve, reject) => listener.listen(0, "127.0.0.1", resolve).once("error", reject));
+  const { port } = listener.address();
+  await new Promise(resolve => listener.close(resolve));
+  return port;
+}
+
+function requestWithHost(port, pathname, host) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: "127.0.0.1", port, path: pathname, method: "GET", headers: { Host: host } }, res => {
+      res.resume();
+      res.on("end", () => resolve(res.statusCode));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function waitForServer(url, child) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (child.exitCode !== null) throw new Error("Local server exited before responding");
+    try {
+      const response = await fetch(`${url}/api/health`);
+      if (response.ok) return;
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error("Local server did not become ready");
+}
+
+test("bot and risk-policy APIs persist paper state and keep live execution locked", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-api-"));
+  const port = await availablePort();
+  const url = `http://127.0.0.1:${port}`;
+  const env = { ...process.env, PORT: String(port), ATLAS_TRADING_HOME: directory };
+  const child = spawn(process.execPath, [serverPath], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", chunk => { stderr += chunk; });
+  const headers = { "Content-Type": "application/json", Origin: url };
+  try {
+    await waitForServer(url, child);
+    assert.equal(await requestWithHost(port, "/api/bot/status", "evil.example"), 403);
+    assert.equal(await requestWithHost(port, "/api/risk-policy", `127.0.0.1:${port}`), 200);
+    const putWithoutOrigin = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capital: 100 })
+    });
+    assert.equal(putWithoutOrigin.status, 403);
+    const qualificationWithoutOrigin = await fetch(`${url}/api/paper/qualification`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ minSessions: 30 })
+    });
+    assert.equal(qualificationWithoutOrigin.status, 403);
+    const policy = await (await fetch(`${url}/api/risk-policy`)).json();
+    assert.equal(policy.capital, 100);
+    const saved = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ ...policy, maxOpenPositions: 2, allowedSymbols: ["AAPL"] })
+    });
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).maxOpenPositions, 2);
+    const invalid = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ capital: -5 })
+    });
+    assert.equal(invalid.status, 400);
+    const status = await (await fetch(`${url}/api/bot/status`)).json();
+    assert.equal(status.liveLocked, true);
+    assert.equal(status.execution, "paper");
+    assert.equal(status.modes.length, 6);
+    const mode = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "breakout" }) });
+    assert.equal(mode.status, 200);
+    const soon = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "sector" }) });
+    assert.equal(soon.status, 400);
+    const killed = await fetch(`${url}/api/bot/kill-switch`, { method: "POST", headers, body: JSON.stringify({ enabled: true }) });
+    assert.equal(killed.status, 200);
+    assert.equal((await killed.json()).killSwitch, true);
+    const ledger = await (await fetch(`${url}/api/paper/ledger`)).json();
+    assert.equal(ledger.execution, "paper");
+    const decisions = await (await fetch(`${url}/api/bot/decisions`)).json();
+    assert.equal(decisions.execution, "paper");
+    const qualification = await (await fetch(`${url}/api/paper/qualification`)).json();
+    assert.equal(qualification.liveLocked, true);
+    const broker = await fetch(`${url}/api/bot/executor`, { method: "POST", headers, body: JSON.stringify({ executor: "broker" }) });
+    assert.equal(broker.status, 409);
+    assert.match((await broker.json()).error, /devre dışı|kilitli/);
+    const diskPolicy = JSON.parse(await fs.readFile(path.join(directory, "risk-policy.json"), "utf8"));
+    assert.equal(diskPolicy.killSwitch, true);
+    const diskLedger = JSON.parse(await fs.readFile(path.join(directory, "paper-ledger.json"), "utf8"));
+    assert.equal(diskLedger.schema, "atlas.paper-ledger.v1");
+  } catch (error) {
+    error.message += stderr ? `\n${stderr}` : "";
+    throw error;
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = new Promise(resolve => child.once("close", resolve));
+      child.kill("SIGTERM");
+      await closed;
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});

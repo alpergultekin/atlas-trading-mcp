@@ -1,0 +1,111 @@
+import { readResearchFile, writeResearchFile } from "./research-schedule.mjs";
+
+export const RISK_POLICY_FILE = "risk-policy.json";
+export const SYMBOL_PATTERN = /^[A-Z][A-Z0-9.-]{0,11}$/;
+
+export const DEFAULT_RISK_POLICY = Object.freeze({
+  capital: 100,
+  maxOrderValue: 100,
+  maxDailyLossPercent: 3,
+  stopLossPercent: 3,
+  maxOpenPositions: 1,
+  maxTotalExposurePercent: 100,
+  maxDrawdownPercent: 10,
+  maxTradesPerDay: 5,
+  allowedSymbols: Object.freeze([]),
+  killSwitch: false
+});
+
+const PERCENT_FIELDS = [
+  ["maxDailyLossPercent", "Günlük zarar limiti"],
+  ["stopLossPercent", "Stop-loss"],
+  ["maxTotalExposurePercent", "Toplam maruziyet limiti"],
+  ["maxDrawdownPercent", "Azami düşüş limiti"]
+];
+
+function finiteNumber(value, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
+  return Number(value);
+}
+
+function requirePositive(name, value, label) {
+  if (!Number.isFinite(value) || value <= 0 || value > Number.MAX_SAFE_INTEGER) {
+    throw new Error(`${label} pozitif ve sonlu bir sayı olmalıdır`);
+  }
+  return value;
+}
+
+function requirePercent(value, label, { allowZero = false } = {}) {
+  if (!Number.isFinite(value) || value > 100 || (allowZero ? value < 0 : value <= 0)) {
+    throw new Error(`${label} ${allowZero ? "0 ile 100" : "0'dan büyük ve en fazla 100"} arasında olmalıdır`);
+  }
+  return value;
+}
+
+function requirePositiveInt(value, label, max) {
+  if (!Number.isInteger(value) || value <= 0 || value > max) {
+    throw new Error(`${label} 1 ile ${max} arasında bir tam sayı olmalıdır`);
+  }
+  return value;
+}
+
+export function normalizeAllowedSymbols(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new Error("İzinli semboller bir liste olmalıdır");
+  if (value.length > 250) throw new Error("İzinli sembol listesi en fazla 250 kayıt olabilir");
+  const symbols = [];
+  for (const item of value) {
+    const symbol = String(item || "").trim().toUpperCase();
+    if (!SYMBOL_PATTERN.test(symbol)) throw new Error(`Geçersiz sembol: ${String(item).slice(0, 24)}`);
+    if (!symbols.includes(symbol)) symbols.push(symbol);
+  }
+  return symbols;
+}
+
+export function normalizeRiskPolicy(value = {}, { partial = false, current = DEFAULT_RISK_POLICY } = {}) {
+  const source = value && typeof value === "object" ? value : {};
+  const base = partial ? { ...DEFAULT_RISK_POLICY, ...current } : DEFAULT_RISK_POLICY;
+  const policy = {
+    capital: finiteNumber(source.capital, base.capital),
+    maxOrderValue: finiteNumber(source.maxOrderValue, base.maxOrderValue),
+    maxDailyLossPercent: finiteNumber(source.maxDailyLossPercent, base.maxDailyLossPercent),
+    stopLossPercent: finiteNumber(source.stopLossPercent, base.stopLossPercent),
+    maxOpenPositions: finiteNumber(source.maxOpenPositions, base.maxOpenPositions),
+    maxTotalExposurePercent: finiteNumber(source.maxTotalExposurePercent, base.maxTotalExposurePercent),
+    maxDrawdownPercent: finiteNumber(source.maxDrawdownPercent, base.maxDrawdownPercent),
+    maxTradesPerDay: finiteNumber(source.maxTradesPerDay, base.maxTradesPerDay),
+    allowedSymbols: source.allowedSymbols === undefined ? [...(base.allowedSymbols || [])] : normalizeAllowedSymbols(source.allowedSymbols),
+    killSwitch: source.killSwitch === undefined ? Boolean(base.killSwitch) : source.killSwitch
+  };
+
+  requirePositive("capital", policy.capital, "Sermaye");
+  requirePositive("maxOrderValue", policy.maxOrderValue, "Emir üst sınırı");
+  if (policy.maxOrderValue > policy.capital) throw new Error("Emir üst sınırı sermayeden büyük olamaz");
+  for (const [field, label] of PERCENT_FIELDS) requirePercent(policy[field], label);
+  requirePositiveInt(policy.maxOpenPositions, "Azami açık pozisyon", 50);
+  requirePositiveInt(policy.maxTradesPerDay, "Günlük azami işlem", 200);
+  if (typeof policy.killSwitch !== "boolean") throw new Error("Kill Switch yalnızca açık veya kapalı olabilir");
+  policy.allowedSymbols = normalizeAllowedSymbols(policy.allowedSymbols);
+  return policy;
+}
+
+export async function loadRiskPolicy(reader = readResearchFile) {
+  const saved = await reader(RISK_POLICY_FILE, null);
+  if (!saved) return { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
+  try {
+    return normalizeRiskPolicy(saved);
+  } catch {
+    return { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
+  }
+}
+
+export async function saveRiskPolicy(policy, writer = writeResearchFile) {
+  const normalized = normalizeRiskPolicy(policy);
+  await writer(RISK_POLICY_FILE, { schema: "atlas.risk-policy.v1", ...normalized, updatedAt: new Date().toISOString() });
+  return normalized;
+}
+
+export function publicRiskPolicy(policy) {
+  const normalized = normalizeRiskPolicy(policy);
+  return { ...normalized, allowedSymbols: [...normalized.allowedSymbols] };
+}

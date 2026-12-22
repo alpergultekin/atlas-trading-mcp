@@ -106,5 +106,62 @@ def get_atlas_watchlist_quotes() -> str:
     return json.dumps({"available": True, **status, "snapshot": data}, ensure_ascii=False)
 
 
+def read_json_file(filename: str):
+    try:
+        file = data_directory() / filename
+        if not file.exists() or file.stat().st_size > 1_000_000:
+            return None
+        return json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+@server.tool()
+def get_bot_status() -> str:
+    """Read-only paper bot status. Does not start, stop, or change risk limits."""
+    state = read_json_file("bot-state.json") or {}
+    policy = read_json_file("risk-policy.json") or {}
+    ledger = read_json_file("paper-ledger.json") or {}
+    return json.dumps({
+        "available": True,
+        "execution": "paper",
+        "liveExecution": "locked",
+        "running": bool(state.get("running")),
+        "mode": state.get("mode"),
+        "killSwitch": bool(policy.get("killSwitch")),
+        "cash": ledger.get("cash"),
+        "positions": ledger.get("positions") or [],
+        "lastReason": state.get("lastReason")
+    }, ensure_ascii=False)
+
+
+@server.tool()
+def get_risk_policy() -> str:
+    """Read-only user risk policy. MCP cannot change limits or the kill switch."""
+    policy = read_json_file("risk-policy.json")
+    if not policy:
+        return json.dumps({"available": False, "reason": "No saved risk policy"})
+    return json.dumps({"available": True, "policy": policy, "writable": False}, ensure_ascii=False)
+
+
+@server.tool()
+def get_decision_log() -> str:
+    """Read-only recent paper decision log entries."""
+    try:
+        file = data_directory() / "decision-log.jsonl"
+        if not file.exists() or file.stat().st_size > 2_000_000:
+            return json.dumps({"available": False, "reason": "No decision log"})
+        lines = [line for line in file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        decisions = []
+        for line in lines[-50:]:
+            try:
+                decisions.append(json.loads(line))
+            except ValueError:
+                continue
+        return json.dumps({"available": True, "execution": "paper", "decisions": decisions[-50:]}, ensure_ascii=False)
+    except OSError:
+        return json.dumps({"available": False, "reason": "Decision log unreadable"})
+
+
 if __name__ == "__main__":
     server.run()

@@ -1,3 +1,5 @@
+import { handleBotApi } from "../../packages/core/bot-api.mjs";
+import { createBotService } from "../../packages/core/bot-service.mjs";
 import { mergeAtlasLiveQuotes } from "../../packages/core/atlas-live-quotes.mjs";
 import { createAtlasPaperService } from "../../packages/core/atlas-paper-service.mjs";
 import { createIntradayPaperService } from "../../packages/core/intraday-paper-service.mjs";
@@ -33,7 +35,7 @@ function headers(response, contentType = "application/json; charset=utf-8") {
 function isAllowedLocalApiRequest(request) {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   if (!hosts.includes(request.headers.host)) return false;
-  if (request.method === "POST" && request.headers.origin !== `http://${request.headers.host}`) return false;
+  if ((request.method === "POST" || request.method === "PUT") && request.headers.origin !== `http://${request.headers.host}`) return false;
   return true;
 }
 
@@ -92,9 +94,10 @@ const dailySwing=createDailySwingService({enabledTimer:port===4173});
 const paperStrategies=createPaperStrategyService({enabledTimer:port===4173});
 const multiAssetPaper=createMultiAssetPaperService({enabledTimer:port===4173,loadVisibleQuotes:getWatchlistQuotes});
 const research = createResearchService({getSnapshot,getQuotes,scheduleEnabled:port===4173 && process.env.ATLAS_RESEARCH_SCHEDULER!=="off"});
+const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes });
 async function readJson(request) {
   let body="";
-  for await (const chunk of request) { body+=chunk; if(body.length>2048)throw Error("İstek çok büyük"); }
+  for await (const chunk of request) { body+=chunk; if(body.length>8192)throw Error("İstek çok büyük"); }
   return JSON.parse(body || "{}");
 }
 
@@ -111,6 +114,7 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(403).end("{}");
     return;
   }
+  if (await handleBotApi({ request, response, url, port, bot, readJson })) return;
   if(pathname.startsWith("/api/multi-asset-paper/")){
     try{
       const op=pathname.split("/").at(-1);let result;
@@ -239,6 +243,7 @@ const server = http.createServer(async (request, response) => {
 async function shutdown(exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  bot.stopTimer();
   for (const service of services) service.stop();
   await new Promise(resolve => server.close(() => resolve()));
   await releaseServerLock(lockPath);
@@ -264,3 +269,4 @@ async function start() {
 process.on("SIGINT", () => { shutdown(0); });
 process.on("SIGTERM", () => { shutdown(0); });
 start();
+
