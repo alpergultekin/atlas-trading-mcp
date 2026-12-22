@@ -1,6 +1,6 @@
 {
   "name": "atlas-trading-mcp",
-  "version": "0.2.0",
+  "version": "0.2.7",
   "private": true,
   "description": "Local-first Atlas data bridge and trading research workspace",
   "type": "module",

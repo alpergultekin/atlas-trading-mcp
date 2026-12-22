@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.2.7 — 2026-12-18
+
+- Added a Council-generated, local SOXL paper-only wait plan with user-configured order and loss thresholds.
+- Applying the plan selects Paper Trading and stores the plan locally. It never opens a paper or live position automatically.
+- The plan blocks entry while SOXL quote data is stale/missing or usable trend history is unavailable.
+- Added tests for the no-entry state under stale quotes and missing trend history.
+
+## 0.2.6 — 2026-12-18
+
+- Display every position row present in the latest Atlas snapshot. The chart remains explicitly limited to the first 12 rows.
+- Replaced the inactive AI Council navigation placeholder with a four-lens local rules preview. It sends no account data to external services and does not call an LLM.
+- Added a dedicated Real Trading panel and retained mode four as a visible but locked option until an authorized broker adapter and execution safeguards exist.
+- Added tests for local council portfolio, concentration, freshness, and mixed-currency handling.
+- Live order execution remains disabled.
+
+## 0.2.5 — 2026-12-18
+
+- Added dashboard selection for the four planned operating modes. Live execution remains locked without a broker adapter.
+- Added a local paper account with user-configurable capital, order limit, daily loss limit, and per-position stop threshold.
+- Added paper order review and confirmation, holdings-aware simulated sells, daily realized-loss checks, and quote-triggered simulated stops.
+- Added tests for configurable budgets, order sizing, sell quantities, and simulated stop-loss behavior.
+- Verified a live visible Atlas watchlist quote reached the local API. Source market timestamp remains unavailable.
+
+## 0.2.4 — 2026-12-18
+
+- Filter symbol text before the more expensive visible-module scope check to avoid scanning every DOM leaf repeatedly.
+- Live portfolio capture is verified. End-to-end quote delivery remains unresolved and is not claimed as complete.
+
+## 0.2.3 — 2026-12-18
+
+- Discover visible Atlas watchlist symbols across leaf element types, including paragraph-based symbol labels.
+- Added regression coverage for non-span symbol text and nested watchlist structure.
+- Live portfolio transfer is verified. End-to-end live quote delivery remains unresolved.
+
+## 0.2.2 — 2026-12-18
+
+- Increased the visible watchlist module ancestor search depth for nested Atlas layouts.
+- Added a regression fixture with deeply nested visible quote rows.
+- Revalidated portfolio capture. Live quote capture remains pending.
+
+## 0.2.1 — 2026-12-18
+
+- Fixed live Atlas watchlist capture for the visible `Takip Ettiklerim` widget.
+- Match visible symbol and `Son fiyat` cells by row alignment when Atlas renders them in separate columns.
+- Added live-layout regression fixtures. End-to-end quote delivery remains pending.
+- Source timestamps and market-data freshness remain unavailable.
+
+
 ## 0.2.0 — 2026-12-18
 
 - Added a separate, fail-closed parser for user-visible Atlas watchlist quote tables.

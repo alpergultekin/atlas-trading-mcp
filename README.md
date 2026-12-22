@@ -2,7 +2,7 @@
 
 Local-first project for reading user-visible portfolio and watchlist data from Midas Atlas, researching markets with configurable LLM providers, and testing strategies in paper trading.
 
-**Status: early prototype.** The opt-in Chrome bridge reads rendered Atlas positions and supported visible watchlist quote rows, then forwards separate validated snapshots to a local native host. It does not inspect hidden application state, browser storage, or network traffic. The live watchlist row layout has been inspected, but extension-to-host quote capture has not yet been end-to-end tested. The project does not place, modify, or cancel real orders. No official Midas API or permission for third-party automation has been verified.
+**Status: early prototype.** The opt-in Chrome bridge reads rendered Atlas positions and supported visible watchlist quote rows, then forwards separate validated snapshots to a local native host. It does not inspect hidden application state, browser storage, or network traffic. Live portfolio and a visible watchlist quote have reached the local API. Quote source market timestamps remain unavailable. Version 0.2.7 displays every row in the received snapshot and provides a local rules-based council preview plus a paper-only SOXL wait plan. Paper trading is simulated. A Real Trading option is visible but locked because this project has no authorized broker execution adapter.
 
 Public source repository: [github.com/alpergultekin/atlas-trading-mcp](https://github.com/alpergultekin/atlas-trading-mcp).
 
@@ -14,6 +14,11 @@ Public source repository: [github.com/alpergultekin/atlas-trading-mcp](https://g
 - Extension-to-app communication uses Chrome Native Messaging. No public server is required.
 - The local dashboard binds to `127.0.0.1` only.
 - The app watchlist accepts user-added US and BIST symbols, with an instrument type. Its entries stay in that browser's local storage and are not added to Atlas. Quotes are read only if already visible in Atlas's own watchlist module.
+- The dashboard offers Analysis, Paper Trading, Assisted, and Autonomous Live modes. Live can be selected for visibility, but order entry stays unavailable until a separately reviewed, documented broker adapter exists.
+- Paper Trading starts with a configurable $100 virtual account. Capital, maximum order value, daily loss percentage, and per-position stop threshold are adjustable in the dashboard and stored in browser-local storage. Paper orders require a fresh visible USD quote, and Assisted mode requires a separate confirmation.
+- Paper stop thresholds are simulated using visible quotes. Gaps, delayed data, or unavailable quotes may cause simulated results to differ from actual execution. The paper ledger never sends broker orders.
+- The AI Council section currently contains four local rule-based checks. It does not call an AI model or send portfolio data to an external provider.
+- The SOXL wait plan can be applied to Paper Trading. It remains in a no-entry state unless fresh SOXL quotes and usable trend history become available. Applying it sends no order.
 - `capturedAt` means when the browser read the displayed table. It does not give the source-market timestamp. The local reader checks the DOM every 10 seconds while the user-started bridge is active. That does not establish Atlas's quote update cadence.
 - The dashboard does not add across currencies or compare positions in a chart when their currency is mixed or unknown.
 - LLM providers and real-order execution are not connected in this prototype. MCP outputs can be sent to a model provider by the MCP client, so inspect provider privacy settings before enabling future integrations.
@@ -79,8 +84,8 @@ python apps/mcp-server/server.py
 
 ## Limitations
 
-- Atlas's rendered layout can change. The positions adapter supports the currently inspected virtualized grid. Quote capture supports semantic tables, ARIA grids, and the accessible price-row pattern observed inside Atlas's visible watchlist module. The extension-to-host path has not yet been tested against the live rows.
-- The prototype has not yet been installed in Chrome. Positions-grid geometry and the watchlist row structure were inspected without retaining position or quote values. Live extension capture remains unverified. The observed price label is `Son fiyat`; source timestamp and update cadence remain unknown. This does not confirm continuous quote streaming, historical candles, or programmatic data rights.
+- Atlas's rendered layout can change. The positions adapter supports the currently inspected virtualized grid. Quote capture supports semantic tables, ARIA grids, and the accessible price-row pattern observed inside Atlas's visible watchlist module. The adapter matches separate symbol and price columns by visible row alignment. Live quote delivery remains under validation.
+- The unpacked prototype has been loaded in Chrome and live portfolio capture has been verified locally. The observed Atlas price label is `Son fiyat`; source timestamp and update cadence remain unknown. This does not confirm continuous quote streaming, historical candles, or programmatic data rights.
 - The official [Atlas product page](https://www.getmidas.com/atlas/) describes live market data for Atlas users. This prototype does not have a documented third-party quote API or verified permission for external display, and it cannot confirm the timestamp behind a visible value.
 - Data freshness is measured from the last successful visible-table capture. It is not proof that Atlas itself is receiving exchange-real-time data.
 - No credentials, trade tools, order APIs, or LLM API keys are implemented.
