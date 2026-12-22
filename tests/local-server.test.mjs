@@ -57,6 +57,9 @@ test("local server exposes fresh Atlas watchlist quotes from the separate file",
     assert.equal(body.connected, true);
     assert.equal(body.snapshot.quotes[0].symbol, "QQQ");
     assert.equal(body.snapshot.sourceTimestamp, null);
+    const councilModule = await fetch(`${url}/council-engine.mjs`);
+    assert.equal(councilModule.status, 200);
+    assert.match(await councilModule.text(), /buildLocalCouncil/);
     const health = await (await fetch(`${url}/api/health`)).json();
     assert.equal(health.execution, "disabled");
     assert.equal(health.watchlistQuotes, "visible-capture-enabled");

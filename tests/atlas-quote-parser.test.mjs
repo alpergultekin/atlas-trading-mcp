@@ -16,7 +16,7 @@ const fixture = {
 test("parses user-visible Atlas quote rows with market and currency", () => {
   const result = parseAtlasVisibleQuotes(fixture);
   assert.equal(result.schema, "atlas.quote-snapshot.v1");
-  assert.equal(result.source, "midas-atlas-visible-watchlist");
+  assert.equal(result.source, "midas-atlas-visible-quote-table");
   assert.equal(result.quotes[0].symbol, "SOXL");
   assert.equal(result.quotes[0].market, "US");
   assert.equal(result.quotes[0].price, 43.11);
@@ -59,4 +59,14 @@ test("ignores malformed symbols, invalid prices, and duplicate rows", () => {
 
 test("fails closed when price or symbol headers are missing", () => {
   assert.throws(() => parseAtlasVisibleQuotes({ ...fixture, headers: ["Sembol", "Değişim %"] }), /Missing required quote column/);
+});
+
+test("reads daily, weekly, and monthly changes from the visible Atlas asset board", () => {
+  const result = parseAtlasVisibleQuotes({
+    ...fixture,
+    headers: ["Sembol", "Fiyat", "% Günlük", "% Haftalık", "% Aylık", "Piyasa D."],
+    rows: [["NVDA", "$144.81", "+2.54%", "+16.43%", "-5.85%", "3.39 T"]]
+  });
+  assert.deepEqual(result.quotes[0].returns, {"1D": 2.54, "1W": 16.43, "1M": -5.85, "3M": null, "1Y": null});
+  assert.equal(result.quotes[0].market, "US");
 });
