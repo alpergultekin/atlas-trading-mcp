@@ -168,12 +168,19 @@
 
   function isWatchlistModule(element) {
     let current = element.parentElement;
-    for (let depth = 0; current && current !== document.body && depth < 10; depth += 1, current = current.parentElement) {
-      const headings = [...current.querySelectorAll("h1, h2, h3, h4, [role='heading'], button, [role='combobox']")]
+    // Atlas nests widget rows several layers below the module toolbar. Allow
+    // enough ancestors for the module title to remain in scope after layout changes.
+    for (let depth = 0; current && current !== document.body && depth < 24; depth += 1, current = current.parentElement) {
+      const labels = [...current.querySelectorAll("h1, h2, h3, h4, [role='heading'], button, [role='combobox'], div, span")]
         .filter(isVisible)
         .map(node => node.getAttribute("aria-label") || cellText(node))
         .map(normalize);
-      if (headings.some(value => value === "takip listesi" || value === "takip listesi sec" || value === "watchlist")) return true;
+      if (labels.some(value => ["takip listesi", "takip listesi sec", "takip ettiklerim", "watchlist"].includes(value))) return true;
+      const assetCount = labels.some(value => /^(?:varlik|asset) \d+$/.test(value));
+      const hasPrice = labels.some(value => ["fiyat", "price"].includes(value));
+      const periods = ["gunluk", "haftalik", "aylik"].every(period => labels.some(value => value === period || value === `% ${period}`));
+      const portfolioField = labels.some(value => /^(?:adet|miktar|quantity|shares|pozisyon|position|ort maliyet|ortalama maliyet|average cost)(?: |$)/.test(value));
+      if (assetCount && hasPrice && periods && !portfolioField) return true;
     }
     return false;
   }
@@ -221,47 +228,120 @@
   }
 
   function extractAccessibleWatchlistRows() {
-    const priceNodes = [...document.querySelectorAll("[aria-label]")].filter(element => {
-      if (!isVisible(element) || !isWatchlistModule(element)) return false;
+    const priceNodes = [...document.querySelectorAll("*")].filter(element => {
+      if (element.children.length !== 0 || !isVisible(element) || !isWatchlistModule(element)) return false;
       const label = normalize(element.getAttribute("aria-label"));
-      return /^(son fiyat|last price|price)\s+/.test(label);
+      const rendered = cellText(element);
+      return /^(son fiyat|last price|price)\s+/.test(label) || /^(?:[$€£]\s*|USD\s*|TRY\s*|₺\s*)\d/.test(rendered);
+    });
+    // Atlas may render symbols as a different leaf element than span/div.
+    const symbolNodes = [...document.querySelectorAll("*")].filter(element => {
+      if (element.children.length !== 0) return false;
+      if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(cellText(element).toUpperCase())) return false;
+      return isVisible(element) && isWatchlistModule(element);
     });
     const rows = [];
     const seenSymbols = new Set();
 
-    for (const priceNode of priceNodes) {
-      const label = priceNode.getAttribute("aria-label") || "";
-      const priceText = label.replace(/^(?:son fiyat|last price|price)\s+/i, "").trim();
-      if (!priceText || !/\d/.test(priceText)) continue;
-
-      let row = priceNode.parentElement;
-      while (row && row !== document.body) {
-        const rect = row.getBoundingClientRect();
-        const childCount = row.children.length;
-        if (rect.height >= 28 && rect.height <= 45 && rect.width >= 180 && childCount >= 4 && childCount <= 8) break;
-        row = row.parentElement;
+    function periodHeaders(element) {
+      const map = label => {
+        const value = normalize(label);
+        if (/^(1d|1g|gunluk|daily)(\s|$)/.test(value)) return "1D";
+        if (/^(1w|1h|haftalik|weekly)(\s|$)/.test(value)) return "1W";
+        if (/^(1m|1a|aylik|monthly)(\s|$)/.test(value)) return "1M";
+        if (/^(3m|3a|3 aylik)(\s|$)/.test(value)) return "3M";
+        if (/^(1y|yillik|yearly)(\s|$)/.test(value)) return "1Y";
+        return null;
+      };
+      let current = element.parentElement;
+      for (let depth = 0; current && current !== document.body && depth < 24; depth += 1, current = current.parentElement) {
+        const periods = [...current.querySelectorAll("button, [role='columnheader']")].filter(isVisible).map(node => ({ label: cellText(node), period: map(cellText(node)) })).filter(item => item.period);
+        if (periods.length) return periods;
       }
-      if (!row || row === document.body || !isWatchlistModule(row)) continue;
-
-      const rowPriceNodes = [...row.querySelectorAll("[aria-label]")].filter(element => {
-        const value = normalize(element.getAttribute("aria-label"));
-        return /^(son fiyat|last price|price)\s+/.test(value);
-      });
-      if (rowPriceNodes.length !== 1 || rowPriceNodes[0] !== priceNode) continue;
-
-      const firstCell = row.children[0];
-      const firstCellText = cellText(firstCell).toUpperCase();
-      const symbol = firstCellText.match(/^([A-Z][A-Z0-9.-]{0,11})(?=\s|$)/)?.[1];
-      if (!symbol || seenSymbols.has(symbol)) continue;
-      seenSymbols.add(symbol);
-      rows.push([symbol, priceText]);
+      return [];
     }
 
-    return rows.length ? { headers: ["Sembol", "Son fiyat"], rows } : null;
+    function visibleRow(element, minWidth, maxWidth) {
+      let current = element;
+      while (current && current !== document.body) {
+        const rect = current.getBoundingClientRect();
+        if (rect.height >= 28 && rect.height <= 45 && rect.width >= minWidth && rect.width <= maxWidth) return current;
+        current = current.parentElement;
+      }
+      return null;
+    }
+
+    const symbolRows = symbolNodes.map(element => ({
+      symbol: cellText(element).toUpperCase(),
+      row: visibleRow(element, 60, 240)
+    })).filter(item => item.row);
+
+    for (const priceNode of priceNodes) {
+      const label = priceNode.getAttribute("aria-label") || "";
+      const priceText = label.replace(/^(?:son fiyat|last price|price)\s+/i, "").trim() || cellText(priceNode);
+      if (!priceText || !/\d/.test(priceText)) continue;
+
+      const row = visibleRow(priceNode, 180, Number.POSITIVE_INFINITY);
+      if (!row || !isWatchlistModule(row)) continue;
+      const rect = row.getBoundingClientRect();
+      if (rows.some(item => item.row === row)) continue;
+
+      const alignedSymbols = symbolRows.filter(item => {
+        const symbolRect = item.row.getBoundingClientRect();
+        return Math.abs(symbolRect.top - rect.top) <= 2 && symbolRect.left < rect.left;
+      });
+      if (alignedSymbols.length !== 1) continue;
+      const symbol = alignedSymbols[0].symbol;
+      if (seenSymbols.has(symbol)) continue;
+      seenSymbols.add(symbol);
+      const periodLabels = periodHeaders(row);
+      const percentValues = [...row.querySelectorAll("*")].filter(element => element.children.length === 0 && isVisible(element)).map(cellText).filter(value => /^[+−-]?\s*\d+(?:[.,]\d+)?\s*%$/.test(value));
+      const returns = Object.fromEntries(periodLabels.map((item, index) => [item.period, percentValues[index] || ""]));
+      rows.push({ symbol, priceText, returns, row });
+    }
+
+    if (!rows.length) return null;
+    const availablePeriods = [...new Set(rows.flatMap(row => Object.keys(row.returns)))];
+    const labels = { "1D": "Günlük %", "1W": "Haftalık %", "1M": "Aylık %", "3M": "3 aylık %", "1Y": "Yıllık %" };
+    return { headers: ["Sembol", "Son fiyat", ...availablePeriods.map(period => labels[period])], rows: rows.map(row => [row.symbol, row.priceText, ...availablePeriods.map(period => row.returns[period] || "")]) };
+  }
+
+  function extractSplitWatchlist() {
+    const columns = [
+      ["daily", "Günlük %"], ["weekly", "Haftalık %"], ["monthly", "Aylık %"]
+    ];
+    for (const picker of document.querySelectorAll('[aria-label="Takip listesi seç"]')) {
+      if (!isVisible(picker)) continue;
+      let root = picker.parentElement;
+      while (root && root !== document.body && !root.querySelector('[data-slot="split-table-row"] [data-column-id="last"]')) {
+        root = root.parentElement;
+      }
+      if (!root || root === document.body) continue;
+      const symbols = [...root.querySelectorAll('[data-slot="split-table-row"] [data-column-id="symbol"]')].filter(isVisible);
+      const rows = [];
+      for (const row of root.querySelectorAll('[data-slot="split-table-row"]')) {
+        const price = row.querySelector('[data-column-id="last"]');
+        if (!price || !isVisible(price)) continue;
+        const aligned = symbols.filter(symbol => Math.abs(symbol.parentElement.getBoundingClientRect().top - row.getBoundingClientRect().top) <= 2);
+        if (aligned.length !== 1) continue;
+        const symbol = cellText(aligned[0]);
+        if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) continue;
+        const returns = columns.map(([id]) => {
+          const cell = row.querySelector(`[data-column-id="${id}"]`);
+          if (!cell || !isVisible(cell)) return "";
+          const match = cellText(cell).match(/^([+−-]?)\s*%?\s*(\d+(?:[.,]\d+)?)\s*%?/);
+          return match && cellText(cell).includes("%")
+            ? `${match[1].replace("−", "-")}${match[2]}%` : "";
+        });
+        rows.push([symbol, cellText(price), ...returns]);
+      }
+      if (rows.length) return { headers: ["Sembol", "Son fiyat", ...columns.map(([, label]) => label)], rows };
+    }
+    return null;
   }
 
   function extractVisibleQuoteTable() {
-    return extractSemanticVisibleQuoteTable() || extractAccessibleWatchlistRows();
+    return extractSplitWatchlist() || extractSemanticVisibleQuoteTable() || extractAccessibleWatchlistRows();
   }
 
   function sendTable(table, schema) {
@@ -282,11 +362,40 @@
     chrome.runtime.sendMessage({ type: "atlas:visible-snapshot", payload }).catch(() => {});
   }
 
+  let lastChartCapture=0;
+  function sendVisibleCharts() {
+    const now=Date.now();
+    if(now-lastChartCapture<9000)return false;
+    let sent=false;
+    for(const chart of document.querySelectorAll(".chart-v2")){
+      if(!isVisible(chart)||chart.querySelector("canvas:hover"))continue;
+      const priceNode=chart.querySelector("[data-chart-instrument-price]"),
+        interval=chart.querySelector('[data-gtm-handle="chart-interval-select"]')?.getAttribute("data-gtm-interval"),
+        symbol=priceNode?.parentElement?.firstElementChild?.textContent?.trim();
+      if(interval!=="5m"||!/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol||"")||!priceNode)continue;
+      const price=[...priceNode.childNodes].filter(n=>n.nodeType===Node.TEXT_NODE).map(n=>n.textContent).join("").trim();
+      if(!price.includes("$"))continue;
+      const fields={};
+      for(const [key,label] of Object.entries({open:"A",high:"Y",low:"D",close:"K",volume:"H"})){
+        const item=chart.querySelector('[data-chart-legend-item="'+label+'"]');
+        if(item&&isVisible(item))fields[key]=item.querySelector("[data-chart-legend-value]")?.textContent?.trim()?.split(/\s+\(/)[0];
+      }
+      if(Object.values(fields).length!==5||Object.values(fields).some(v=>!v))continue;
+      const payload={schema:"atlas.visible-chart.v1",pageOrigin:location.origin,capturedAt:new Date(now).toISOString(),
+        symbol,interval,currency:"USD",price,...fields};
+      chrome.runtime.sendMessage({type:"atlas:visible-snapshot",payload}).catch(()=>{});
+      sent=true;
+    }
+    if(sent)lastChartCapture=now;
+    return sent;
+  }
+
   function sendSnapshot() {
     if (!active) return;
+    const chartSent = sendVisibleCharts();
     const positions = extractVisibleTable();
     const quotes = extractVisibleQuoteTable();
-    if (!positions && !quotes) {
+    if (!positions && !quotes && !chartSent) {
       chrome.runtime.sendMessage({ type: "atlas:bridge-status", status: "no-table" }).catch(() => {});
       return;
     }
@@ -308,7 +417,7 @@
       if (captureInterval) clearInterval(captureInterval);
       observer = new MutationObserver(scheduleCapture);
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-      captureInterval = setInterval(scheduleCapture, 10000);
+      captureInterval = setInterval(sendSnapshot, 10000);
       sendSnapshot();
     }
     if (message?.type === "atlas:end-capture") {
