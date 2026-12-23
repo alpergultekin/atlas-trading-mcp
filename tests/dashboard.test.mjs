@@ -56,6 +56,11 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /Gün Sonu İnceleme \(Post-Mortem\)/);
   assert.match(html, /id="risk-consecutive"/);
   assert.match(html, /id="risk-riskoff"/);
+  assert.match(html, /Mod Seçici/);
+  assert.match(html, /Karar Akışı \(Tarama → Sinyal → Risk Kapısı\)/);
+  assert.match(html, /value="swing"/);
+  assert.match(html, /Endeks \/ ETF/);
+  assert.match(html, /id="bot-cycle"/);
 });
 
 test("dashboard removes dead controls and keeps readable empty states", async () => {
@@ -96,6 +101,8 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
     "/api/bot/kill-switch",
     "/api/bot/kill",
     "/api/bot/decisions",
+    "/api/bot/mode",
+    "/api/bot/cycle",
     "/api/paper/ledger",
     "/api/bot/ledger",
     "/api/atlas/snapshot",

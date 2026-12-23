@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 — 2026-12-23
+
+- Activated `swing`, `breakout`, and `sector` (Endeks / ETF) as first-class autonomous paper modes alongside `day` and `momentum`. `trend_following` remains coming soon.
+- Added a unified paper pipeline: screen candidates, emit a normalized mode signal, apply an auditable `risk_gate`, then execute only through `PaperExecutor`.
+- Swing uses SMA20/SMA50 alignment, pullback or tight consolidation, screener readiness, and ATR stops/targets. Breakout uses Qullamaggie-style tightness, RVOL, and 20/50-day high proximity. Index/ETF rotates liquid symbols such as SPY, QQQ, IWM, and sector ETFs with regime-aware selection.
+- Exposed pipeline summary on `GET /api/bot/status`, kept Origin-checked `POST /api/bot/mode`, added Origin-checked `POST /api/bot/cycle`, and added the read-only MCP tool `get_mode_signals`.
+- Added a compact Bot-tab mode selector and Karar Akışı card. The two-tab layout, Kill Switch, paper ledger, Performans research cards, and Ayarlar drawer stay in place. Live execution remains locked.
+
 ## 0.4.0 — 2026-12-22
 
 - Added a paper-only stock candidate screener with market regime (`risk_on` / `neutral` / `risk_off`) and a 0–100 readiness score from tightness, relative strength, RVOL, breakout proximity, and SMA20/SMA50 alignment.

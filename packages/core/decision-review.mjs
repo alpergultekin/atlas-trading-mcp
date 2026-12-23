@@ -1,10 +1,10 @@
 const MODE_LABELS = {
-  day: "Gün içi",
-  breakout: "Kırılım",
+  day: "Gün İçi",
+  breakout: "Breakout",
   momentum: "Momentum",
   swing: "Swing",
   trend_following: "Trend",
-  sector: "Sektör"
+  sector: "Endeks / ETF"
 };
 
 const RULE_LABELS = {

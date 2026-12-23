@@ -36,7 +36,7 @@
       </div>
       <div class="status-item">
         <span class="status-label">Mod</span>
-        <strong class="status-value" id="status-mode">Gün içi</strong>
+        <strong class="status-value" id="status-mode">Gün İçi</strong>
       </div>
       <div class="status-item status-loss">
         <span class="status-label">Günlük zarar</span>
@@ -59,13 +59,13 @@
               <p>Sen limitleri ve modu seçersin. Bot bu sınırlar içinde karar verir.</p>
             </div>
             <form id="risk-form">
-              <div class="mode-list" role="radiogroup" aria-label="Strateji modu">
-                <label class="mode-option"><input type="radio" name="mode" value="day" checked> Gün içi</label>
-                <label class="mode-option"><input type="radio" name="mode" value="breakout"> Kırılım</label>
+              <div class="mode-list" id="mode-selector" role="radiogroup" aria-label="Mod Seçici">
+                <label class="mode-option priority"><input type="radio" name="mode" value="swing"> Swing</label>
+                <label class="mode-option priority"><input type="radio" name="mode" value="breakout"> Breakout</label>
+                <label class="mode-option priority"><input type="radio" name="mode" value="sector"> Endeks / ETF</label>
+                <label class="mode-option"><input type="radio" name="mode" value="day" checked> Gün İçi</label>
                 <label class="mode-option"><input type="radio" name="mode" value="momentum"> Momentum</label>
-                <label class="mode-option soon"><input type="radio" name="mode" value="swing" disabled> Swing <span class="soon-badge">Yakında</span></label>
                 <label class="mode-option soon"><input type="radio" name="mode" value="trend_following" disabled> Trend <span class="soon-badge">Yakında</span></label>
-                <label class="mode-option soon"><input type="radio" name="mode" value="sector" disabled> Sektör <span class="soon-badge">Yakında</span></label>
               </div>
               <div class="risk-grid">
                 <label>Sermaye (USD)<input id="risk-capital" name="capital" type="number" min="1" step="1" inputmode="decimal" required></label>
@@ -112,6 +112,33 @@
             </div>
           </article>
         </div>
+
+        <article class="card" id="pipeline-card">
+          <div class="card-head">
+            <h2>Karar Akışı (Tarama → Sinyal → Risk Kapısı)</h2>
+            <p>Son paper döngüsünde taranan adaylar, seçilen sinyal ve risk kapısı sonucu.</p>
+          </div>
+          <div class="pipeline-grid">
+            <div>
+              <span class="status-label">Tarama</span>
+              <strong id="pipeline-screened">Henüz tarama yok</strong>
+              <p class="hint" id="pipeline-candidates">Aday listesi bot döngüsünden sonra görünür.</p>
+            </div>
+            <div>
+              <span class="status-label">Sinyal</span>
+              <strong id="pipeline-signal">Bekle</strong>
+              <p class="hint" id="pipeline-rationale">Seçilen paper sinyal burada görünür.</p>
+            </div>
+            <div>
+              <span class="status-label">Risk Kapısı</span>
+              <strong id="pipeline-gate">Bekleniyor</strong>
+              <p class="hint" id="pipeline-gate-reason">İzin veya veto gerekçesi Türkçe yazılır.</p>
+            </div>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="button secondary" id="bot-cycle">Tek paper döngüsü çalıştır</button>
+          </div>
+        </article>
 
         <article class="card" id="decisions-card">
           <div class="card-head">

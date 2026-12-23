@@ -229,6 +229,45 @@ def get_postmortem_summary() -> str:
 
 
 @server.tool()
+def get_mode_signals() -> str:
+    """Read-only latest paper mode screen, signal, and risk-gate trace. Does not place orders."""
+    saved = read_json_file("mode-signals.json")
+    state = read_json_file("bot-state.json") or {}
+    if isinstance(saved, dict) and (saved.get("topSignal") or saved.get("screenedCount") is not None):
+        return json.dumps({
+            "available": True,
+            "execution": "paper",
+            "liveExecution": "locked",
+            "mode": saved.get("mode") or state.get("mode"),
+            "regime": saved.get("regime"),
+            "screenedCount": saved.get("screenedCount"),
+            "candidates": (saved.get("candidates") or [])[:8],
+            "topSignal": saved.get("topSignal"),
+            "riskGate": saved.get("riskGate"),
+            "generatedAt": saved.get("generatedAt")
+        }, ensure_ascii=False)
+    pipeline = state.get("lastPipeline") if isinstance(state.get("lastPipeline"), dict) else None
+    if pipeline:
+        return json.dumps({
+            "available": True,
+            "execution": "paper",
+            "liveExecution": "locked",
+            "mode": pipeline.get("mode") or state.get("mode"),
+            "regime": pipeline.get("regime"),
+            "screenedCount": pipeline.get("screenedCount"),
+            "topSignal": pipeline.get("topSignal"),
+            "riskGate": pipeline.get("riskGate")
+        }, ensure_ascii=False)
+    return json.dumps({
+        "available": False,
+        "reason": "Mod sinyali henüz yerel paper döngüsünde üretilmedi",
+        "execution": "paper",
+        "liveExecution": "locked",
+        "mode": state.get("mode")
+    }, ensure_ascii=False)
+
+
+@server.tool()
 def get_decision_log() -> str:
     """Read-only recent paper decision log entries."""
     try:

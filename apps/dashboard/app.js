@@ -3,14 +3,14 @@ import { initTradeAlerts } from "/notifications.mjs";
 
 const $ = selector => document.querySelector(selector);
 const MODE_LABELS = {
-  day: "Gün içi",
-  breakout: "Kırılım",
+  day: "Gün İçi",
+  breakout: "Breakout",
   momentum: "Momentum",
   swing: "Swing",
   trend_following: "Trend",
-  sector: "Sektör"
+  sector: "Endeks / ETF"
 };
-const ACTIVE_MODES = new Set(["day", "breakout", "momentum"]);
+const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector"]);
 const DEFAULT_POLICY = Object.freeze({
   ...DEFAULT_RISK_SETTINGS,
   maxOpenPositions: 1,
@@ -36,6 +36,7 @@ const state = {
   snapshot: null,
   ledger: emptyLedger(),
   decisions: [],
+  pipeline: null,
   health: null,
   toastTimer: 0,
   lastFocus: null
@@ -225,7 +226,9 @@ function actionLabel(action) {
 
 function renderStatus() {
   $("#status-connection").textContent = state.connection;
-  $("#status-mode").textContent = MODE_LABELS[state.policy.mode] || "Gün içi";
+  $("#status-mode").textContent = MODE_LABELS[state.policy.mode] || "Gün İçi";
+  const modeInput = document.querySelector(`input[name="mode"][value="${state.policy.mode}"]`);
+  if (modeInput && ACTIVE_MODES.has(state.policy.mode)) modeInput.checked = true;
   const limit = state.policy.capital * state.policy.maxDailyLossPercent / 100;
   const used = Math.max(0, state.ledger.dailyLoss || 0);
   const pct = limit > 0 ? Math.min(100, used / limit * 100) : 0;
@@ -285,6 +288,40 @@ function renderPositions() {
   }).join("");
 }
 
+function renderPipeline() {
+  const pipeline = state.pipeline;
+  const screened = $("#pipeline-screened");
+  const candidates = $("#pipeline-candidates");
+  const signalEl = $("#pipeline-signal");
+  const rationale = $("#pipeline-rationale");
+  const gateEl = $("#pipeline-gate");
+  const gateReason = $("#pipeline-gate-reason");
+  if (!screened) return;
+  if (!pipeline) {
+    screened.textContent = "Henüz tarama yok";
+    candidates.textContent = "Aday listesi bot döngüsünden sonra görünür.";
+    signalEl.textContent = "Bekle";
+    rationale.textContent = "Seçilen paper sinyal burada görünür.";
+    gateEl.textContent = "Bekleniyor";
+    gateReason.textContent = "İzin veya veto gerekçesi Türkçe yazılır.";
+    return;
+  }
+  screened.textContent = `${pipeline.screenedCount || 0} aday tarandı`;
+  const names = (pipeline.candidates || []).slice(0, 4).map(item => `${item.symbol} ${item.score ?? "—"}`).join(" · ");
+  candidates.textContent = names || "Bu döngüde sıralanan aday yok.";
+  const signal = pipeline.topSignal;
+  signalEl.textContent = signal?.symbol ? `${signal.symbol} · ${signal.side === "buy" ? "Al" : signal.side === "sell" ? "Sat" : "Bekle"}` : "Bekle";
+  rationale.textContent = signal?.rationale || "Sinyal gerekçesi yok.";
+  const gate = pipeline.riskGate;
+  if (!gate) {
+    gateEl.textContent = "Bekleniyor";
+    gateReason.textContent = "Risk kapısı henüz çalışmadı.";
+    return;
+  }
+  gateEl.textContent = gate.decision === "allow" ? "İzin" : gate.decision === "hold" ? "Bekle" : "Veto";
+  gateReason.textContent = (gate.vetoReasons && gate.vetoReasons[0]) || (gate.decision === "allow" ? "Risk kapısı paper girişi onayladı." : "Risk kapısı beklemeyi kaydetti.");
+}
+
 function renderDecisions() {
   const list = $("#decision-list");
   if (!state.decisions.length) {
@@ -331,6 +368,7 @@ function renderAll() {
   renderStatus();
   renderBotState();
   renderPositions();
+  renderPipeline();
   renderDecisions();
   renderControls();
   renderSettings();
@@ -407,6 +445,7 @@ async function refresh() {
     state.botRunning = Boolean(botStatus.data.running ?? botStatus.data.enabled);
     if (botStatus.data.mode) state.policy.mode = botStatus.data.mode;
     if (typeof botStatus.data.killSwitch === "boolean") state.killSwitch = botStatus.data.killSwitch;
+    state.pipeline = botStatus.data.pipeline || state.pipeline;
   } else {
     state.botRunning = Boolean(multi.data?.config?.enabled);
   }
@@ -585,6 +624,18 @@ document.querySelectorAll('input[name="mode"]').forEach(input => input.addEventL
     await request("/api/bot/mode", jsonPost({ mode: input.value }));
   }
 }));
+
+$("#bot-cycle")?.addEventListener("click", async () => {
+  try {
+    const result = await request("/api/bot/cycle", jsonPost({}));
+    if (!result.ok) throw new Error(result.data?.error || "Paper döngüsü çalışmadı.");
+    state.pipeline = result.data?.pipeline || result.data?.trace || state.pipeline;
+    showToast("Paper karar döngüsü tamamlandı.");
+    await refresh();
+  } catch (error) {
+    showToast(error.message);
+  }
+});
 
 $("#bot-start").addEventListener("click", async () => {
   try { await startBot(); }

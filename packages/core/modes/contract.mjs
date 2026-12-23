@@ -1,6 +1,7 @@
 export const MODE_IDS = Object.freeze(["day", "swing", "momentum", "breakout", "sector", "trend_following"]);
-export const ACTIVE_MODE_IDS = Object.freeze(["day", "breakout", "momentum"]);
-export const COMING_SOON_MODE_IDS = Object.freeze(["swing", "trend_following", "sector"]);
+export const ACTIVE_MODE_IDS = Object.freeze(["day", "swing", "momentum", "breakout", "sector"]);
+export const COMING_SOON_MODE_IDS = Object.freeze(["trend_following"]);
+export const PRIORITY_MODE_IDS = Object.freeze(["swing", "breakout", "sector", "day", "momentum"]);
 
 export function assertStrategyMode(mode) {
   if (!mode || typeof mode !== "object") throw new Error("Strateji modu geçersiz");
