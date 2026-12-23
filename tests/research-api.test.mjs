@@ -90,6 +90,14 @@ test("research candidate and postmortem APIs stay local, paper-only, and readabl
     assert.equal(policy.blockEntriesInRiskOff, true);
     const diskCandidates = JSON.parse(await fs.readFile(path.join(directory, "research-candidates.json"), "utf8"));
     assert.equal(diskCandidates.schema, "atlas.research-candidates.v1");
+    const brief = await fetch(`${url}/api/research/morning-brief`);
+    assert.equal(brief.status, 200);
+    const briefBody = await brief.json();
+    assert.equal(briefBody.liveExecution, "locked");
+    assert.equal(briefBody.enabled, false);
+    assert.equal(briefBody.title, "Sabah Özeti");
+    assert.ok(briefBody.highlights.length >= 2);
+    assert.match(briefBody.highlights.join(" "), /paper|veto|özet|Canlı/i);
   } catch (error) {
     error.message += stderr ? `\n${stderr}` : "";
     throw error;

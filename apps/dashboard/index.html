@@ -135,6 +135,13 @@
               <p class="hint" id="pipeline-gate-reason">İzin veya veto gerekçesi Türkçe yazılır.</p>
             </div>
           </div>
+          <div class="conviction-line" id="pipeline-conviction">
+            <span>Skor Eşiği: <strong id="pipeline-min-score">—</strong></span>
+            <span>Geçen Filtreler: <strong id="pipeline-passed-filters">—</strong></span>
+            <span>Açık Pozisyon: <strong id="pipeline-slots">— / —</strong></span>
+          </div>
+          <p class="hint" id="pipeline-conviction-verdict">Conviction filtresi bot döngüsünden sonra görünür.</p>
+          <p class="hint" id="pipeline-neden">Neden: karar gerekçesi bot döngüsünden sonra görünür.</p>
           <div class="card-actions">
             <button type="button" class="button secondary" id="bot-cycle">Tek paper döngüsü çalıştır</button>
           </div>
@@ -173,6 +180,7 @@
           </div>
         </article>
 
+        <div class="review-grid">
         <article class="card" id="postmortem-card">
           <div class="card-head">
             <h2>Gün Sonu İnceleme (Post-Mortem)</h2>
@@ -188,6 +196,18 @@
             <li>Henüz gün sonu incelemesi yok.</li>
           </ul>
         </article>
+
+        <article class="card" id="morning-brief-card">
+          <div class="card-head">
+            <h2>Sabah Özeti</h2>
+            <p>Yerel paper kayıtlardan kısa eğitim özeti. İsteğe bağlıdır, varsayılan kapalıdır.</p>
+          </div>
+          <p id="morning-brief-status" class="hint">Sabah özeti bekleniyor.</p>
+          <ul class="highlight-list" id="morning-brief-list">
+            <li>Henüz sabah özeti yok.</li>
+          </ul>
+        </article>
+        </div>
 
         <article class="card">
           <div class="card-head">
@@ -285,6 +305,32 @@
           <input id="risk-riskoff" type="checkbox">
           Risk-off rejiminde yeni girişi durdur
         </label>
+        <label class="toggle-row">
+          <input id="risk-nightly" type="checkbox">
+          Sabah özetini aç
+        </label>
+        <label>Minimum Skor Eşiği
+          <input id="risk-min-score" type="number" min="0" max="100" step="1" inputmode="numeric">
+        </label>
+        <label>Maksimum Açık Pozisyon (1 = Tek Pozisyon)
+          <input id="risk-max-concurrent" type="number" min="1" max="10" step="1" inputmode="numeric">
+        </label>
+        <label>Conviction Stop-Loss (%)
+          <input id="risk-conviction-stop" type="number" min="0.1" max="100" step="0.1" inputmode="decimal">
+        </label>
+        <label>İşlem Başı Risk (%)
+          <input id="risk-per-trade" type="number" min="0.1" max="100" step="0.1" inputmode="decimal">
+        </label>
+        <p class="hint">Ağırlıklar varsayılan 20/20/15/15/10/10/10’dur. Toplam 100 değilse skor hesabında normalize edilir. Temel ve haber verisi yoksa nötr kalır, uydurulmaz.</p>
+        <div class="weight-grid" id="conviction-weights">
+          <label>Trend <input id="weight-trend" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label>Göreli güç <input id="weight-rs" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label>RVOL <input id="weight-rvol" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label>Konsolidasyon <input id="weight-consolidation" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label>Likidite / volatilite <input id="weight-liquidity" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label>Temel <input id="weight-fundamentals" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label>Haber / sosyal <input id="weight-news" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+        </div>
         <button type="button" class="button secondary" id="save-layered-risk">Katmanlı riski kaydet</button>
         <p class="hint" id="layered-risk-message" role="status"></p>
       </section>

@@ -11,6 +11,7 @@ import { createMultiAssetPaperService } from "../../packages/core/multi-asset-or
 import { createResearchService } from "../../packages/core/research-service.mjs";
 import { loadHistory } from "../../packages/core/market-history.mjs";
 import { buildCandidateReport } from "../../packages/core/research-candidates.mjs";
+import { loadMorningBrief } from "../../packages/core/nightly-research.mjs";
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -184,6 +185,10 @@ const server = http.createServer(async (request, response) => {
   }
   if (pathname.startsWith("/api/research/")) {
     try {
+      if (request.method === "GET" && pathname === "/api/research/morning-brief") {
+        response.writeHead(200).end(JSON.stringify(await loadMorningBrief()));
+        return;
+      }
       if(request.method==="GET" && pathname==="/api/research/status") {
         response.writeHead(200).end(JSON.stringify(await research.status()));return;
       }

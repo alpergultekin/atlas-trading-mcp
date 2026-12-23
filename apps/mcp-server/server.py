@@ -144,6 +144,24 @@ def get_risk_policy() -> str:
     return json.dumps({"available": True, "policy": policy, "writable": False}, ensure_ascii=False)
 
 
+def conviction_slot_info(source: dict | None) -> dict:
+    policy = read_json_file("risk-policy.json") or {}
+    ledger = read_json_file("paper-ledger.json") or {}
+    conviction = source.get("conviction") if isinstance(source, dict) and isinstance(source.get("conviction"), dict) else {}
+    positions = ledger.get("positions") if isinstance(ledger.get("positions"), list) else []
+    min_score = conviction.get("minConvictionScore", policy.get("minConvictionScore", 65))
+    max_slots = conviction.get("maxConcurrentPositions", policy.get("maxConcurrentPositions", 1))
+    open_positions = conviction.get("openPositions", len(positions))
+    return {
+        "minConvictionScore": min_score,
+        "maxConcurrentPositions": max_slots,
+        "openPositions": open_positions,
+        "selectedSymbol": conviction.get("selectedSymbol"),
+        "passedFilters": conviction.get("passedFilters"),
+        "checks": conviction.get("checks") or []
+    }
+
+
 def read_jsonl_tail(filename: str, limit: int = 200) -> list:
     try:
         file = data_directory() / filename
@@ -202,7 +220,8 @@ def get_postmortem_summary() -> str:
             "liveExecution": "locked",
             **{key: saved.get(key) for key in (
                 "generatedAt", "counts", "byMode", "byVetoRule", "topProtectiveRule",
-                "bestMode", "worstMode", "avoidedLosses", "missedGains", "realizedPnl", "highlights"
+                "bestMode", "worstMode", "avoidedLosses", "missedGains", "realizedPnl", "highlights",
+                "convictionBlocks"
             )}
         }, ensure_ascii=False)
     decisions = read_jsonl_tail("decision-log.jsonl", 200)
@@ -244,6 +263,7 @@ def get_mode_signals() -> str:
             "candidates": (saved.get("candidates") or [])[:8],
             "topSignal": saved.get("topSignal"),
             "riskGate": saved.get("riskGate"),
+            "conviction": conviction_slot_info(saved),
             "generatedAt": saved.get("generatedAt")
         }, ensure_ascii=False)
     pipeline = state.get("lastPipeline") if isinstance(state.get("lastPipeline"), dict) else None
@@ -256,7 +276,8 @@ def get_mode_signals() -> str:
             "regime": pipeline.get("regime"),
             "screenedCount": pipeline.get("screenedCount"),
             "topSignal": pipeline.get("topSignal"),
-            "riskGate": pipeline.get("riskGate")
+            "riskGate": pipeline.get("riskGate"),
+            "conviction": conviction_slot_info(pipeline)
         }, ensure_ascii=False)
     return json.dumps({
         "available": False,

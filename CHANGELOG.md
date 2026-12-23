@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0 — 2026-12-23
+
+- Added a native equity conviction layer (`conviction-filter.mjs`) between candidate screening and the risk gate: data/history, score threshold, trend/setup, RVOL, and market-regime checks with Turkish audit details.
+- Defaulted paper entries to a single focused slot (`maxConcurrentPositions: 1`), minimum conviction score `65`, `-14%` conviction stop-loss cap, `1%` risk per trade, and weights `20/20/15/15/10/10/10`. Missing fundamental or news/social inputs stay neutral and are labeled unavailable instead of being fabricated.
+- Conviction entries use `stopLoss = max(price * (1 - convictionStopLossPct / 100), atrStop)` so an ATR stop is kept when tighter and never widened past the configured percent cap.
+- Recorded conviction metadata on the decision log and surfaced low-score / position-cap blocks in the post-mortem summary. `GET /api/bot/status` and `POST /api/bot/cycle` now return the conviction snapshot.
+- Showed a compact conviction and position-slot line on the existing Bot-tab Karar Akışı card, and added Ayarlar drawer inputs for the score threshold and maximum open positions. The two-tab layout stays in place. Live execution remains locked. MCP stays read-only.
+- Added a deterministic skeptical veto inside `risk_gate` for overextended, weakly confirmed, or borderline buy signals, and a Turkish `neden` explanation on allow, veto, and hold.
+- Added optional `nightlyResearchEnabled: false` and a local-only Sabah Özeti at `GET /api/research/morning-brief`, shown as a compact Performans card. No external paid APIs.
+
 ## 0.5.0 — 2026-12-23
 
 - Activated `swing`, `breakout`, and `sector` (Endeks / ETF) as first-class autonomous paper modes alongside `day` and `momentum`. `trend_following` remains coming soon.

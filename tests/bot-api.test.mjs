@@ -70,6 +70,30 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal(qualificationWithoutOrigin.status, 403);
     const policy = await (await fetch(`${url}/api/risk-policy`)).json();
     assert.equal(policy.capital, 100);
+    assert.equal(policy.minConvictionScore, 65);
+    assert.equal(policy.convictionStopLossPct, 14);
+    assert.equal(policy.maxConcurrentPositions, 1);
+    assert.equal(policy.riskPerTradePct, 1);
+    assert.equal(policy.nightlyResearchEnabled, false);
+    assert.deepEqual(policy.convictionWeights, {
+      trend: 20,
+      relativeStrength: 20,
+      rvol: 15,
+      consolidation: 15,
+      liquidityVolatility: 10,
+      fundamentals: 10,
+      newsSocial: 10
+    });
+    const weighted = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        ...policy,
+        convictionWeights: { trend: 30, relativeStrength: 20, rvol: 10, consolidation: 10, liquidityVolatility: 10, fundamentals: 10, newsSocial: 10 }
+      })
+    });
+    assert.equal(weighted.status, 200);
+    assert.equal((await weighted.json()).convictionWeights.trend, 30);
     const saved = await fetch(`${url}/api/risk-policy`, {
       method: "PUT",
       headers,
@@ -106,6 +130,10 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     const statusAfter = await (await fetch(`${url}/api/bot/status`)).json();
     assert.equal(statusAfter.priorityModes[0].id, "swing");
     assert.ok(statusAfter.pipeline);
+    assert.ok(statusAfter.conviction);
+    assert.equal(statusAfter.conviction.minConvictionScore, 65);
+    assert.equal(statusAfter.conviction.maxConcurrentPositions, 1);
+    assert.equal(typeof statusAfter.conviction.openPositions, "number");
     const killed = await fetch(`${url}/api/bot/kill-switch`, { method: "POST", headers, body: JSON.stringify({ enabled: true }) });
     assert.equal(killed.status, 200);
     assert.equal((await killed.json()).killSwitch, true);

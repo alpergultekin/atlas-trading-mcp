@@ -3,6 +3,26 @@ import { readResearchFile, writeResearchFile } from "./research-schedule.mjs";
 export const RISK_POLICY_FILE = "risk-policy.json";
 export const SYMBOL_PATTERN = /^[A-Z][A-Z0-9.-]{0,11}$/;
 
+export const CONVICTION_WEIGHT_KEYS = Object.freeze([
+  "trend",
+  "relativeStrength",
+  "rvol",
+  "consolidation",
+  "liquidityVolatility",
+  "fundamentals",
+  "newsSocial"
+]);
+
+export const DEFAULT_CONVICTION_WEIGHTS = Object.freeze({
+  trend: 20,
+  relativeStrength: 20,
+  rvol: 15,
+  consolidation: 15,
+  liquidityVolatility: 10,
+  fundamentals: 10,
+  newsSocial: 10
+});
+
 export const DEFAULT_RISK_POLICY = Object.freeze({
   capital: 100,
   maxOrderValue: 100,
@@ -15,7 +35,13 @@ export const DEFAULT_RISK_POLICY = Object.freeze({
   allowedSymbols: Object.freeze([]),
   killSwitch: false,
   maxConsecutiveLosses: 3,
-  blockEntriesInRiskOff: false
+  blockEntriesInRiskOff: false,
+  minConvictionScore: 65,
+  convictionStopLossPct: 14,
+  maxConcurrentPositions: 1,
+  riskPerTradePct: 1,
+  convictionWeights: DEFAULT_CONVICTION_WEIGHTS,
+  nightlyResearchEnabled: false
 });
 
 const PERCENT_FIELDS = [
@@ -51,6 +77,27 @@ function requirePositiveInt(value, label, max) {
   return value;
 }
 
+export function normalizeConvictionWeights(value, fallback = DEFAULT_CONVICTION_WEIGHTS) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : fallback;
+  const weights = {};
+  for (const key of CONVICTION_WEIGHT_KEYS) {
+    const amount = finiteNumber(source[key], fallback[key] ?? DEFAULT_CONVICTION_WEIGHTS[key]);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 100) {
+      throw new Error("Conviction ağırlıkları 0 ile 100 arasında olmalıdır");
+    }
+    weights[key] = amount;
+  }
+  const total = CONVICTION_WEIGHT_KEYS.reduce((sum, key) => sum + weights[key], 0);
+  if (!(total > 0)) throw new Error("Conviction ağırlıkları toplamı sıfır olamaz");
+  return weights;
+}
+
+export function convictionWeightShares(weights = DEFAULT_CONVICTION_WEIGHTS) {
+  const normalized = normalizeConvictionWeights(weights);
+  const total = CONVICTION_WEIGHT_KEYS.reduce((sum, key) => sum + normalized[key], 0);
+  return Object.fromEntries(CONVICTION_WEIGHT_KEYS.map(key => [key, normalized[key] / total]));
+}
+
 export function normalizeAllowedSymbols(value) {
   if (value == null) return [];
   if (!Array.isArray(value)) throw new Error("İzinli semboller bir liste olmalıdır");
@@ -79,7 +126,16 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
     allowedSymbols: source.allowedSymbols === undefined ? [...(base.allowedSymbols || [])] : normalizeAllowedSymbols(source.allowedSymbols),
     killSwitch: source.killSwitch === undefined ? Boolean(base.killSwitch) : source.killSwitch,
     maxConsecutiveLosses: finiteNumber(source.maxConsecutiveLosses, base.maxConsecutiveLosses ?? 3),
-    blockEntriesInRiskOff: source.blockEntriesInRiskOff === undefined ? Boolean(base.blockEntriesInRiskOff) : source.blockEntriesInRiskOff
+    blockEntriesInRiskOff: source.blockEntriesInRiskOff === undefined ? Boolean(base.blockEntriesInRiskOff) : source.blockEntriesInRiskOff,
+    minConvictionScore: finiteNumber(source.minConvictionScore, base.minConvictionScore ?? 65),
+    convictionStopLossPct: finiteNumber(source.convictionStopLossPct, base.convictionStopLossPct ?? 14),
+    maxConcurrentPositions: finiteNumber(source.maxConcurrentPositions, base.maxConcurrentPositions ?? 1),
+    riskPerTradePct: finiteNumber(source.riskPerTradePct, base.riskPerTradePct ?? 1),
+    convictionWeights: normalizeConvictionWeights(
+      source.convictionWeights === undefined ? (base.convictionWeights || DEFAULT_CONVICTION_WEIGHTS) : source.convictionWeights,
+      base.convictionWeights || DEFAULT_CONVICTION_WEIGHTS
+    ),
+    nightlyResearchEnabled: source.nightlyResearchEnabled === undefined ? Boolean(base.nightlyResearchEnabled) : source.nightlyResearchEnabled
   };
 
   requirePositive("capital", policy.capital, "Sermaye");
@@ -91,17 +147,25 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
   if (typeof policy.killSwitch !== "boolean") throw new Error("Kill Switch yalnızca açık veya kapalı olabilir");
   requirePositiveInt(policy.maxConsecutiveLosses, "Ardışık zarar freni", 20);
   if (typeof policy.blockEntriesInRiskOff !== "boolean") throw new Error("Risk-off giriş engeli yalnızca açık veya kapalı olabilir");
+  if (!Number.isFinite(policy.minConvictionScore) || policy.minConvictionScore < 0 || policy.minConvictionScore > 100) {
+    throw new Error("Minimum skor eşiği 0 ile 100 arasında olmalıdır");
+  }
+  requirePositiveInt(policy.maxConcurrentPositions, "Maksimum açık pozisyon", 10);
+  requirePercent(policy.convictionStopLossPct, "Conviction stop-loss");
+  requirePercent(policy.riskPerTradePct, "İşlem başı risk");
+  policy.convictionWeights = normalizeConvictionWeights(policy.convictionWeights);
+  if (typeof policy.nightlyResearchEnabled !== "boolean") throw new Error("Sabah özeti yalnızca açık veya kapalı olabilir");
   policy.allowedSymbols = normalizeAllowedSymbols(policy.allowedSymbols);
   return policy;
 }
 
 export async function loadRiskPolicy(reader = readResearchFile) {
   const saved = await reader(RISK_POLICY_FILE, null);
-  if (!saved) return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false };
+  if (!saved) return normalizeRiskPolicy();
   try {
     return normalizeRiskPolicy(saved);
   } catch {
-    return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false };
+    return normalizeRiskPolicy();
   }
 }
 
@@ -113,5 +177,9 @@ export async function saveRiskPolicy(policy, writer = writeResearchFile) {
 
 export function publicRiskPolicy(policy) {
   const normalized = normalizeRiskPolicy(policy);
-  return { ...normalized, allowedSymbols: [...normalized.allowedSymbols] };
+  return {
+    ...normalized,
+    allowedSymbols: [...normalized.allowedSymbols],
+    convictionWeights: { ...normalized.convictionWeights }
+  };
 }

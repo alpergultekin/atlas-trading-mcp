@@ -11,6 +11,15 @@ const MODE_LABELS = {
   sector: "Endeks / ETF"
 };
 const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector"]);
+const DEFAULT_CONVICTION_WEIGHTS = Object.freeze({
+  trend: 20,
+  relativeStrength: 20,
+  rvol: 15,
+  consolidation: 15,
+  liquidityVolatility: 10,
+  fundamentals: 10,
+  newsSocial: 10
+});
 const DEFAULT_POLICY = Object.freeze({
   ...DEFAULT_RISK_SETTINGS,
   maxOpenPositions: 1,
@@ -21,6 +30,12 @@ const DEFAULT_POLICY = Object.freeze({
   killSwitch: false,
   maxConsecutiveLosses: 3,
   blockEntriesInRiskOff: false,
+  minConvictionScore: 65,
+  convictionStopLossPct: 14,
+  maxConcurrentPositions: 1,
+  riskPerTradePct: 1,
+  convictionWeights: { ...DEFAULT_CONVICTION_WEIGHTS },
+  nightlyResearchEnabled: false,
   mode: "day"
 });
 
@@ -37,6 +52,7 @@ const state = {
   ledger: emptyLedger(),
   decisions: [],
   pipeline: null,
+  conviction: null,
   health: null,
   toastTimer: 0,
   lastFocus: null
@@ -97,6 +113,33 @@ function jsonPut(body) {
   return { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) };
 }
 
+function numberOr(value, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
+  return Number(value);
+}
+
+function readConvictionWeights() {
+  return {
+    trend: numberOr($("#weight-trend")?.value, state.policy.convictionWeights?.trend ?? 20),
+    relativeStrength: numberOr($("#weight-rs")?.value, state.policy.convictionWeights?.relativeStrength ?? 20),
+    rvol: numberOr($("#weight-rvol")?.value, state.policy.convictionWeights?.rvol ?? 15),
+    consolidation: numberOr($("#weight-consolidation")?.value, state.policy.convictionWeights?.consolidation ?? 15),
+    liquidityVolatility: numberOr($("#weight-liquidity")?.value, state.policy.convictionWeights?.liquidityVolatility ?? 10),
+    fundamentals: numberOr($("#weight-fundamentals")?.value, state.policy.convictionWeights?.fundamentals ?? 10),
+    newsSocial: numberOr($("#weight-news")?.value, state.policy.convictionWeights?.newsSocial ?? 10)
+  };
+}
+
+function fillConvictionWeights(weights = DEFAULT_CONVICTION_WEIGHTS) {
+  if ($("#weight-trend")) $("#weight-trend").value = weights.trend ?? 20;
+  if ($("#weight-rs")) $("#weight-rs").value = weights.relativeStrength ?? 20;
+  if ($("#weight-rvol")) $("#weight-rvol").value = weights.rvol ?? 15;
+  if ($("#weight-consolidation")) $("#weight-consolidation").value = weights.consolidation ?? 15;
+  if ($("#weight-liquidity")) $("#weight-liquidity").value = weights.liquidityVolatility ?? 10;
+  if ($("#weight-fundamentals")) $("#weight-fundamentals").value = weights.fundamentals ?? 10;
+  if ($("#weight-news")) $("#weight-news").value = weights.newsSocial ?? 10;
+}
+
 function readPolicyForm() {
   const mode = document.querySelector('input[name="mode"]:checked')?.value || "day";
   if (!ACTIVE_MODES.has(mode)) throw new Error("Bu mod henüz seçilemez.");
@@ -113,6 +156,12 @@ function readPolicyForm() {
     killSwitch: state.killSwitch,
     maxConsecutiveLosses: Number($("#risk-consecutive")?.value || state.policy.maxConsecutiveLosses || 3),
     blockEntriesInRiskOff: Boolean($("#risk-riskoff")?.checked),
+    minConvictionScore: Number($("#risk-min-score")?.value || state.policy.minConvictionScore || 65),
+    convictionStopLossPct: Number($("#risk-conviction-stop")?.value || state.policy.convictionStopLossPct || 14),
+    maxConcurrentPositions: Number($("#risk-max-concurrent")?.value || state.policy.maxConcurrentPositions || 1),
+    riskPerTradePct: Number($("#risk-per-trade")?.value || state.policy.riskPerTradePct || 1),
+    convictionWeights: readConvictionWeights(),
+    nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
     mode
   };
   normalizeRiskSettings(policy);
@@ -120,7 +169,11 @@ function readPolicyForm() {
     ["maxOpenPositions", 1, 20],
     ["maxTotalExposurePercent", 1, 100],
     ["maxDrawdownPercent", 0.1, 100],
-    ["maxTradesPerDay", 1, 100]
+    ["maxTradesPerDay", 1, 100],
+    ["minConvictionScore", 0, 100],
+    ["convictionStopLossPct", 0.1, 100],
+    ["maxConcurrentPositions", 1, 10],
+    ["riskPerTradePct", 0.1, 100]
   ]) {
     if (!Number.isFinite(policy[key]) || policy[key] < min || policy[key] > max) {
       throw new Error("Limit değerleri geçerli aralıkta olmalı.");
@@ -140,6 +193,12 @@ function fillPolicyForm(policy) {
   $("#risk-trades").value = policy.maxTradesPerDay;
   if ($("#risk-consecutive")) $("#risk-consecutive").value = policy.maxConsecutiveLosses ?? 3;
   if ($("#risk-riskoff")) $("#risk-riskoff").checked = Boolean(policy.blockEntriesInRiskOff);
+  if ($("#risk-nightly")) $("#risk-nightly").checked = Boolean(policy.nightlyResearchEnabled);
+  if ($("#risk-min-score")) $("#risk-min-score").value = policy.minConvictionScore ?? 65;
+  if ($("#risk-max-concurrent")) $("#risk-max-concurrent").value = policy.maxConcurrentPositions ?? 1;
+  if ($("#risk-conviction-stop")) $("#risk-conviction-stop").value = policy.convictionStopLossPct ?? 14;
+  if ($("#risk-per-trade")) $("#risk-per-trade").value = policy.riskPerTradePct ?? 1;
+  fillConvictionWeights(policy.convictionWeights || DEFAULT_CONVICTION_WEIGHTS);
   const mode = ACTIVE_MODES.has(policy.mode) ? policy.mode : "day";
   const input = document.querySelector(`input[name="mode"][value="${mode}"]`);
   if (input) input.checked = true;
@@ -296,6 +355,19 @@ function renderPipeline() {
   const rationale = $("#pipeline-rationale");
   const gateEl = $("#pipeline-gate");
   const gateReason = $("#pipeline-gate-reason");
+  const conviction = pipeline?.conviction || state.conviction;
+  if ($("#pipeline-min-score")) {
+    $("#pipeline-min-score").textContent = Number.isFinite(conviction?.minConvictionScore) ? String(conviction.minConvictionScore) : String(state.policy.minConvictionScore ?? 65);
+    $("#pipeline-passed-filters").textContent = Number.isFinite(conviction?.passedFilters)
+      ? `${conviction.passedFilters}/${conviction.totalFilters || 7}`
+      : "—";
+    const open = Number.isFinite(conviction?.openPositions) ? conviction.openPositions : (state.ledger.positions || []).length;
+    const cap = Number.isFinite(conviction?.maxConcurrentPositions) ? conviction.maxConcurrentPositions : (state.policy.maxConcurrentPositions ?? 1);
+    $("#pipeline-slots").textContent = `${open} / ${cap}`;
+    $("#pipeline-conviction-verdict").textContent = conviction?.verdict
+      || (conviction?.rejectedReasons && conviction.rejectedReasons[0])
+      || (conviction?.selectedSymbol ? `Conviction geçti · ${conviction.selectedSymbol}` : "Conviction filtresi bot döngüsünden sonra görünür.");
+  }
   if (!screened) return;
   if (!pipeline) {
     screened.textContent = "Henüz tarama yok";
@@ -304,6 +376,7 @@ function renderPipeline() {
     rationale.textContent = "Seçilen paper sinyal burada görünür.";
     gateEl.textContent = "Bekleniyor";
     gateReason.textContent = "İzin veya veto gerekçesi Türkçe yazılır.";
+    if ($("#pipeline-neden")) $("#pipeline-neden").textContent = "Neden: karar gerekçesi bot döngüsünden sonra görünür.";
     return;
   }
   screened.textContent = `${pipeline.screenedCount || 0} aday tarandı`;
@@ -316,10 +389,13 @@ function renderPipeline() {
   if (!gate) {
     gateEl.textContent = "Bekleniyor";
     gateReason.textContent = "Risk kapısı henüz çalışmadı.";
+    if ($("#pipeline-neden")) $("#pipeline-neden").textContent = "Neden: risk kapısı henüz çalışmadı.";
     return;
   }
   gateEl.textContent = gate.decision === "allow" ? "İzin" : gate.decision === "hold" ? "Bekle" : "Veto";
-  gateReason.textContent = (gate.vetoReasons && gate.vetoReasons[0]) || (gate.decision === "allow" ? "Risk kapısı paper girişi onayladı." : "Risk kapısı beklemeyi kaydetti.");
+  const neden = gate.neden || (gate.vetoReasons && gate.vetoReasons[0]) || (gate.decision === "allow" ? "İzin: risk kapısı paper girişi onayladı." : "Bekle: risk kapısı beklemeyi kaydetti.");
+  gateReason.textContent = neden;
+  if ($("#pipeline-neden")) $("#pipeline-neden").textContent = `Neden: ${neden}`;
 }
 
 function renderDecisions() {
@@ -446,6 +522,7 @@ async function refresh() {
     if (botStatus.data.mode) state.policy.mode = botStatus.data.mode;
     if (typeof botStatus.data.killSwitch === "boolean") state.killSwitch = botStatus.data.killSwitch;
     state.pipeline = botStatus.data.pipeline || state.pipeline;
+    state.conviction = botStatus.data.conviction || botStatus.data.pipeline?.conviction || state.conviction;
   } else {
     state.botRunning = Boolean(multi.data?.config?.enabled);
   }
@@ -630,6 +707,7 @@ $("#bot-cycle")?.addEventListener("click", async () => {
     const result = await request("/api/bot/cycle", jsonPost({}));
     if (!result.ok) throw new Error(result.data?.error || "Paper döngüsü çalışmadı.");
     state.pipeline = result.data?.pipeline || result.data?.trace || state.pipeline;
+    state.conviction = result.data?.conviction || result.data?.pipeline?.conviction || state.conviction;
     showToast("Paper karar döngüsü tamamlandı.");
     await refresh();
   } catch (error) {
@@ -671,6 +749,12 @@ $("#save-layered-risk")?.addEventListener("click", async () => {
       ...state.policy,
       maxConsecutiveLosses: Number($("#risk-consecutive").value),
       blockEntriesInRiskOff: Boolean($("#risk-riskoff").checked),
+      minConvictionScore: Number($("#risk-min-score").value),
+      convictionStopLossPct: Number($("#risk-conviction-stop").value),
+      maxConcurrentPositions: Number($("#risk-max-concurrent").value),
+      riskPerTradePct: Number($("#risk-per-trade").value),
+      convictionWeights: readConvictionWeights(),
+      nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
       killSwitch: state.killSwitch
     };
     const message = await savePolicy(policy);

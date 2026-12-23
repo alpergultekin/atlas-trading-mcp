@@ -23,7 +23,10 @@ const RULE_LABELS = {
   stopLoss: "stop seviyesi",
   consecutiveLosses: "ardışık zarar freni",
   riskOff: "risk-off rejim filtresi",
-  staleFeed: "eski veri filtresi"
+  staleFeed: "eski veri filtresi",
+  minConvictionScore: "skor eşiği",
+  maxConcurrentPositions: "eşzamanlı pozisyon limiti",
+  skepticalVeto: "şüpheci veto"
 };
 
 function money(value) {
@@ -130,6 +133,20 @@ export function reviewDecisions({
     });
   }
 
+  const convictionBlocks = { lowScore: 0, positionCap: 0, filterReject: 0 };
+  for (const entry of entries) {
+    const reasons = [
+      entry.reason,
+      ...(entry.riskGate?.vetoReasons || [])
+    ].join(" ");
+    const failed = failedRules(entry);
+    if (failed.includes("minConvictionScore") || /Skor eşiği altında/.test(reasons)) convictionBlocks.lowScore += 1;
+    if (failed.includes("maxConcurrentPositions") || /Eşzamanlı pozisyon limiti dolu/.test(reasons)) convictionBlocks.positionCap += 1;
+    if (entry.conviction && entry.conviction.passed === false && (entry.action === "hold" || entry.action === "buy")) {
+      convictionBlocks.filterReject += 1;
+    }
+  }
+
   const avoided = hypotheticals.filter(item => item.outcome === "avoided_loss");
   const missed = hypotheticals.filter(item => item.outcome === "missed_gain");
   const topRule = Object.entries(byVetoRule).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] || null;
@@ -163,6 +180,11 @@ export function reviewDecisions({
   } else {
     highlights.push("Kapanmış paper işlem olmadığı için mod beklentisi henüz hesaplanamadı.");
   }
+  if (convictionBlocks.lowScore || convictionBlocks.positionCap || convictionBlocks.filterReject) {
+    highlights.push(`Conviction filtresi: ${convictionBlocks.lowScore} düşük skor, ${convictionBlocks.positionCap} pozisyon limiti, ${convictionBlocks.filterReject} filtre reddi.`);
+  } else {
+    highlights.push("Conviction filtresi bugün düşük skor veya pozisyon limiti nedeniyle giriş kesmedi.");
+  }
   highlights.push(`Kapanan paper işlemlerin toplam sonucu ${money(realized)}. Canlı emir yolu kapalıdır.`);
 
   return {
@@ -174,8 +196,12 @@ export function reviewDecisions({
       executed: executed.length,
       holds: holds.length,
       vetoed: vetoed.length,
-      closedTrades: closed.length
+      closedTrades: closed.length,
+      convictionLowScore: convictionBlocks.lowScore,
+      convictionPositionCap: convictionBlocks.positionCap,
+      convictionFilterReject: convictionBlocks.filterReject
     },
+    convictionBlocks,
     byMode,
     byVetoRule,
     hypotheticals,

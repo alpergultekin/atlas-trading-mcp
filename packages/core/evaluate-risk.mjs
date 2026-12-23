@@ -47,11 +47,13 @@ export function sizeBuyQuantity({ price, stop, ledger, policy }) {
   const stopDistance = Number.isFinite(stop) && stop > 0 && stop < price ? price - stop : price * risk.stopLossPercent / 100;
   const maxExposureValue = equity * risk.maxTotalExposurePercent / 100;
   const remainingExposure = Math.max(0, maxExposureValue - exposure);
+  const riskPerTrade = equity * (Number.isFinite(risk.riskPerTradePct) ? risk.riskPerTradePct : 1) / 100;
   const notional = Math.min(
     ledger.cash,
     risk.maxOrderValue,
     remainingExposure,
-    stopDistance > 0 ? remainingLoss / (stopDistance / price) : 0
+    stopDistance > 0 ? remainingLoss / (stopDistance / price) : 0,
+    stopDistance > 0 ? riskPerTrade / (stopDistance / price) : 0
   );
   if (!(price > 0) || !(notional > 0)) return 0;
   return Math.floor(notional / price * 1_000_000) / 1_000_000;

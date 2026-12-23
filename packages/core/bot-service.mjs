@@ -7,6 +7,7 @@ import { getStrategyMode, listPriorityModes, listStrategyModes, resolveActiveMod
 import { mergeBars, quotesToSampleBars } from "./modes/samples.mjs";
 import { usdQuotes } from "./modes/contract.mjs";
 import { INDEX_ETF_SYMBOLS } from "./modes/sector.mjs";
+import { isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
 import { MODE_SIGNALS_FILE, runSignalPipeline, signalToDecision } from "./signal-pipeline.mjs";
 import { runRiskGate } from "./risk-gate.mjs";
 import {
@@ -177,8 +178,20 @@ export function createBotService({
           allowed: false,
           decision: "veto",
           vetoReasons: ["Veri eski veya yok · yeni giriş yok"],
-          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas kotasyonu taze değil" }]
+          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas kotasyonu taze değil" }],
+          neden: "Veto: veri eski veya yok · yeni giriş yok"
         };
+        const staleConviction = publicConvictionSummary({
+          passed: false,
+          passedFilters: 0,
+          minConvictionScore: policy.minConvictionScore,
+          maxConcurrentPositions: policy.maxConcurrentPositions,
+          openPositions: ledger.positions.length,
+          selectedSymbol: null,
+          checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas kotasyonu taze değil" }],
+          rejectedReasons: ["Veri eski veya yok · yeni giriş yok"],
+          verdict: "Veri eski veya yok · yeni giriş yok"
+        }, { policy, openPositions: ledger.positions.length });
         await persistPipeline({
           generatedAt: time,
           execution: "paper",
@@ -187,6 +200,7 @@ export function createBotService({
           regime: lastRegime.regime || "neutral",
           screenedCount: 0,
           candidates: [],
+          conviction: staleConviction,
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Veri eski veya yok · yeni giriş yok", regime: lastRegime.regime || "neutral" },
           riskGate: staleGate
         });
@@ -196,7 +210,8 @@ export function createBotService({
           price: null, quantity: 0,
           checks: [{ name: "dataFreshness", passed: false }],
           dataAgeMs,
-          riskGate: staleGate
+          riskGate: staleGate,
+          conviction: staleConviction
         });
         await persist();
         return statusSync();
@@ -237,8 +252,20 @@ export function createBotService({
           allowed: false,
           decision: "veto",
           vetoReasons: ["Kill Switch açık · yeni giriş yok"],
-          checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }]
+          checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }],
+          neden: "Veto: Kill Switch açık · yeni giriş yok"
         };
+        const killConviction = publicConvictionSummary({
+          passed: false,
+          passedFilters: 0,
+          minConvictionScore: policy.minConvictionScore,
+          maxConcurrentPositions: policy.maxConcurrentPositions,
+          openPositions: ledger.positions.length,
+          selectedSymbol: null,
+          checks: [],
+          rejectedReasons: ["Kill Switch açık · yeni giriş yok"],
+          verdict: "Kill Switch açık · yeni giriş yok"
+        }, { policy, openPositions: ledger.positions.length });
         await persistPipeline({
           generatedAt: time,
           execution: "paper",
@@ -247,6 +274,7 @@ export function createBotService({
           regime: lastRegime.regime || "neutral",
           screenedCount: 0,
           candidates: [],
+          conviction: killConviction,
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Kill Switch açık · yeni giriş yok", regime: lastRegime.regime || "neutral" },
           riskGate: killGate
         });
@@ -256,7 +284,8 @@ export function createBotService({
           price: null, quantity: 0,
           checks: [{ name: "killSwitch", passed: false }],
           dataAgeMs,
-          riskGate: killGate
+          riskGate: killGate,
+          conviction: killConviction
         });
         state.lastCycleAt = time;
         await persist();
@@ -309,7 +338,16 @@ export function createBotService({
       let lastGate = null;
 
       for (const raw of decisions) {
-        const decision = raw.action ? raw : signalToDecision(pipeline.topSignal);
+        const decision = raw.action ? { ...raw } : signalToDecision(pipeline.topSignal);
+        if (decision.action === "buy" && isEquityConvictionMode(state.mode) && Number.isFinite(pipeline.topSignal?.score)) {
+          decision.score = pipeline.topSignal.score;
+          if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
+        }
+        if (decision.action === "buy") {
+          decision.metrics = { ...(pipeline.topSignal?.metrics || {}), ...(decision.metrics || {}) };
+          decision.price = Number.isFinite(decision.price) ? decision.price : pipeline.topSignal?.entryPrice;
+          decision.dataFresh = true;
+        }
         const verdict = runRiskGate({ decision, ledger, policy, quotes, clock, regime: pipeline.regime });
         lastGate = verdict;
         if (decision.action === "hold" || !verdict.allowed) {
@@ -317,7 +355,8 @@ export function createBotService({
             time, mode: state.mode, symbol: decision.symbol, action: !verdict.allowed && decision.action === "buy" ? "buy" : (decision.action === "hold" || !verdict.allowed ? "hold" : decision.action),
             reason: verdict.allowed ? (decision.reason || "Bekle") : (verdict.vetoReasons[0] || decision.reason || "Risk kapısı veto etti"),
             price: verdict.price, quantity: 0, checks: verdict.checks, dataAgeMs,
-            regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict
+            regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
+            conviction: pipeline.conviction
           });
           if (!verdict.allowed && decision.action === "buy") state.lastReason = verdict.vetoReasons[0] || "Risk kapısı veto etti";
           else state.lastReason = decision.reason || "Bekle";
@@ -342,12 +381,14 @@ export function createBotService({
           time, mode: state.mode, symbol: decision.symbol, action: decision.action,
           reason: decision.reason, price: verdict.price, quantity: verdict.quantity,
           checks: verdict.checks, dataAgeMs,
-          regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict
+          regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
+          conviction: pipeline.conviction
         });
       }
 
       await persistPipeline({
         ...pipeline,
+        conviction: publicConvictionSummary(pipeline.conviction, { policy, openPositions: ledger.positions.length }),
         riskGate: lastGate,
         topSignal: pipeline.topSignal
       });
@@ -384,8 +425,12 @@ export function createBotService({
         riskGate: lastPipeline.riskGate || null,
         regime: lastPipeline.regime || lastRegime.regime || "neutral",
         candidates: lastPipeline.candidates || [],
+        conviction: publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length }),
         generatedAt: lastPipeline.generatedAt || null
       } : null,
+      conviction: lastPipeline?.conviction
+        ? publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length })
+        : publicConvictionSummary(null, { policy, openPositions: ledger.positions.length }),
       killSwitch: policy.killSwitch,
       lastReason: state.lastReason,
       lastCycleAt: state.lastCycleAt,
