@@ -60,6 +60,58 @@ test("skeptical veto blocks a borderline score with weak relative strength", () 
   assert.match(result.neden, /Şüpheci veto: skor eşiğe yakın/);
 });
 
+test("skeptical veto blocks weak reward-to-risk and noise stops", () => {
+  const poorRr = runRiskGate({
+    decision: { action: "buy", symbol: "SOXL", stop: 38.8, target: 40.6, price: 40, score: 80 },
+    ledger: createPaperLedger(DEFAULT_RISK_POLICY),
+    policy: DEFAULT_RISK_POLICY,
+    quotes: quotes(),
+    clock
+  });
+  assert.equal(poorRr.decision, "veto");
+  assert.match(poorRr.neden, /ödül\/risk zayıf/);
+
+  const tight = runRiskGate({
+    decision: { action: "buy", symbol: "SOXL", stop: 39.95, target: 42.4, price: 40, score: 80 },
+    ledger: createPaperLedger(DEFAULT_RISK_POLICY),
+    policy: DEFAULT_RISK_POLICY,
+    quotes: quotes(),
+    clock
+  });
+  assert.equal(tight.decision, "veto");
+  assert.match(tight.neden, /gürültü kadar dar|çok sıkı|stop/i);
+
+  const zeroStop = runRiskGate({
+    decision: { action: "buy", symbol: "SOXL", stop: 0, target: 42.4, price: 40, score: 80 },
+    ledger: createPaperLedger(DEFAULT_RISK_POLICY),
+    policy: DEFAULT_RISK_POLICY,
+    quotes: quotes(),
+    clock
+  });
+  assert.equal(zeroStop.allowed, false);
+  assert.match(zeroStop.neden, /Stop|stop|Veto/);
+});
+
+test("skeptical veto blocks a borderline setup with only one confirming factor", () => {
+  const result = runRiskGate({
+    decision: {
+      action: "buy",
+      symbol: "SOXL",
+      stop: 38.8,
+      target: 42.4,
+      score: 67,
+      price: 40,
+      metrics: { price: 40, sma20: 39.4, relativeStrength: 1.2, rvol: 1.05, trendAligned: false }
+    },
+    ledger: createPaperLedger(DEFAULT_RISK_POLICY),
+    policy: DEFAULT_RISK_POLICY,
+    quotes: quotes(),
+    clock
+  });
+  assert.equal(result.decision, "veto");
+  assert.match(result.neden, /tek faktör teyidi zayıf/);
+});
+
 test("clean buy, hold, and sell still return a Turkish neden", () => {
   const ledger = createPaperLedger(DEFAULT_RISK_POLICY);
   const allowed = runRiskGate({
@@ -71,6 +123,8 @@ test("clean buy, hold, and sell still return a Turkish neden", () => {
   });
   assert.equal(allowed.decision, "allow");
   assert.match(allowed.neden, /İzin/);
+  assert.match(allowed.neden, /Boyut:/);
+  assert.equal(allowed.checks.some(check => check.name === "edgeSizing"), true);
 
   const hold = runRiskGate({
     decision: { action: "hold", reason: "Kurulum yok" },

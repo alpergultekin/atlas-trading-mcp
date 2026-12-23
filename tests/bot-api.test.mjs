@@ -207,6 +207,28 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal(diskPolicy.killSwitch, true);
     const diskLedger = JSON.parse(await fs.readFile(path.join(directory, "paper-ledger.json"), "utf8"));
     assert.equal(diskLedger.schema, "atlas.paper-ledger.v1");
+    const history = {};
+    const closes = Array.from({ length: 80 }, (_, index) => 100 + index * 0.15);
+    history.SPY = closes.map((close, index) => ({
+      time: Date.parse("2026-06-01T20:00:00.000Z") + index * 86_400_000,
+      open: close, high: close + 0.4, low: close - 0.4, close, volume: 1_000_000
+    }));
+    history.QQQ = history.SPY;
+    for (const symbol of ["IWM", "XLK", "XLF", "XLE", "XLV", "SMH", "DIA"]) history[symbol] = history.SPY;
+    await fs.writeFile(path.join(directory, "daily-history.json"), JSON.stringify(history));
+    const ledgerBefore = await fs.readFile(path.join(directory, "paper-ledger.json"), "utf8");
+    assert.equal(await requestWithHost(port, "/api/bot/backtest?mode=swing&symbol=SPY", "evil.example"), 403);
+    const backtest = await fetch(`${url}/api/bot/backtest?mode=swing&symbol=SPY`);
+    assert.equal(backtest.status, 200);
+    const backtestBody = await backtest.json();
+    assert.equal(backtestBody.liveLocked, true);
+    assert.equal(backtestBody.execution, "paper");
+    assert.equal(backtestBody.sameEngine, true);
+    assert.equal(backtestBody.mode, "swing");
+    assert.equal(backtestBody.symbol, "SPY");
+    assert.match(backtestBody.summary, /Eğitim|Canlı defter/);
+    const ledgerAfter = await fs.readFile(path.join(directory, "paper-ledger.json"), "utf8");
+    assert.equal(ledgerAfter, ledgerBefore);
   } catch (error) {
     error.message += stderr ? `\n${stderr}` : "";
     throw error;

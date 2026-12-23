@@ -24,6 +24,7 @@ import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-quali
 import { marketClock, marketPhase, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
 import { DEFAULT_RISK_POLICY, isConvictionEnabled, isExtendedHoursEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
 import { loadDailyBars, loadExtendedHoursMarket, resolveScanUniverse } from "./market-history.mjs";
+import { backtestUniverse, PAPER_BACKTEST_FILE, runPaperBacktest } from "./paper-backtest.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
 import { buildPostmortem } from "./postmortem-service.mjs";
@@ -702,6 +703,25 @@ export function createBotService({
     async getLedger() {
       await ready;
       return publicLedger(ledger, policy);
+    },
+    async backtest({ mode, symbol } = {}) {
+      await ready;
+      const requestedMode = mode || state.mode || "swing";
+      resolveActiveMode(requestedMode);
+      const requestedSymbol = String(symbol || "SPY").trim().toUpperCase();
+      const dailyBars = await loadDailyHistories(backtestUniverse(requestedSymbol));
+      const liveLedgerBefore = JSON.stringify(ledger);
+      const result = await runPaperBacktest({
+        mode: requestedMode,
+        symbol: requestedSymbol,
+        dailyBars,
+        policy
+      });
+      if (JSON.stringify(ledger) !== liveLedgerBefore) {
+        throw new Error("Paper backtest canlı defteri değiştirmemelidir");
+      }
+      await writer(PAPER_BACKTEST_FILE, result);
+      return result;
     },
     async qualification() {
       await ready;

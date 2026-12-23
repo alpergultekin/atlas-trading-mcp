@@ -32,3 +32,5 @@ If Atlas quotes are disconnected or stale, paper scanning falls back to Yahoo Fi
 ## Execution boundary
 
 There are no broker order tools in this release. Strategy, paper-trading, and live-execution components must be separate. A future broker adapter must use a documented, authorized API and pass explicit user controls and independent risk checks. An LLM must never be able to change risk limits or bypass the execution gate.
+
+Paper backtest uses the same `runSignalPipeline` → `runRiskGate` → `PaperExecutor` path as the live paper loop, on an isolated ledger. `GET /api/bot/backtest` is localhost-only and educational. MCP remains read-only.
