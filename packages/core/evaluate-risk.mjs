@@ -1,4 +1,5 @@
 import { consecutiveLosingTrades, ledgerDrawdownPercent, ledgerEquity, ledgerExposure } from "./paper-ledger.mjs";
+import { planBuySize } from "./quant-math.mjs";
 import { normalizeRiskPolicy, SYMBOL_PATTERN } from "./risk-policy.mjs";
 
 const MAX_QUOTE_AGE_MS = 30_000;
@@ -45,7 +46,7 @@ function visibleUsdSymbols(quotes) {
   return list.filter(item => item?.currency === "USD" || item?.market === "US").map(item => item.symbol);
 }
 
-export function sizeBuyQuantity({ price, stop, ledger, policy }) {
+export function sizeBuyQuantity({ price, stop, target, ledger, policy }) {
   const risk = normalizeRiskPolicy(policy);
   const equity = ledgerEquity(ledger);
   const exposure = ledgerExposure(ledger);
@@ -54,7 +55,8 @@ export function sizeBuyQuantity({ price, stop, ledger, policy }) {
   const stopDistance = Number.isFinite(stop) && stop > 0 && stop < price ? price - stop : price * risk.stopLossPercent / 100;
   const maxExposureValue = equity * risk.maxTotalExposurePercent / 100;
   const remainingExposure = Math.max(0, maxExposureValue - exposure);
-  const riskPerTrade = equity * (Number.isFinite(risk.riskPerTradePct) ? risk.riskPerTradePct : 1) / 100;
+  const sizing = planBuySize({ price, stop, target, ledger, policy: risk });
+  const riskPerTrade = equity * sizing.appliedRiskPct / 100;
   const notional = Math.min(
     ledger.cash,
     risk.maxOrderValue,
@@ -137,7 +139,7 @@ export function evaluateRisk({ decision = {}, ledger, policy, quotes, clock, reg
   } else if (isEntry && Number.isFinite(price) && price > 0) {
     quantity = Number.isFinite(decision.quantity) && decision.quantity > 0
       ? decision.quantity
-      : sizeBuyQuantity({ price, stop, ledger, policy: risk });
+      : sizeBuyQuantity({ price, stop, target: decision.target, ledger, policy: risk });
     const orderValue = quantity * price;
     check(checks, reasons, "maxOrderValue", orderValue <= risk.maxOrderValue + 1e-8, "Emir üst sınırı aşıldı");
     check(checks, reasons, "cash", orderValue <= (ledger?.cash || 0) + 1e-8, "Yetersiz paper nakit");

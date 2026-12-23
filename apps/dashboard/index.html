@@ -187,6 +187,24 @@
           <article class="metric"><span>Kapanan işlem</span><strong id="perf-closed">—</strong></article>
         </div>
 
+        <article class="card" id="backtest-card">
+          <div class="card-head">
+            <h2>Paper Backtest (Aynı Motor)</h2>
+            <p>Geçmiş günlük mumlar canlı paper ile aynı tarama, risk kapısı ve PaperExecutor yolundan geçer. Canlı defter değişmez.</p>
+          </div>
+          <div class="backtest-metrics" id="backtest-metrics">
+            <div><span>İşlem</span><strong id="bt-trades">—</strong></div>
+            <div><span>Kazanma</span><strong id="bt-winrate">—</strong></div>
+            <div><span>Beklenti</span><strong id="bt-expectancy">—</strong></div>
+            <div><span>Düşüş</span><strong id="bt-drawdown">—</strong></div>
+            <div><span>Veto</span><strong id="bt-vetoes">—</strong></div>
+          </div>
+          <p class="hint" id="backtest-summary">Eğitim özeti için backtest çalıştır. Eşik 65, stop %14 ve tek pozisyon varsayılanları aynı kalır.</p>
+          <div class="card-actions">
+            <button type="button" class="button secondary" id="backtest-run">Backtest çalıştır</button>
+          </div>
+        </article>
+
         <article class="card" id="candidates-card">
           <div class="card-head">
             <h2>Aday Hisseler (Araştırma)</h2>

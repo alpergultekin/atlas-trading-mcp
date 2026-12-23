@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a lightweight educational layer on the existing paper engine: skeptical reward/risk and stop-sanity checks, deterministic edge/Kelly sizing capped by `riskPerTradePct`, and a shared-engine paper backtest (`GET /api/bot/backtest`) that reuses `runSignalPipeline` → `runRiskGate` → `PaperExecutor` without writing the live ledger.
+- Karar Akışı keeps a Turkish `neden` on allow, veto, and hold, now including the one-line sizing rationale. Performans has one compact **Paper Backtest (Aynı Motor)** card. MCP gained read-only `get_paper_backtest_summary`. Defaults stay `minConvictionScore: 65`, `-14%` conviction stop, `maxConcurrentPositions: 1`, `riskPerTradePct: 1`, and `convictionEnabled: true`. Live execution remains locked.
 - Added 24/5 paper scanning with a two-tier quote source: fresh Midas Atlas watchlist quotes stay primary, and Yahoo Finance extended-hours 5-minute data is the fallback when Atlas is disconnected or stale. Frozen or missing prices still block new entries.
 - Added `extendedHoursEnabled` (default `true`) so Gün İçi and Momentum can evaluate paper signals during pre-market, regular, after-hours, and weekday overnight sessions. Ayarlar has an **Uzatılmış saatler (24/5)** toggle, and Karar Akışı shows `Atlas Canlı` or `Yahoo 24/5`.
 - Scanning uses a liquid standalone US equity/ETF universe when Atlas quotes are absent, still respects `allowedSymbols`, and never reads the real Atlas portfolio snapshot.

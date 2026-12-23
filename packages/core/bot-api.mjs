@@ -71,6 +71,13 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
       send(response, 200, await bot.postmortem());
       return true;
     }
+    if (request.method === "GET" && pathname === "/api/bot/backtest") {
+      send(response, 200, await bot.backtest({
+        mode: url.searchParams.get("mode") || undefined,
+        symbol: url.searchParams.get("symbol") || undefined
+      }));
+      return true;
+    }
     if (request.method === "GET" && (pathname === "/api/bot/ledger" || pathname === "/api/paper/ledger")) {
       send(response, 200, await bot.getLedger());
       return true;

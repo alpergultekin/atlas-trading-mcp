@@ -101,6 +101,10 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /id="pipeline-data-source"/);
   assert.match(html, /id="pipeline-session-phase"/);
   assert.match(html, /Yahoo 24\/5/);
+  assert.match(html, /Paper Backtest \(Aynı Motor\)/);
+  assert.match(html, /id="backtest-card"/);
+  assert.match(html, /id="backtest-run"/);
+  assert.match(html, /id="backtest-summary"/);
 });
 
 test("dashboard removes dead controls and keeps readable empty states", async () => {
@@ -167,6 +171,7 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.equal(performance.includes("/api/research/candidates"), true);
   assert.equal(performance.includes("/api/bot/postmortem"), true);
   assert.equal(performance.includes("/api/research/morning-brief"), true);
+  assert.equal(performance.includes("/api/bot/backtest"), true);
 });
 
 test("local server serves the minimal dashboard shell", async () => {

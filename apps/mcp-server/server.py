@@ -300,6 +300,45 @@ def get_mode_signals() -> str:
 
 
 @server.tool()
+def get_paper_backtest_summary() -> str:
+    """Read-only shared-engine paper backtest and quant edge summary. Does not place orders or write the ledger."""
+    saved = read_json_file("paper-backtest.json")
+    policy = read_json_file("risk-policy.json") or {}
+    if isinstance(saved, dict) and saved.get("schema") == "atlas.paper-backtest.v1":
+        return json.dumps({
+            "available": bool(saved.get("available", True)),
+            "execution": "paper",
+            "liveExecution": "locked",
+            "writable": False,
+            "educational": True,
+            "sameEngine": True,
+            "engine": saved.get("engine") or ["runSignalPipeline", "runRiskGate", "PaperExecutor"],
+            "mode": saved.get("mode"),
+            "symbol": saved.get("symbol"),
+            "convictionEnabled": saved.get("convictionEnabled", policy.get("convictionEnabled", True) is not False),
+            "tradeCount": saved.get("tradeCount"),
+            "winRate": saved.get("winRate"),
+            "expectancy": saved.get("expectancy"),
+            "maxDrawdownPct": saved.get("maxDrawdownPct"),
+            "profitFactor": saved.get("profitFactor"),
+            "vetoCount": saved.get("vetoCount"),
+            "edge": saved.get("edge"),
+            "summary": saved.get("summary"),
+            "generatedAt": saved.get("generatedAt")
+        }, ensure_ascii=False)
+    return json.dumps({
+        "available": False,
+        "reason": "Paper backtest henüz yerel panoda çalışmadı",
+        "execution": "paper",
+        "liveExecution": "locked",
+        "writable": False,
+        "educational": True,
+        "mode": policy.get("mode"),
+        "convictionEnabled": policy.get("convictionEnabled", True) is not False
+    }, ensure_ascii=False)
+
+
+@server.tool()
 def get_decision_log() -> str:
     """Read-only recent paper decision log entries."""
     try:

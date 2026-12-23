@@ -228,6 +228,40 @@ function renderCandidates(report) {
   }).join("");
 }
 
+function renderBacktest(report) {
+  if (!$("#backtest-summary")) return;
+  $("#bt-trades").textContent = Number.isFinite(report?.tradeCount) ? String(report.tradeCount) : "—";
+  $("#bt-winrate").textContent = Number.isFinite(report?.winRate) ? `${Math.round(report.winRate * 100)}%` : "—";
+  $("#bt-expectancy").textContent = Number.isFinite(report?.expectancy) ? String(report.expectancy) : "—";
+  $("#bt-drawdown").textContent = Number.isFinite(report?.maxDrawdownPct) ? `${report.maxDrawdownPct}%` : "—";
+  $("#bt-vetoes").textContent = Number.isFinite(report?.vetoCount) ? String(report.vetoCount) : "—";
+  $("#backtest-summary").textContent = report?.summary
+    || "Eğitim özeti için backtest çalıştır. Canlı defter değişmez.";
+}
+
+async function runPaperBacktest() {
+  const button = $("#backtest-run");
+  const summary = $("#backtest-summary");
+  if (!summary) return;
+  if (button) button.disabled = true;
+  summary.textContent = "Aynı motorla paper backtest çalışıyor…";
+  try {
+    const mode = currentState().policy?.mode || "swing";
+    const response = await fetch(`/api/bot/backtest?mode=${encodeURIComponent(mode)}&symbol=SPY`, { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Backtest çalışmadı");
+    renderBacktest(data);
+  } catch (error) {
+    summary.textContent = error.message || "Backtest çalışmadı.";
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+$("#backtest-run")?.addEventListener("click", () => {
+  runPaperBacktest();
+});
+
 function renderMorningBrief(brief) {
   if (!$("#morning-brief-status")) return;
   $("#morning-brief-status").textContent = brief?.enabled

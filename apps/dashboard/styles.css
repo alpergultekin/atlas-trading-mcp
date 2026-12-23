@@ -612,6 +612,17 @@ td { font-size: 15px; }
 
 .candidate p { font-size: 15px; }
 
+.backtest-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.backtest-metrics span { display: block; color: var(--label); font-size: 14px; font-weight: 650; }
+
+.backtest-metrics strong { display: block; margin-top: 4px; font-size: 18px; }
+
 .review-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -655,7 +666,7 @@ td { font-size: 15px; }
   .brand-name { font-size: 15px; }
   .tabs { order: 3; width: 100%; }
   .tab { flex: 1; }
-  .bot-grid, .metric-row, .risk-grid, .postmortem-metrics, .pipeline-grid, .review-grid { grid-template-columns: 1fr; }
+  .bot-grid, .metric-row, .risk-grid, .postmortem-metrics, .pipeline-grid, .review-grid, .backtest-metrics { grid-template-columns: 1fr; }
   .kill-switch { margin-left: 0; width: 100%; }
   .status-bar { position: static; padding-top: 10px; padding-bottom: 10px; gap: 10px 14px; }
   .status-item { min-width: 0; }
