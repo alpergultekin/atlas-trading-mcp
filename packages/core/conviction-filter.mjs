@@ -8,7 +8,7 @@ import {
 } from "./risk-policy.mjs";
 
 const MIN_HISTORY_BARS = 50;
-const EQUITY_MODES = new Set(["swing", "breakout", "sector"]);
+const EQUITY_MODES = new Set(["swing", "breakout", "sector", "trend_following"]);
 const RVOL_CONFIRM = 1.2;
 const RVOL_FLOOR = 1.0;
 const NEUTRAL_COMPONENT = 50;

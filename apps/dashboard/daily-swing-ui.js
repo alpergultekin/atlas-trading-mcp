@@ -23,17 +23,51 @@ function closedTrades(trades) {
   return (trades || []).filter(trade => trade.side === "sell" || trade.side === "stop" || Number.isFinite(trade.pnl));
 }
 
+function renderSleevePerformance() {
+  const card = $("#sleeve-performance-card");
+  if (!card) return;
+  const { sleeves, combined } = currentState();
+  const list = Array.isArray(sleeves) ? sleeves : [];
+  const show = list.length >= 2;
+  card.hidden = !show;
+  card.classList.toggle("hidden", !show);
+  if (!show) return;
+  $("#perf-combined-capital").textContent = money(combined?.totalCapital);
+  $("#perf-combined-equity").textContent = money(combined?.totalEquity);
+  const pnl = Number(combined?.totalPnl);
+  $("#perf-combined-pnl").textContent = money(pnl);
+  $("#perf-combined-pnl").className = Number.isFinite(pnl) ? (pnl >= 0 ? "return-pos" : "return-neg") : "";
+  $("#perf-combined-running").textContent = String(combined?.runningCount ?? 0);
+  $("#sleeve-performance-body").innerHTML = list.map(sleeve => {
+    const sleevePnl = Number(sleeve.pnl);
+    const pnlClass = !Number.isFinite(sleevePnl) ? "" : sleevePnl >= 0 ? "return-pos" : "return-neg";
+    return `<tr>
+      <td>${escapeHtml(sleeve.name || sleeve.id)}</td>
+      <td>${escapeHtml(sleeve.modeLabel || sleeve.mode)}</td>
+      <td>${money(sleeve.capital)}</td>
+      <td>${money(sleeve.equity)}</td>
+      <td class="${pnlClass}">${money(sleevePnl)}</td>
+      <td>${sleeve.positionCount ?? (sleeve.positions || []).length}</td>
+      <td>${sleeve.tradeCount ?? (sleeve.trades || []).length}</td>
+    </tr>`;
+  }).join("");
+}
+
 function renderPerformance() {
-  const { policy, ledger } = currentState();
-  const capital = Number(policy.capital) || 100;
-  const equity = Number(ledger.equity);
+  const { policy, ledger, sleeves, combined } = currentState();
+  const multi = Array.isArray(sleeves) && sleeves.length >= 2 && combined;
+  const capital = multi ? Number(combined.totalCapital) : (Number(policy.capital) || 100);
+  const equity = multi ? Number(combined.totalEquity) : Number(ledger.equity);
   const pnl = Number.isFinite(equity) ? equity - capital : NaN;
-  const closed = closedTrades(ledger.trades).length;
+  const closed = multi
+    ? sleeves.reduce((sum, sleeve) => sum + closedTrades(sleeve.trades).length, 0)
+    : closedTrades(ledger.trades).length;
   $("#perf-equity").textContent = money(equity);
   $("#perf-pnl").textContent = money(pnl);
   $("#perf-pnl").className = Number.isFinite(pnl) ? (pnl >= 0 ? "return-pos" : "return-neg") : "";
   $("#perf-drawdown").textContent = Number.isFinite(ledger.maxDrawdownPct) ? `${Math.abs(ledger.maxDrawdownPct || 0).toFixed(2)}%` : "—";
   $("#perf-closed").textContent = String(closed);
+  renderSleevePerformance();
 
   const trades = [...(ledger.trades || [])].reverse();
   if (!trades.length) {

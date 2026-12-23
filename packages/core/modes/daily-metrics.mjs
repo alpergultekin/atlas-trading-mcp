@@ -19,6 +19,30 @@ export function sma(closes, length) {
   return mean(closes.slice(-length));
 }
 
+export function ema(closes, length) {
+  if (!Array.isArray(closes) || closes.length < length) return null;
+  const seed = mean(closes.slice(0, length));
+  if (!Number.isFinite(seed)) return null;
+  const multiplier = 2 / (length + 1);
+  let value = seed;
+  for (let i = length; i < closes.length; i += 1) {
+    value = closes[i] * multiplier + value * (1 - multiplier);
+  }
+  return value;
+}
+
+export function donchianHigh(bars, length = 20) {
+  const series = validDailyBars(bars);
+  if (series.length < length) return null;
+  return Math.max(...series.slice(-length).map(bar => bar.high));
+}
+
+export function donchianLow(bars, length = 20) {
+  const series = validDailyBars(bars);
+  if (series.length < length) return null;
+  return Math.min(...series.slice(-length).map(bar => bar.low));
+}
+
 export function atr(bars, length = 14) {
   const series = validDailyBars(bars);
   if (series.length <= length) return null;

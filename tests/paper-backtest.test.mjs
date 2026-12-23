@@ -97,6 +97,26 @@ test("MCP server stays read-only and exposes the paper backtest summary tool", a
   assert.equal(/place_order|submit_order|buy_stock|sell_stock/.test(source), false);
 });
 
+test("paper backtest runs the shared engine for trend_following", async () => {
+  const closes = Array.from({ length: 230 }, (_, index) => 40 + index * 0.28);
+  const nvda = dailyBars(closes, {
+    range: 0.4,
+    volume: (index, total) => index === total - 1 ? 2_200_000 : 1_100_000
+  });
+  const spy = dailyBars(Array.from({ length: nvda.length }, (_, index) => 100 + index * 0.12));
+  const report = await runPaperBacktest({
+    mode: "trend_following",
+    symbol: "NVDA",
+    dailyBars: { NVDA: nvda, SPY: spy, QQQ: spy },
+    policy: { ...DEFAULT_RISK_POLICY, convictionEnabled: false }
+  });
+  assert.equal(report.available, true);
+  assert.equal(report.mode, "trend_following");
+  assert.equal(report.sameEngine, true);
+  assert.equal(report.liveLocked, true);
+  assert.match(report.summary, /trend_following|Eğitim|Canlı defter/);
+});
+
 test("paper backtest respects convictionEnabled without writing a live ledger file", async () => {
   const nvda = swingSeries();
   const spy = dailyBars(Array.from({ length: nvda.length }, (_, index) => 100 + index * 0.2));

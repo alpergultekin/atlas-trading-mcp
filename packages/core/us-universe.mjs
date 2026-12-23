@@ -75,5 +75,8 @@ export function fallbackShortlistForMode(mode) {
   if (mode === "breakout") {
     return ["NVDA", "AVGO", "AMD", "ANET", "CRWD", "PANW", "META", "AMZN", "MSFT", "AAPL", "NOW", "ADBE"];
   }
+  if (mode === "trend_following") {
+    return ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "JPM", "LLY", "COST", "HD", "CAT"];
+  }
   return ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "JPM", "UNH", "XOM", "COST", "HD"];
 }

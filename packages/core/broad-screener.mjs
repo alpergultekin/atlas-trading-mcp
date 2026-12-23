@@ -1,4 +1,4 @@
-import { atr, periodReturn, rvol, sma, tightnessRatio, validDailyBars } from "./modes/daily-metrics.mjs";
+import { atr, ema, periodReturn, rvol, sma, tightnessRatio, validDailyBars } from "./modes/daily-metrics.mjs";
 import { loadDailyBars } from "./market-history.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import {
@@ -56,6 +56,9 @@ export function computeScreenMetrics(bars, benchmarkBars = []) {
   const closes = series.map(bar => bar.close);
   const sma20 = sma(closes, 20);
   const sma50 = sma(closes, 50);
+  const sma200 = sma(closes, 200);
+  const ema50 = ema(closes, 50);
+  const ema200 = ema(closes, 200);
   const ret5 = periodReturn(series, 5);
   const ret20 = periodReturn(series, 20);
   const ret50 = periodReturn(series, 50);
@@ -77,6 +80,10 @@ export function computeScreenMetrics(bars, benchmarkBars = []) {
     price: round(price, 4),
     sma20: round(sma20, 4),
     sma50: round(sma50, 4),
+    sma200: round(sma200, 4),
+    ema50: round(ema50, 4),
+    ema200: round(ema200, 4),
+    bars: series.length,
     ret5: round(ret5, 2),
     ret20: round(ret20, 2),
     ret50: round(ret50, 2),
@@ -232,6 +239,51 @@ function scoreMomentum(metrics, symbol) {
   return { score: Math.round(clamp(score, 0, 100)), reasons, passed: (metrics.ret5 ?? 0) > 0 || (metrics.rvol ?? 0) >= 1 };
 }
 
+function scoreTrendFollowing(metrics) {
+  const reasons = [];
+  let score = 16;
+  const enoughHistory = (metrics.bars || 0) >= 200 && Number.isFinite(metrics.ema50) && Number.isFinite(metrics.ema200);
+  if (!enoughHistory) {
+    reasons.push("Trend takibi için en az 200 günlük mum gerekir; geçmiş yetersiz.");
+    return { score: Math.round(clamp(score, 0, 100)), reasons, passed: false };
+  }
+  const aligned = metrics.price > metrics.ema50 && metrics.ema50 > metrics.ema200;
+  const smaAligned = Number.isFinite(metrics.sma50) && Number.isFinite(metrics.sma200)
+    && metrics.price > metrics.sma50 && metrics.sma50 > metrics.sma200;
+  if (aligned) {
+    score += 28;
+    reasons.push("Fiyat EMA50 üzerinde ve EMA50, EMA200 üzerinde; çok haftalık yükseliş trendi duruyor.");
+  } else if (smaAligned) {
+    score += 16;
+    reasons.push("SMA50/SMA200 hizası var; EMA teyidi henüz tam değil.");
+  } else {
+    reasons.push("EMA50/EMA200 trend hizası yok.");
+  }
+  const nearHigh = Math.min(metrics.distHigh20 ?? 99, metrics.distHigh50 ?? 99);
+  score += proximityScore(nearHigh) * 22;
+  if (nearHigh <= 2) reasons.push("Fiyat 20/50 günlük zirveye yakın; trend kırılımı veya devam izleniyor.");
+  else if (Number.isFinite(nearHigh)) reasons.push(`20/50 gün zirvesine uzaklık %${nearHigh}.`);
+  if (Number.isFinite(metrics.ret50) && metrics.ret50 > 0) {
+    score += clamp(metrics.ret50 * 0.35, 0, 14);
+    reasons.push(`50 günlük getiri pozitif (%${metrics.ret50}); istikrarlı trend lideri.`);
+  } else if (Number.isFinite(metrics.ret20) && metrics.ret20 > 0) {
+    score += 6;
+    reasons.push(`20 günlük getiri pozitif (%${metrics.ret20}).`);
+  }
+  if (Number.isFinite(metrics.rvol) && metrics.rvol >= 1) {
+    score += clamp((metrics.rvol - 0.8) * 10, 4, 12);
+    reasons.push(`Göreli hacim trendi teyit ediyor (RVOL ${metrics.rvol}).`);
+  } else if (Number.isFinite(metrics.rvol)) {
+    reasons.push(`Göreli hacim henüz teyit vermiyor (RVOL ${metrics.rvol}).`);
+  }
+  score += liquidityScore(metrics) * 8;
+  return {
+    score: Math.round(clamp(score, 0, 100)),
+    reasons,
+    passed: aligned && nearHigh <= 4
+  };
+}
+
 function scoreDay(metrics, symbol) {
   const reasons = [];
   let score = 24;
@@ -258,6 +310,7 @@ function scoreForMode(mode, metrics, symbol, regime) {
   if (mode === "sector") return scoreSector(metrics, symbol, regime);
   if (mode === "momentum") return scoreMomentum(metrics, symbol);
   if (mode === "day") return scoreDay(metrics, symbol);
+  if (mode === "trend_following") return scoreTrendFollowing(metrics);
   return scoreSwing(metrics);
 }
 

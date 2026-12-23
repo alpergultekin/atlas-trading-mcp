@@ -35,6 +35,21 @@ import {
   usSymbolsFromQuotes
 } from "./broad-screener.mjs";
 import { uniqueUsSymbols } from "./us-universe.mjs";
+import {
+  applySleeveCapital,
+  combinedSleeveTotals,
+  createSleeve,
+  defaultMaxOrderValue,
+  defaultSleeveName,
+  MAX_SLEEVES,
+  migrateSleeves,
+  nextSleeveId,
+  PAPER_SLEEVES_FILE,
+  persistableSleeves,
+  publicSleeve,
+  sleeveIndex,
+  sleevePolicy
+} from "./paper-sleeves.mjs";
 
 const BOT_STATE_FILE = "bot-state.json";
 const MAX_SAMPLES = 80;
@@ -49,7 +64,8 @@ function defaultState() {
     lastCycleAt: null,
     lastReason: "Bot durdu",
     startedAt: null,
-    lastPipeline: null
+    lastPipeline: null,
+    activeSleeveId: "sleeve-1"
   };
 }
 
@@ -103,6 +119,18 @@ function emptyQuotes() {
   return { connected: false, stale: true, ageMs: null, snapshot: null, dataSource: "none" };
 }
 
+function applyTrailingStop(ledger, decision) {
+  if (!decision || decision.action !== "hold" || !decision.symbol || !Number.isFinite(decision.stop)) return ledger;
+  const next = structuredClone(ledger);
+  const position = next.positions.find(item => item.symbol === decision.symbol);
+  if (!position) return ledger;
+  if (!Number.isFinite(position.stop) || decision.stop > position.stop) {
+    position.stop = decision.stop;
+    return next;
+  }
+  return ledger;
+}
+
 export function createBotService({
   enabledTimer = false,
   loadQuotes = async () => ({ connected: false, stale: true, ageMs: null, snapshot: null }),
@@ -116,13 +144,13 @@ export function createBotService({
   loadPortfolio
 } = {}) {
   let policy = { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
-  let ledger = createPaperLedger(policy);
-  let state = defaultState();
+  let sleeves = [];
+  let activeSleeveId = "sleeve-1";
+  let executorId = "paper";
   let qualificationThresholds = { ...DEFAULT_QUALIFICATION };
   let runningCycle = false;
   let ready = null;
   let lastRegime = { regime: "neutral", at: 0 };
-  let lastPipeline = null;
   let lastDataSource = "none";
   let lastSessionPhase = "closed";
   const screener = createBroadScreener({ loadBars, nowFn });
@@ -135,50 +163,108 @@ export function createBotService({
   let lastAtlasQuotes = null;
   let lastFallbackReason = null;
 
+  function activeSleeve() {
+    return sleeves.find(item => item.id === activeSleeveId) || sleeves[0];
+  }
+
+  function getSleeve(id) {
+    const sleeve = sleeves.find(item => item.id === id);
+    if (!sleeve) throw new Error("Kova bulunamadı");
+    return sleeve;
+  }
+
+  function resolveSleeve(id) {
+    return id ? getSleeve(id) : activeSleeve();
+  }
+
+  function syncPolicyFromSleeve(sleeve = activeSleeve()) {
+    if (!sleeve) return;
+    policy = { ...policy, capital: sleeve.capital, maxOrderValue: sleeve.maxOrderValue };
+  }
+
+  function persistState() {
+    const sleeve = activeSleeve();
+    return {
+      ...defaultState(),
+      running: Boolean(sleeve?.running),
+      mode: sleeve?.mode || "day",
+      executor: "paper",
+      samples: sleeve?.samples || {},
+      lastSnapshotAt: sleeve?.lastSnapshotAt || null,
+      lastCycleAt: sleeve?.lastCycleAt || null,
+      lastReason: sleeve?.lastReason || "Bot durdu",
+      startedAt: sleeve?.startedAt || null,
+      lastPipeline: sleeve?.lastPipeline || null,
+      activeSleeveId,
+      sleeves: sleeves.map(item => ({
+        id: item.id,
+        name: item.name,
+        mode: item.mode,
+        running: item.running,
+        capital: item.capital,
+        maxOrderValue: item.maxOrderValue
+      }))
+    };
+  }
+
   const persist = async () => {
+    const sleeve = activeSleeve();
+    syncPolicyFromSleeve(sleeve);
     await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy, updatedAt: new Date(nowFn()).toISOString() });
-    await writer(PAPER_LEDGER_FILE, ledger);
-    await writer(BOT_STATE_FILE, state);
+    await writer(PAPER_LEDGER_FILE, sleeve.ledger);
+    await writer(BOT_STATE_FILE, persistState());
+    await writer(PAPER_SLEEVES_FILE, persistableSleeves({ activeSleeveId, sleeves }));
     await writer("paper-qualification.json", qualificationThresholds);
   };
 
   ready = (async () => {
     await preserveLegacyPaperFiles({ directory });
     policy = await loadRiskPolicy(reader);
-    ledger = createPaperLedger(policy, await reader(PAPER_LEDGER_FILE, {}));
+    const savedLedger = createPaperLedger(policy, await reader(PAPER_LEDGER_FILE, {}));
     const savedState = await reader(BOT_STATE_FILE, null);
-    if (savedState && typeof savedState === "object") {
-      state = { ...defaultState(), ...savedState, samples: savedState.samples && typeof savedState.samples === "object" ? savedState.samples : {} };
-      if (!getStrategyMode(state.mode)?.active) state.mode = "day";
-      state.executor = "paper";
-      lastPipeline = savedState.lastPipeline && typeof savedState.lastPipeline === "object" ? savedState.lastPipeline : null;
-    }
+    const state = savedState && typeof savedState === "object"
+      ? { ...defaultState(), ...savedState, samples: savedState.samples && typeof savedState.samples === "object" ? savedState.samples : {} }
+      : defaultState();
+    if (!getStrategyMode(state.mode)?.active) state.mode = "day";
+    state.executor = "paper";
+    executorId = "paper";
+    const savedSleeves = await reader(PAPER_SLEEVES_FILE, null);
+    const migrated = migrateSleeves({ saved: savedSleeves, ledger: savedLedger, state, policy });
+    sleeves = migrated.sleeves;
+    activeSleeveId = migrated.activeSleeveId;
     const savedThresholds = await reader("paper-qualification.json", null);
     if (savedThresholds) {
       try { qualificationThresholds = { ...DEFAULT_QUALIFICATION, ...savedThresholds }; } catch { /* keep defaults */ }
     }
-    if (!(await reader(PAPER_LEDGER_FILE, null))) await writer(PAPER_LEDGER_FILE, ledger);
+    if (!(await reader(PAPER_LEDGER_FILE, null))) await writer(PAPER_LEDGER_FILE, activeSleeve().ledger);
     if (!(await reader("risk-policy.json", null))) await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy });
-    const emptyLedger = ledger.trades.length === 0 && ledger.positions.length === 0;
-    if (policy.capital !== ledger.capital && (emptyLedger || policy.capital > ledger.capital)) {
-      ledger = applyCapitalDelta(ledger, policy.capital);
-      await persist();
+    for (const sleeve of sleeves) {
+      const emptyLedger = sleeve.ledger.trades.length === 0 && sleeve.ledger.positions.length === 0;
+      const targetCapital = sleeve.id === activeSleeveId && !savedSleeves ? policy.capital : sleeve.capital;
+      if (targetCapital !== sleeve.ledger.capital && (emptyLedger || targetCapital > sleeve.ledger.capital)) {
+        sleeve.ledger = applyCapitalDelta(sleeve.ledger, targetCapital);
+        sleeve.capital = sleeve.ledger.capital;
+      }
     }
+    syncPolicyFromSleeve();
+    if (migrated.migrated || !(await reader(PAPER_SLEEVES_FILE, null))) await persist();
   })();
 
-  async function log(entry) {
+  async function log(entry, sleeve = activeSleeve()) {
     return appendDecision({
       ...entry,
-      mode: entry.mode || state.mode,
+      mode: entry.mode || sleeve?.mode,
+      sleeveId: sleeve?.id || activeSleeveId,
       regime: entry.regime || lastRegime.regime || "neutral",
       execution: "paper"
     }, { directory });
   }
 
-  async function persistPipeline(pipeline) {
-    lastPipeline = pipeline;
-    state.lastPipeline = pipeline;
-    await writer(MODE_SIGNALS_FILE, { schema: "atlas.mode-signals.v1", ...pipeline });
+  async function persistPipeline(pipeline, sleeve = activeSleeve()) {
+    sleeve.lastPipeline = pipeline;
+    if (sleeve.id === activeSleeveId) {
+      await writer(MODE_SIGNALS_FILE, { schema: "atlas.mode-signals.v1", ...pipeline });
+    }
   }
 
   async function loadDailyHistories(symbols) {
@@ -273,17 +359,380 @@ export function createBotService({
     };
   }
 
-  function rememberSamples(quotes, capturedAt) {
+  function rememberSamples(sleeve, quotes, capturedAt) {
     for (const quote of usdQuotes(quotes)) {
-      const list = state.samples[quote.symbol] ||= [];
+      const list = sleeve.samples[quote.symbol] ||= [];
       if (!list.length || list.at(-1).at !== capturedAt) list.push({ at: capturedAt, price: quote.price });
-      state.samples[quote.symbol] = list.slice(-MAX_SAMPLES);
+      sleeve.samples[quote.symbol] = list.slice(-MAX_SAMPLES);
     }
   }
 
-  async function cycle({ force = false } = {}) {
+  async function screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory }) {
+    try {
+      return await screener.screen({
+        mode: sleeve.mode,
+        portfolioSymbols,
+        watchlistSymbols,
+        openPositions: sleeve.ledger.positions,
+        allowedSymbols: policy.allowedSymbols,
+        localHistories: localHistory,
+        regime: lastRegime.regime || "neutral"
+      });
+    } catch {
+      return {
+        broadUniverseCount: 0,
+        screenedCount: 0,
+        shortlistCount: 0,
+        portfolioPriorityCount: 0,
+        funnelSummary: null,
+        filteredPriority: [],
+        candidates: [],
+        shortlist: []
+      };
+    }
+  }
+
+  async function cycleSleeve(sleeve, shared) {
+    const {
+      now, time, atlasQuotes, phaseInfo, clock, clockNow, session,
+      quotes, dataSource, dataFresh, sessionBarsFromYahoo, dataAgeMs,
+      funnel, archive, dailyBars
+    } = shared;
+    const risk = sleevePolicy(policy, sleeve);
+    let ledger = sleeve.ledger;
+    ledger = rollLedgerDay(ledger, clockNow);
+    if (session.open && clockNow.minute >= 570) ledger = recordLedgerSession(ledger, clockNow.date);
+
+    if (dataSource === "none") {
+      ledger.dataGaps += 1;
+      ledger.blockedEntriesOnStaleData += 1;
+      sleeve.lastReason = "Veri eski · yeni giriş yok";
+      sleeve.lastCycleAt = time;
+      const staleGate = {
+        allowed: false,
+        decision: "veto",
+        vetoReasons: ["Veri eski veya yok · yeni giriş yok"],
+        checks: [{ name: "dataFreshness", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
+        neden: "Veto: veri eski veya yok · yeni giriş yok"
+      };
+      const staleConviction = isConvictionEnabled(risk)
+        ? publicConvictionSummary({
+          enabled: true,
+          passed: false,
+          passedFilters: 0,
+          minConvictionScore: risk.minConvictionScore,
+          maxConcurrentPositions: risk.maxConcurrentPositions,
+          openPositions: ledger.positions.length,
+          selectedSymbol: null,
+          checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
+          rejectedReasons: ["Veri eski veya yok · yeni giriş yok"],
+          verdict: "Veri eski veya yok · yeni giriş yok"
+        }, { policy: risk, openPositions: ledger.positions.length })
+        : bypassedConvictionSummary({ policy: risk, openPositions: ledger.positions.length });
+      await persistPipeline({
+        generatedAt: time,
+        execution: "paper",
+        liveExecution: "locked",
+        mode: sleeve.mode,
+        regime: lastRegime.regime || "neutral",
+        screenedCount: 0,
+        broadUniverseCount: funnel.broadUniverseCount || 0,
+        shortlistCount: funnel.shortlistCount || 0,
+        portfolioPriorityCount: funnel.portfolioPriorityCount || 0,
+        funnelSummary: funnel.funnelSummary || null,
+        scanReason: "Atlas ve Yahoo verisi yok veya eski · tarama yapılmadı",
+        candidates: [],
+        conviction: staleConviction,
+        topSignal: { symbol: null, mode: sleeve.mode, side: "hold", score: 0, rationale: "Veri eski veya yok · yeni giriş yok", regime: lastRegime.regime || "neutral" },
+        riskGate: staleGate,
+        dataSource,
+        dataSourceLabel: dataSourceLabel(dataSource),
+        sessionPhase: phaseInfo.phase,
+        sessionPhaseLabel: phaseInfo.phaseLabel,
+        dataFresh: false,
+        atlasAgeMs: Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null,
+        fallbackReason: lastFallbackReason
+      }, sleeve);
+      await log({
+        time, mode: sleeve.mode, symbol: null, action: "hold",
+        reason: "Veri eski veya yok · yeni giriş yok",
+        price: null, quantity: 0,
+        checks: [{ name: "dataFreshness", passed: false }],
+        dataAgeMs,
+        dataSource,
+        sessionPhase: phaseInfo.phase,
+        riskGate: staleGate,
+        conviction: staleConviction
+      }, sleeve);
+      sleeve.ledger = ledger;
+      return;
+    }
+
+    if (!dataFresh) {
+      ledger.dataGaps += 1;
+      ledger.blockedEntriesOnStaleData += 1;
+    }
+
+    const capturedAt = quotes.snapshot?.capturedAt || time;
+    rememberSamples(sleeve, quotes, capturedAt);
+    const markedQuotes = usdQuotes(quotes);
+    ledger = markLedgerToMarket(ledger, markedQuotes);
+
+    const executor = resolveExecutor("paper");
+    const exits = evaluateProtectiveExits({ ledger, policy: risk, quotes });
+    for (const exit of exits) {
+      const verdict = runRiskGate({ decision: exit, ledger, policy: risk, quotes, clock, regime: lastRegime.regime });
+      if (!verdict.allowed) {
+        await log({
+          time, mode: sleeve.mode, symbol: exit.symbol, action: "hold",
+          reason: verdict.vetoReasons[0] || "Koruyucu çıkış veto edildi",
+          price: exit.price, quantity: 0, checks: verdict.checks, dataAgeMs, dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
+        }, sleeve);
+        continue;
+      }
+      const executed = await executor.execute({
+        ledger,
+        order: { side: exit.reason === "stop" ? "stop" : "sell", symbol: exit.symbol, quantity: verdict.quantity, price: verdict.price, reason: exit.reason, time }
+      });
+      ledger = executed.ledger;
+      await log({
+        time, mode: sleeve.mode, symbol: exit.symbol, action: "sell",
+        reason: exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı",
+        price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs,
+        dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
+      }, sleeve);
+    }
+
+    if (policy.killSwitch) {
+      sleeve.lastReason = "Kill Switch açık · yeni giriş yok";
+      const killGate = {
+        allowed: false,
+        decision: "veto",
+        vetoReasons: ["Kill Switch açık · yeni giriş yok"],
+        checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }],
+        neden: "Veto: Kill Switch açık · yeni giriş yok"
+      };
+      const killConviction = isConvictionEnabled(risk)
+        ? publicConvictionSummary({
+          enabled: true,
+          passed: false,
+          passedFilters: 0,
+          minConvictionScore: risk.minConvictionScore,
+          maxConcurrentPositions: risk.maxConcurrentPositions,
+          openPositions: ledger.positions.length,
+          selectedSymbol: null,
+          checks: [],
+          rejectedReasons: ["Kill Switch açık · yeni giriş yok"],
+          verdict: "Kill Switch açık · yeni giriş yok"
+        }, { policy: risk, openPositions: ledger.positions.length })
+        : bypassedConvictionSummary({ policy: risk, openPositions: ledger.positions.length });
+      await persistPipeline({
+        generatedAt: time,
+        execution: "paper",
+        liveExecution: "locked",
+        mode: sleeve.mode,
+        regime: lastRegime.regime || "neutral",
+        screenedCount: 0,
+        scanReason: "Kill Switch açık · tarama yapılmadı",
+        candidates: [],
+        conviction: killConviction,
+        topSignal: { symbol: null, mode: sleeve.mode, side: "hold", score: 0, rationale: "Kill Switch açık · yeni giriş yok", regime: lastRegime.regime || "neutral" },
+        riskGate: killGate,
+        dataSource,
+        dataSourceLabel: dataSourceLabel(dataSource),
+        sessionPhase: phaseInfo.phase,
+        sessionPhaseLabel: phaseInfo.phaseLabel
+      }, sleeve);
+      await log({
+        time, mode: sleeve.mode, symbol: null, action: "hold",
+        reason: "Kill Switch açık · yeni giriş yok",
+        price: null, quantity: 0,
+        checks: [{ name: "killSwitch", passed: false }],
+        dataAgeMs,
+        dataSource,
+        sessionPhase: phaseInfo.phase,
+        riskGate: killGate,
+        conviction: killConviction
+      }, sleeve);
+      sleeve.lastCycleAt = time;
+      sleeve.ledger = ledger;
+      return;
+    }
+
+    const dailyLossLimit = risk.capital * risk.maxDailyLossPercent / 100;
+    if (ledger.dailyRealizedLoss >= dailyLossLimit || ledgerDrawdownPercent(ledger) >= risk.maxDrawdownPercent) {
+      const reason = ledger.dailyRealizedLoss >= dailyLossLimit ? "Günlük zarar limiti · yeni giriş yok" : "Azami düşüş limiti · yeni giriş yok";
+      const scanReason = ledger.dailyRealizedLoss >= dailyLossLimit
+        ? "Günlük zarar limiti · tarama yapılmadı"
+        : "Azami düşüş limiti · tarama yapılmadı";
+      sleeve.lastReason = reason;
+      const haltGate = {
+        allowed: false,
+        decision: "veto",
+        vetoReasons: [reason],
+        checks: [
+          { name: "dailyLoss", passed: ledger.dailyRealizedLoss < dailyLossLimit, detail: reason },
+          { name: "maxDrawdown", passed: ledgerDrawdownPercent(ledger) < risk.maxDrawdownPercent, detail: reason }
+        ],
+        neden: `Veto: ${reason}`
+      };
+      await persistPipeline({
+        generatedAt: time,
+        execution: "paper",
+        liveExecution: "locked",
+        mode: sleeve.mode,
+        regime: lastRegime.regime || "neutral",
+        screenedCount: 0,
+        scanReason,
+        candidates: [],
+        conviction: isConvictionEnabled(risk)
+          ? publicConvictionSummary({
+            enabled: true,
+            passed: false,
+            passedFilters: 0,
+            minConvictionScore: risk.minConvictionScore,
+            maxConcurrentPositions: risk.maxConcurrentPositions,
+            openPositions: ledger.positions.length,
+            selectedSymbol: null,
+            checks: [],
+            rejectedReasons: [reason],
+            verdict: reason
+          }, { policy: risk, openPositions: ledger.positions.length })
+          : bypassedConvictionSummary({ policy: risk, openPositions: ledger.positions.length }),
+        topSignal: { symbol: null, mode: sleeve.mode, side: "hold", score: 0, rationale: reason, regime: lastRegime.regime || "neutral" },
+        riskGate: haltGate,
+        dataSource,
+        dataSourceLabel: dataSourceLabel(dataSource),
+        sessionPhase: phaseInfo.phase,
+        sessionPhaseLabel: phaseInfo.phaseLabel
+      }, sleeve);
+      await log({
+        time, mode: sleeve.mode, symbol: null, action: "hold", reason,
+        price: null, quantity: 0,
+        checks: [
+          { name: "dailyLoss", passed: ledger.dailyRealizedLoss < dailyLossLimit },
+          { name: "maxDrawdown", passed: ledgerDrawdownPercent(ledger) < risk.maxDrawdownPercent }
+        ],
+        dataAgeMs,
+        dataSource,
+        sessionPhase: phaseInfo.phase,
+        riskGate: haltGate
+      }, sleeve);
+      sleeve.lastCycleAt = time;
+      sleeve.ledger = ledger;
+      return;
+    }
+
+    resolveActiveMode(sleeve.mode);
+    const symbols = uniqueUsSymbols([
+      ...markedQuotes.map(quote => quote.symbol),
+      ...(funnel.shortlist || []),
+      ...ledger.positions.map(position => position.symbol)
+    ]);
+    const chartBars = loadChartBars(archive, symbols, now, { extendedHours: isExtendedHoursEnabled(risk) });
+    const bars = mergeBars(mergeBars(chartBars, sessionBarsFromYahoo), quotesToSampleBars(sleeve.samples));
+    const pipeline = runSignalPipeline({
+      mode: sleeve.mode,
+      quotes,
+      sessionBars: bars,
+      dailyBars,
+      positions: ledger.positions,
+      policy: risk,
+      clock,
+      dataFresh,
+      regime: lastRegime.regime,
+      dataSource,
+      funnel
+    });
+    lastRegime = { regime: pipeline.regime || lastRegime.regime || "neutral", at: lastRegime.at || now };
+    const decisions = pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
+    let lastGate = null;
+
+    for (const raw of decisions) {
+      const decision = raw.action ? { ...raw } : signalToDecision(pipeline.topSignal);
+      if (isConvictionEnabled(risk) && decision.action === "buy" && isEquityConvictionMode(sleeve.mode) && Number.isFinite(pipeline.topSignal?.score)) {
+        decision.score = pipeline.topSignal.score;
+        if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
+      }
+      if (decision.action === "buy") {
+        decision.metrics = { ...(pipeline.topSignal?.metrics || {}), ...(decision.metrics || {}) };
+        decision.price = Number.isFinite(decision.price) ? decision.price : pipeline.topSignal?.entryPrice;
+        decision.dataFresh = dataFresh;
+      }
+      if (decision.action === "hold") ledger = applyTrailingStop(ledger, decision);
+      const verdict = runRiskGate({ decision, ledger, policy: risk, quotes, clock, regime: pipeline.regime });
+      lastGate = verdict;
+      if (decision.action === "hold" || !verdict.allowed) {
+        await log({
+          time, mode: sleeve.mode, symbol: decision.symbol, action: !verdict.allowed && decision.action === "buy" ? "buy" : (decision.action === "hold" || !verdict.allowed ? "hold" : decision.action),
+          reason: verdict.allowed ? (decision.reason || "Bekle") : (verdict.vetoReasons[0] || decision.reason || "Risk kapısı veto etti"),
+          price: verdict.price, quantity: 0, checks: verdict.checks, dataAgeMs,
+          dataSource, sessionPhase: phaseInfo.phase,
+          regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
+          conviction: pipeline.conviction
+        }, sleeve);
+        if (!verdict.allowed && decision.action === "buy") sleeve.lastReason = verdict.vetoReasons[0] || "Risk kapısı veto etti";
+        else sleeve.lastReason = decision.reason || "Bekle";
+        continue;
+      }
+      const executed = await executor.execute({
+        ledger,
+        order: {
+          side: decision.action,
+          symbol: decision.symbol,
+          quantity: verdict.quantity,
+          price: verdict.price,
+          stop: decision.stop ?? verdict.stop,
+          target: decision.target,
+          reason: decision.reason,
+          time
+        }
+      });
+      ledger = executed.ledger;
+      sleeve.lastReason = decision.reason;
+      await log({
+        time, mode: sleeve.mode, symbol: decision.symbol, action: decision.action,
+        reason: decision.reason, price: verdict.price, quantity: verdict.quantity,
+        checks: verdict.checks, dataAgeMs,
+        dataSource, sessionPhase: phaseInfo.phase,
+        regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
+        conviction: pipeline.conviction
+      }, sleeve);
+    }
+
+    await persistPipeline({
+      ...pipeline,
+      conviction: publicConvictionSummary(pipeline.conviction, { policy: risk, openPositions: ledger.positions.length }),
+      riskGate: lastGate,
+      topSignal: pipeline.topSignal,
+      dataSource,
+      dataSourceLabel: dataSourceLabel(dataSource),
+      sessionPhase: phaseInfo.phase,
+      sessionPhaseLabel: phaseInfo.phaseLabel,
+      dataFresh,
+      atlasAgeMs: Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null,
+      fallbackReason: lastFallbackReason,
+      broadUniverseCount: funnel.broadUniverseCount || pipeline.broadUniverseCount || 0,
+      shortlistCount: funnel.shortlistCount || pipeline.shortlistCount || 0,
+      portfolioPriorityCount: funnel.portfolioPriorityCount || pipeline.portfolioPriorityCount || 0,
+      funnelSummary: funnel.funnelSummary || pipeline.funnelSummary || null,
+      filteredPriority: funnel.filteredPriority || []
+    }, sleeve);
+
+    sleeve.lastSnapshotAt = capturedAt;
+    sleeve.lastCycleAt = time;
+    sleeve.ledger = ledger;
+  }
+
+  async function cycle({ force = false, sleeveId } = {}) {
     await ready;
-    if ((!state.running && !force) || runningCycle) return statusSync();
+    const targets = sleeveId
+      ? [getSleeve(sleeveId)].filter(sleeve => force || sleeve.running)
+      : force
+        ? [activeSleeve()]
+        : sleeves.filter(sleeve => sleeve.running);
+    if ((!targets.length && !force) || runningCycle) return statusSync();
+    if (!targets.length) return statusSync();
     runningCycle = true;
     const now = nowFn();
     const time = new Date(now).toISOString();
@@ -305,277 +754,31 @@ export function createBotService({
         extendedHoursEnabled: extendedHours
       };
       lastSessionPhase = phaseInfo.phase;
-      ledger = rollLedgerDay(ledger, clockNow);
-      if (session.open && clockNow.minute >= 570) ledger = recordLedgerSession(ledger, clockNow.date);
 
       let portfolioSnapshot = { connected: false, snapshot: null };
       try { portfolioSnapshot = await readPortfolio(); } catch { portfolioSnapshot = { connected: false, snapshot: null }; }
       const portfolioSymbols = usSymbolsFromPortfolio(portfolioSnapshot?.snapshot || portfolioSnapshot);
       const watchlistSymbols = usSymbolsFromQuotes(atlasQuotes);
       const localHistory = await reader("daily-history.json", {});
-      let funnel;
-      try {
-        funnel = await screener.screen({
-          mode: state.mode,
-          portfolioSymbols,
-          watchlistSymbols,
-          openPositions: ledger.positions,
-          allowedSymbols: policy.allowedSymbols,
-          localHistories: localHistory,
-          regime: lastRegime.regime || "neutral"
-        });
-      } catch {
-        funnel = {
-          broadUniverseCount: 0,
-          screenedCount: 0,
-          shortlistCount: 0,
-          portfolioPriorityCount: 0,
-          funnelSummary: null,
-          filteredPriority: [],
-          candidates: [],
-          shortlist: []
-        };
-      }
-      const liveSymbols = uniqueUsSymbols([
-        ...(funnel.shortlist || []),
-        ...ledger.positions.map(position => position.symbol)
-      ]);
 
-      const live = await loadLiveQuotesFor(liveSymbols, atlasQuotes, now);
-      let quotes = live.quotes;
-      let dataSource = live.dataSource;
-      let dataFresh = live.dataFresh;
-      let sessionBarsFromYahoo = live.sessionBarsFromYahoo;
-      lastDataSource = dataSource;
+      const funnels = {};
+      const liveSymbols = [];
+      for (const sleeve of targets) {
+        funnels[sleeve.id] = await screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory });
+        liveSymbols.push(...(funnels[sleeve.id].shortlist || []), ...sleeve.ledger.positions.map(position => position.symbol));
+      }
+
+      const live = await loadLiveQuotesFor(uniqueUsSymbols(liveSymbols), atlasQuotes, now);
+      lastDataSource = live.dataSource;
       lastAtlasQuotes = atlasQuotes;
-      lastFallbackReason = atlasFallbackReason(atlasQuotes, dataSource);
-      const dataAgeMs = Number.isFinite(quotes?.ageMs) ? quotes.ageMs : null;
-      if (dataSource === "none") {
-        ledger.dataGaps += 1;
-        ledger.blockedEntriesOnStaleData += 1;
-        state.lastReason = "Veri eski · yeni giriş yok";
-        state.lastCycleAt = time;
-        const staleGate = {
-          allowed: false,
-          decision: "veto",
-          vetoReasons: ["Veri eski veya yok · yeni giriş yok"],
-          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
-          neden: "Veto: veri eski veya yok · yeni giriş yok"
-        };
-        const staleConviction = isConvictionEnabled(policy)
-          ? publicConvictionSummary({
-            enabled: true,
-            passed: false,
-            passedFilters: 0,
-            minConvictionScore: policy.minConvictionScore,
-            maxConcurrentPositions: policy.maxConcurrentPositions,
-            openPositions: ledger.positions.length,
-            selectedSymbol: null,
-            checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
-            rejectedReasons: ["Veri eski veya yok · yeni giriş yok"],
-            verdict: "Veri eski veya yok · yeni giriş yok"
-          }, { policy, openPositions: ledger.positions.length })
-          : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length });
-        await persistPipeline({
-          generatedAt: time,
-          execution: "paper",
-          liveExecution: "locked",
-          mode: state.mode,
-          regime: lastRegime.regime || "neutral",
-          screenedCount: 0,
-          broadUniverseCount: funnel.broadUniverseCount || 0,
-          shortlistCount: funnel.shortlistCount || 0,
-          portfolioPriorityCount: funnel.portfolioPriorityCount || 0,
-          funnelSummary: funnel.funnelSummary || null,
-          scanReason: "Atlas ve Yahoo verisi yok veya eski · tarama yapılmadı",
-          candidates: [],
-          conviction: staleConviction,
-          topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Veri eski veya yok · yeni giriş yok", regime: lastRegime.regime || "neutral" },
-          riskGate: staleGate,
-          dataSource,
-          dataSourceLabel: dataSourceLabel(dataSource),
-          sessionPhase: phaseInfo.phase,
-          sessionPhaseLabel: phaseInfo.phaseLabel,
-          dataFresh: false,
-          atlasAgeMs: Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null,
-          fallbackReason: lastFallbackReason
-        });
-        await log({
-          time, mode: state.mode, symbol: null, action: "hold",
-          reason: "Veri eski veya yok · yeni giriş yok",
-          price: null, quantity: 0,
-          checks: [{ name: "dataFreshness", passed: false }],
-          dataAgeMs,
-          dataSource,
-          sessionPhase: phaseInfo.phase,
-          riskGate: staleGate,
-          conviction: staleConviction
-        });
-        await persist();
-        return statusSync();
-      }
-
-      if (!dataFresh) {
-        ledger.dataGaps += 1;
-        ledger.blockedEntriesOnStaleData += 1;
-      }
-
-      const capturedAt = quotes.snapshot?.capturedAt || time;
-      rememberSamples(quotes, capturedAt);
-      const markedQuotes = usdQuotes(quotes);
-      ledger = markLedgerToMarket(ledger, markedQuotes);
-
-      const executor = resolveExecutor("paper");
-      const exits = dataSource === "none" ? [] : evaluateProtectiveExits({ ledger, policy, quotes });
-      for (const exit of exits) {
-        const verdict = runRiskGate({ decision: exit, ledger, policy, quotes, clock, regime: lastRegime.regime });
-        if (!verdict.allowed) {
-          await log({
-            time, mode: state.mode, symbol: exit.symbol, action: "hold",
-            reason: verdict.vetoReasons[0] || "Koruyucu çıkış veto edildi",
-            price: exit.price, quantity: 0, checks: verdict.checks, dataAgeMs, dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
-          });
-          continue;
-        }
-        const executed = await executor.execute({
-          ledger,
-          order: { side: exit.reason === "stop" ? "stop" : "sell", symbol: exit.symbol, quantity: verdict.quantity, price: verdict.price, reason: exit.reason, time }
-        });
-        ledger = executed.ledger;
-        await log({
-          time, mode: state.mode, symbol: exit.symbol, action: "sell",
-          reason: exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı",
-          price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs,
-          dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
-        });
-      }
-
-      if (policy.killSwitch) {
-        state.lastReason = "Kill Switch açık · yeni giriş yok";
-        const killGate = {
-          allowed: false,
-          decision: "veto",
-          vetoReasons: ["Kill Switch açık · yeni giriş yok"],
-          checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }],
-          neden: "Veto: Kill Switch açık · yeni giriş yok"
-        };
-        const killConviction = isConvictionEnabled(policy)
-          ? publicConvictionSummary({
-            enabled: true,
-            passed: false,
-            passedFilters: 0,
-            minConvictionScore: policy.minConvictionScore,
-            maxConcurrentPositions: policy.maxConcurrentPositions,
-            openPositions: ledger.positions.length,
-            selectedSymbol: null,
-            checks: [],
-            rejectedReasons: ["Kill Switch açık · yeni giriş yok"],
-            verdict: "Kill Switch açık · yeni giriş yok"
-          }, { policy, openPositions: ledger.positions.length })
-          : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length });
-        await persistPipeline({
-          generatedAt: time,
-          execution: "paper",
-          liveExecution: "locked",
-          mode: state.mode,
-          regime: lastRegime.regime || "neutral",
-          screenedCount: 0,
-          scanReason: "Kill Switch açık · tarama yapılmadı",
-          candidates: [],
-          conviction: killConviction,
-          topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Kill Switch açık · yeni giriş yok", regime: lastRegime.regime || "neutral" },
-          riskGate: killGate,
-          dataSource,
-          dataSourceLabel: dataSourceLabel(dataSource),
-          sessionPhase: phaseInfo.phase,
-          sessionPhaseLabel: phaseInfo.phaseLabel
-        });
-        await log({
-          time, mode: state.mode, symbol: null, action: "hold",
-          reason: "Kill Switch açık · yeni giriş yok",
-          price: null, quantity: 0,
-          checks: [{ name: "killSwitch", passed: false }],
-          dataAgeMs,
-          dataSource,
-          sessionPhase: phaseInfo.phase,
-          riskGate: killGate,
-          conviction: killConviction
-        });
-        state.lastCycleAt = time;
-        await persist();
-        return statusSync();
-      }
-
-      const dailyLossLimit = policy.capital * policy.maxDailyLossPercent / 100;
-      if (ledger.dailyRealizedLoss >= dailyLossLimit || ledgerDrawdownPercent(ledger) >= policy.maxDrawdownPercent) {
-        const reason = ledger.dailyRealizedLoss >= dailyLossLimit ? "Günlük zarar limiti · yeni giriş yok" : "Azami düşüş limiti · yeni giriş yok";
-        const scanReason = ledger.dailyRealizedLoss >= dailyLossLimit
-          ? "Günlük zarar limiti · tarama yapılmadı"
-          : "Azami düşüş limiti · tarama yapılmadı";
-        state.lastReason = reason;
-        const haltGate = {
-          allowed: false,
-          decision: "veto",
-          vetoReasons: [reason],
-          checks: [
-            { name: "dailyLoss", passed: ledger.dailyRealizedLoss < dailyLossLimit, detail: reason },
-            { name: "maxDrawdown", passed: ledgerDrawdownPercent(ledger) < policy.maxDrawdownPercent, detail: reason }
-          ],
-          neden: `Veto: ${reason}`
-        };
-        await persistPipeline({
-          generatedAt: time,
-          execution: "paper",
-          liveExecution: "locked",
-          mode: state.mode,
-          regime: lastRegime.regime || "neutral",
-          screenedCount: 0,
-          scanReason,
-          candidates: [],
-          conviction: isConvictionEnabled(policy)
-            ? publicConvictionSummary({
-              enabled: true,
-              passed: false,
-              passedFilters: 0,
-              minConvictionScore: policy.minConvictionScore,
-              maxConcurrentPositions: policy.maxConcurrentPositions,
-              openPositions: ledger.positions.length,
-              selectedSymbol: null,
-              checks: [],
-              rejectedReasons: [reason],
-              verdict: reason
-            }, { policy, openPositions: ledger.positions.length })
-            : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length }),
-          topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: reason, regime: lastRegime.regime || "neutral" },
-          riskGate: haltGate,
-          dataSource,
-          dataSourceLabel: dataSourceLabel(dataSource),
-          sessionPhase: phaseInfo.phase,
-          sessionPhaseLabel: phaseInfo.phaseLabel
-        });
-        await log({
-          time, mode: state.mode, symbol: null, action: "hold", reason,
-          price: null, quantity: 0,
-          checks: [
-            { name: "dailyLoss", passed: ledger.dailyRealizedLoss < dailyLossLimit },
-            { name: "maxDrawdown", passed: ledgerDrawdownPercent(ledger) < policy.maxDrawdownPercent }
-          ],
-          dataAgeMs,
-          dataSource,
-          sessionPhase: phaseInfo.phase,
-          riskGate: haltGate
-        });
-        state.lastCycleAt = time;
-        await persist();
-        return statusSync();
-      }
-
-      resolveActiveMode(state.mode);
-      const symbols = markedQuotes.map(quote => quote.symbol);
+      lastFallbackReason = atlasFallbackReason(atlasQuotes, live.dataSource);
+      const dataAgeMs = Number.isFinite(live.quotes?.ageMs) ? live.quotes.ageMs : null;
+      const markedSymbols = uniqueUsSymbols([
+        ...usdQuotes(live.quotes).map(quote => quote.symbol),
+        ...liveSymbols
+      ]);
       const archive = await reader("atlas-chart-history.json", []);
-      const chartBars = loadChartBars(archive, symbols, now, { extendedHours });
-      const bars = mergeBars(mergeBars(chartBars, sessionBarsFromYahoo), quotesToSampleBars(state.samples));
-      const dailyBars = await loadDailyHistories(symbols);
+      const dailyBars = await loadDailyHistories(markedSymbols);
       if (now - lastRegime.at > 60_000) {
         try {
           lastRegime = { ...classifyMarketRegime({ benchmarkBars: { SPY: dailyBars.SPY, QQQ: dailyBars.QQQ }, fallbackBars: dailyBars }), at: now };
@@ -583,104 +786,40 @@ export function createBotService({
           lastRegime = { regime: lastRegime.regime || "neutral", at: now };
         }
       }
-      const pipeline = runSignalPipeline({
-        mode: state.mode,
-        quotes,
-        sessionBars: bars,
-        dailyBars,
-        positions: ledger.positions,
-        policy,
-        clock,
-        dataFresh,
-        regime: lastRegime.regime,
-        dataSource,
-        funnel
-      });
-      lastRegime = { regime: pipeline.regime || lastRegime.regime || "neutral", at: lastRegime.at || now };
-      const decisions = pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
-      let lastGate = null;
 
-      for (const raw of decisions) {
-        const decision = raw.action ? { ...raw } : signalToDecision(pipeline.topSignal);
-        if (isConvictionEnabled(policy) && decision.action === "buy" && isEquityConvictionMode(state.mode) && Number.isFinite(pipeline.topSignal?.score)) {
-          decision.score = pipeline.topSignal.score;
-          if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
-        }
-        if (decision.action === "buy") {
-          decision.metrics = { ...(pipeline.topSignal?.metrics || {}), ...(decision.metrics || {}) };
-          decision.price = Number.isFinite(decision.price) ? decision.price : pipeline.topSignal?.entryPrice;
-          decision.dataFresh = dataFresh;
-        }
-        const verdict = runRiskGate({ decision, ledger, policy, quotes, clock, regime: pipeline.regime });
-        lastGate = verdict;
-        if (decision.action === "hold" || !verdict.allowed) {
+      const shared = {
+        now, time, atlasQuotes, phaseInfo, clock, clockNow, session,
+        quotes: live.quotes,
+        dataSource: live.dataSource,
+        dataFresh: live.dataFresh,
+        sessionBarsFromYahoo: live.sessionBarsFromYahoo,
+        dataAgeMs,
+        archive,
+        dailyBars
+      };
+
+      for (const sleeve of targets) {
+        try {
+          await cycleSleeve(sleeve, { ...shared, funnel: funnels[sleeve.id] });
+        } catch (error) {
+          sleeve.lastReason = String(error?.message || "Bot döngü hatası").slice(0, 150);
           await log({
-            time, mode: state.mode, symbol: decision.symbol, action: !verdict.allowed && decision.action === "buy" ? "buy" : (decision.action === "hold" || !verdict.allowed ? "hold" : decision.action),
-            reason: verdict.allowed ? (decision.reason || "Bekle") : (verdict.vetoReasons[0] || decision.reason || "Risk kapısı veto etti"),
-            price: verdict.price, quantity: 0, checks: verdict.checks, dataAgeMs,
-            dataSource, sessionPhase: phaseInfo.phase,
-            regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
-            conviction: pipeline.conviction
-          });
-          if (!verdict.allowed && decision.action === "buy") state.lastReason = verdict.vetoReasons[0] || "Risk kapısı veto etti";
-          else state.lastReason = decision.reason || "Bekle";
-          continue;
+            time, mode: sleeve.mode, symbol: null, action: "hold",
+            reason: sleeve.lastReason, price: null, quantity: 0,
+            checks: [{ name: "cycle", passed: false }], dataAgeMs: null
+          }, sleeve);
         }
-        const executed = await executor.execute({
-          ledger,
-          order: {
-            side: decision.action,
-            symbol: decision.symbol,
-            quantity: verdict.quantity,
-            price: verdict.price,
-            stop: decision.stop ?? verdict.stop,
-            target: decision.target,
-            reason: decision.reason,
-            time
-          }
-        });
-        ledger = executed.ledger;
-        state.lastReason = decision.reason;
-        await log({
-          time, mode: state.mode, symbol: decision.symbol, action: decision.action,
-          reason: decision.reason, price: verdict.price, quantity: verdict.quantity,
-          checks: verdict.checks, dataAgeMs,
-          dataSource, sessionPhase: phaseInfo.phase,
-          regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
-          conviction: pipeline.conviction
-        });
       }
-
-      await persistPipeline({
-        ...pipeline,
-        conviction: publicConvictionSummary(pipeline.conviction, { policy, openPositions: ledger.positions.length }),
-        riskGate: lastGate,
-        topSignal: pipeline.topSignal,
-        dataSource,
-        dataSourceLabel: dataSourceLabel(dataSource),
-        sessionPhase: phaseInfo.phase,
-        sessionPhaseLabel: phaseInfo.phaseLabel,
-        dataFresh,
-        atlasAgeMs: Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null,
-        fallbackReason: lastFallbackReason,
-        broadUniverseCount: funnel.broadUniverseCount || pipeline.broadUniverseCount || 0,
-        shortlistCount: funnel.shortlistCount || pipeline.shortlistCount || 0,
-        portfolioPriorityCount: funnel.portfolioPriorityCount || pipeline.portfolioPriorityCount || 0,
-        funnelSummary: funnel.funnelSummary || pipeline.funnelSummary || null,
-        filteredPriority: funnel.filteredPriority || []
-      });
-
-      state.lastSnapshotAt = capturedAt;
-      state.lastCycleAt = time;
       await persist();
       return statusSync();
     } catch (error) {
-      state.lastReason = String(error?.message || "Bot döngü hatası").slice(0, 150);
+      const sleeve = activeSleeve();
+      sleeve.lastReason = String(error?.message || "Bot döngü hatası").slice(0, 150);
       await log({
-        time, mode: state.mode, symbol: null, action: "hold",
-        reason: state.lastReason, price: null, quantity: 0,
+        time, mode: sleeve.mode, symbol: null, action: "hold",
+        reason: sleeve.lastReason, price: null, quantity: 0,
         checks: [{ name: "cycle", passed: false }], dataAgeMs: null
-      });
+      }, sleeve);
       await persist();
       return statusSync();
     } finally {
@@ -688,51 +827,60 @@ export function createBotService({
     }
   }
 
-  function statusSync() {
-    const mode = getStrategyMode(state.mode);
+  function pipelineView(sleeve, risk) {
+    const lastPipeline = sleeve.lastPipeline;
+    if (!lastPipeline) return null;
     return {
-      running: state.running,
-      mode: state.mode,
-      modeLabel: mode?.label || state.mode,
+      screenedCount: lastPipeline.screenedCount || 0,
+      broadUniverseCount: lastPipeline.broadUniverseCount || 0,
+      shortlistCount: lastPipeline.shortlistCount || 0,
+      portfolioPriorityCount: lastPipeline.portfolioPriorityCount || 0,
+      funnelSummary: lastPipeline.funnelSummary || null,
+      filteredPriority: lastPipeline.filteredPriority || [],
+      scanReason: lastPipeline.scanReason || null,
+      topSignal: lastPipeline.topSignal || null,
+      riskGate: lastPipeline.riskGate || null,
+      regime: lastPipeline.regime || lastRegime.regime || "neutral",
+      candidates: lastPipeline.candidates || [],
+      conviction: publicConvictionSummary(lastPipeline.conviction, { policy: risk, openPositions: sleeve.ledger.positions.length }),
+      generatedAt: lastPipeline.generatedAt || null,
+      dataSource: lastPipeline.dataSource || lastDataSource,
+      dataSourceLabel: lastPipeline.dataSourceLabel || dataSourceLabel(lastPipeline.dataSource || lastDataSource),
+      sessionPhase: lastPipeline.sessionPhase || lastSessionPhase,
+      sessionPhaseLabel: lastPipeline.sessionPhaseLabel || marketPhase(new Date(nowFn())).phaseLabel,
+      dataFresh: lastPipeline.dataFresh !== false,
+      atlasAgeMs: lastPipeline.atlasAgeMs ?? (Number.isFinite(lastAtlasQuotes?.ageMs) ? lastAtlasQuotes.ageMs : null),
+      fallbackReason: lastPipeline.fallbackReason || lastFallbackReason
+    };
+  }
+
+  function statusSync() {
+    const sleeve = activeSleeve();
+    const risk = sleevePolicy(policy, sleeve);
+    const mode = getStrategyMode(sleeve.mode);
+    const lastPipeline = sleeve.lastPipeline;
+    return {
+      running: sleeve.running,
+      mode: sleeve.mode,
+      modeLabel: mode?.label || sleeve.mode,
       modes: listStrategyModes(),
       priorityModes: listPriorityModes(),
-      pipeline: lastPipeline ? {
-        screenedCount: lastPipeline.screenedCount || 0,
-        broadUniverseCount: lastPipeline.broadUniverseCount || 0,
-        shortlistCount: lastPipeline.shortlistCount || 0,
-        portfolioPriorityCount: lastPipeline.portfolioPriorityCount || 0,
-        funnelSummary: lastPipeline.funnelSummary || null,
-        filteredPriority: lastPipeline.filteredPriority || [],
-        scanReason: lastPipeline.scanReason || null,
-        topSignal: lastPipeline.topSignal || null,
-        riskGate: lastPipeline.riskGate || null,
-        regime: lastPipeline.regime || lastRegime.regime || "neutral",
-        candidates: lastPipeline.candidates || [],
-        conviction: publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length }),
-        generatedAt: lastPipeline.generatedAt || null,
-        dataSource: lastPipeline.dataSource || lastDataSource,
-        dataSourceLabel: lastPipeline.dataSourceLabel || dataSourceLabel(lastPipeline.dataSource || lastDataSource),
-        sessionPhase: lastPipeline.sessionPhase || lastSessionPhase,
-        sessionPhaseLabel: lastPipeline.sessionPhaseLabel || marketPhase(new Date(nowFn())).phaseLabel,
-        dataFresh: lastPipeline.dataFresh !== false,
-        atlasAgeMs: lastPipeline.atlasAgeMs ?? (Number.isFinite(lastAtlasQuotes?.ageMs) ? lastAtlasQuotes.ageMs : null),
-        fallbackReason: lastPipeline.fallbackReason || lastFallbackReason
-      } : null,
-      conviction: isConvictionEnabled(policy)
+      pipeline: pipelineView(sleeve, risk),
+      conviction: isConvictionEnabled(risk)
         ? (lastPipeline?.conviction
-          ? publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length })
-          : publicConvictionSummary(null, { policy, openPositions: ledger.positions.length }))
-        : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length }),
+          ? publicConvictionSummary(lastPipeline.conviction, { policy: risk, openPositions: sleeve.ledger.positions.length })
+          : publicConvictionSummary(null, { policy: risk, openPositions: sleeve.ledger.positions.length }))
+        : bypassedConvictionSummary({ policy: risk, openPositions: sleeve.ledger.positions.length }),
       killSwitch: policy.killSwitch,
-      lastReason: state.lastReason,
-      lastCycleAt: state.lastCycleAt,
-      startedAt: state.startedAt,
+      lastReason: sleeve.lastReason,
+      lastCycleAt: sleeve.lastCycleAt,
+      startedAt: sleeve.startedAt,
       execution: "paper",
       liveExecution: "locked",
       liveLocked: true,
       badge: "CANLI · kilitli",
       executor: describeExecutors(),
-      policy: publicRiskPolicy(policy),
+      policy: publicRiskPolicy(risk),
       regime: lastRegime.regime || "neutral",
       dataSource: lastPipeline?.dataSource || lastDataSource,
       dataSourceLabel: lastPipeline?.dataSourceLabel || dataSourceLabel(lastPipeline?.dataSource || lastDataSource),
@@ -741,75 +889,201 @@ export function createBotService({
       fallbackReason: lastFallbackReason,
       sessionPhase: lastPipeline?.sessionPhase || lastSessionPhase || marketPhase(new Date(nowFn())).phase,
       sessionPhaseLabel: lastPipeline?.sessionPhaseLabel || marketPhase(new Date(nowFn())).phaseLabel,
-      extendedHoursEnabled: isExtendedHoursEnabled(policy),
-      ledger: publicLedger(ledger, policy),
-      qualification: evaluatePaperQualification({ ledger, policy, thresholds: qualificationThresholds })
+      extendedHoursEnabled: isExtendedHoursEnabled(risk),
+      ledger: publicLedger(sleeve.ledger, risk),
+      qualification: evaluatePaperQualification({ ledger: sleeve.ledger, policy: risk, thresholds: qualificationThresholds }),
+      sleeves: sleeves.map(item => publicSleeve(item, policy)),
+      activeSleeveId,
+      combined: combinedSleeveTotals(sleeves, policy)
     };
   }
 
   const timer = enabledTimer ? setInterval(() => { cycle().catch(() => {}); }, intervalMs) : null;
   timer?.unref();
 
+  async function startSleeve(id) {
+    const sleeve = resolveSleeve(id);
+    resolveExecutor(executorId);
+    sleeve.running = true;
+    sleeve.startedAt = new Date(nowFn()).toISOString();
+    sleeve.lastReason = "Bot çalışıyor";
+    await persist();
+    await cycle({ force: true, sleeveId: sleeve.id });
+    return statusSync();
+  }
+
+  async function stopSleeve(id) {
+    const sleeve = resolveSleeve(id);
+    sleeve.running = false;
+    sleeve.lastReason = "Bot durdu";
+    await persist();
+    return statusSync();
+  }
+
+  async function resetSleevePaper(id) {
+    const sleeve = resolveSleeve(id);
+    const risk = sleevePolicy(policy, sleeve);
+    sleeve.ledger = createPaperLedger(risk);
+    const time = new Date(nowFn()).toISOString();
+    sleeve.lastReason = "Paper defteri mevcut sermaye ile sıfırlandı";
+    await log({
+      time,
+      mode: sleeve.mode,
+      symbol: null,
+      action: "hold",
+      reason: "Paper defteri mevcut sermaye ile sıfırlandı",
+      price: null,
+      quantity: 0,
+      checks: [{ name: "paperReset", passed: true }]
+    }, sleeve);
+    await persist();
+    return statusSync();
+  }
+
   return {
     ready: () => ready,
     cycle,
-    async runCycle() {
+    async runCycle(body = {}) {
       await ready;
-      const status = await cycle({ force: true });
+      const status = await cycle({ force: true, sleeveId: body.sleeveId });
+      const sleeve = resolveSleeve(body.sleeveId);
       return {
         ...status,
-        pipeline: lastPipeline,
-        trace: lastPipeline,
+        pipeline: sleeve.lastPipeline,
+        trace: sleeve.lastPipeline,
         execution: "paper",
         liveExecution: "locked"
       };
     },
     async status() { await ready; return statusSync(); },
-    async getPolicy() { await ready; return publicRiskPolicy(policy); },
+    async listSleeves() {
+      await ready;
+      return {
+        execution: "paper",
+        liveExecution: "locked",
+        liveLocked: true,
+        activeSleeveId,
+        sleeves: sleeves.map(item => publicSleeve(item, policy)),
+        combined: combinedSleeveTotals(sleeves, policy)
+      };
+    },
+    async getPolicy() { await ready; return publicRiskPolicy(sleevePolicy(policy, activeSleeve())); },
     async putPolicy(body = {}) {
       await ready;
-      const next = normalizeRiskPolicy(body, { partial: true, current: policy });
+      const sleeve = resolveSleeve(body.sleeveId);
+      const current = sleevePolicy(policy, sleeve);
+      const next = normalizeRiskPolicy(body, { partial: true, current });
       if (policy.killSwitch && next.killSwitch === false && body.killSwitch !== false) next.killSwitch = true;
-      if (next.capital !== ledger.capital) {
-        ledger = applyCapitalDelta(ledger, next.capital);
+      if (next.capital !== sleeve.ledger.capital) {
+        const updated = applySleeveCapital(sleeve, next.capital, policy);
+        sleeve.ledger = updated.ledger;
+        sleeve.capital = updated.capital;
+      } else {
+        sleeve.capital = next.capital;
       }
-      policy = next;
+      sleeve.maxOrderValue = Math.min(next.maxOrderValue, sleeve.capital);
+      policy = { ...next, capital: sleeve.id === activeSleeveId ? sleeve.capital : policy.capital, maxOrderValue: sleeve.id === activeSleeveId ? sleeve.maxOrderValue : policy.maxOrderValue };
+      if (sleeve.id === activeSleeveId) syncPolicyFromSleeve(sleeve);
       await persist();
-      return publicRiskPolicy(policy);
+      return publicRiskPolicy(sleevePolicy(policy, activeSleeve()));
     },
-    async setMode(id) {
+    async setMode(id, sleeveId) {
       await ready;
+      const sleeve = resolveSleeve(sleeveId);
       const mode = resolveActiveMode(id);
-      state.mode = mode.id;
+      sleeve.mode = mode.id;
       await persist();
       return statusSync();
     },
-    async start() {
+    async selectSleeve(id) {
       await ready;
-      resolveExecutor(state.executor);
-      state.running = true;
-      state.startedAt = new Date(nowFn()).toISOString();
-      state.lastReason = "Bot çalışıyor";
+      const sleeve = getSleeve(id);
+      activeSleeveId = sleeve.id;
+      syncPolicyFromSleeve(sleeve);
       await persist();
-      await cycle({ force: true });
       return statusSync();
     },
-    async stop() {
+    async createSleeve(body = {}) {
       await ready;
-      state.running = false;
-      state.lastReason = "Bot durdu";
+      if (sleeves.length >= MAX_SLEEVES) throw new Error(`En fazla ${MAX_SLEEVES} paralel kova çalıştırılabilir`);
+      const mode = resolveActiveMode(body.mode || "day");
+      const capital = Number(body.capital);
+      if (!Number.isFinite(capital) || capital <= 0) throw new Error("Kova sermayesi pozitif olmalıdır");
+      const id = nextSleeveId(sleeves);
+      const name = String(body.name || defaultSleeveName(sleeveIndex(id) || sleeves.length + 1)).slice(0, 40);
+      const maxOrderValue = Number.isFinite(Number(body.maxOrderValue)) && Number(body.maxOrderValue) > 0
+        ? Math.min(Number(body.maxOrderValue), capital)
+        : defaultMaxOrderValue(capital, policy.maxOrderValue);
+      const sleeve = createSleeve({
+        id,
+        name,
+        mode: mode.id,
+        capital,
+        maxOrderValue,
+        ledger: createPaperLedger({ ...policy, capital, maxOrderValue })
+      }, policy);
+      sleeves.push(sleeve);
       await persist();
       return statusSync();
     },
+    async updateSleeve(id, body = {}) {
+      await ready;
+      const sleeve = getSleeve(id);
+      if (typeof body.name === "string" && body.name.trim()) sleeve.name = body.name.trim().slice(0, 40);
+      if (body.mode) sleeve.mode = resolveActiveMode(body.mode).id;
+      if (body.capital !== undefined) {
+        const updated = applySleeveCapital(sleeve, body.capital, policy);
+        sleeve.ledger = updated.ledger;
+        sleeve.capital = updated.capital;
+        sleeve.maxOrderValue = updated.maxOrderValue;
+      }
+      if (body.maxOrderValue !== undefined) {
+        const next = Number(body.maxOrderValue);
+        if (!Number.isFinite(next) || next <= 0) throw new Error("Emir üst sınırı pozitif olmalıdır");
+        if (next > sleeve.capital) throw new Error("Emir üst sınırı sermayeden büyük olamaz");
+        sleeve.maxOrderValue = next;
+      }
+      if (sleeve.id === activeSleeveId) syncPolicyFromSleeve(sleeve);
+      await persist();
+      return statusSync();
+    },
+    async deleteSleeve(id) {
+      await ready;
+      if (sleeves.length <= 1) throw new Error("Son kova silinemez");
+      const sleeve = getSleeve(id);
+      if (sleeve.running) throw new Error("Çalışan kova silinemez · önce durdurun");
+      sleeves = sleeves.filter(item => item.id !== id);
+      if (activeSleeveId === id) activeSleeveId = sleeves[0].id;
+      syncPolicyFromSleeve();
+      await persist();
+      return statusSync();
+    },
+    async start(body = {}) {
+      await ready;
+      return startSleeve(body.sleeveId);
+    },
+    async stop(body = {}) {
+      await ready;
+      return stopSleeve(body.sleeveId);
+    },
+    async startSleeveById(id) { await ready; return startSleeve(id); },
+    async stopSleeveById(id) { await ready; return stopSleeve(id); },
     async setKillSwitch({ enabled, closePositions = false } = {}) {
       await ready;
       if (typeof enabled !== "boolean") throw new Error("Kill Switch yalnızca açık veya kapalı olabilir");
       policy = { ...policy, killSwitch: enabled };
+      if (enabled) {
+        for (const sleeve of sleeves) {
+          sleeve.running = false;
+          sleeve.lastReason = "Kill Switch açık · yeni giriş yok";
+        }
+      }
       if (enabled && closePositions) {
         const atlasQuotes = await loadQuotes();
+        const allSymbols = uniqueUsSymbols(sleeves.flatMap(sleeve => sleeve.ledger.positions.map(position => position.symbol)));
         let quotes = atlasQuotes;
         if (!atlasQuotesFresh(atlasQuotes)) {
-          const yahoo = await loadExtendedHoursMarket(uniqueUsSymbols(ledger.positions.map(position => position.symbol)), {
+          const yahoo = await loadExtendedHoursMarket(allSymbols, {
             now: nowFn(),
             ...(typeof loadIntraday === "function" ? { loadIntraday } : {})
           });
@@ -818,68 +1092,63 @@ export function createBotService({
           }
         }
         const time = new Date(nowFn()).toISOString();
-        for (const position of [...ledger.positions]) {
-          const quote = usdQuotes(quotes).find(item => item.symbol === position.symbol);
-          const price = quote?.price || position.lastPrice;
-          if (!(price > 0)) continue;
-          ledger = closeLedgerPosition(ledger, position.symbol, price, "Kill Switch · paper pozisyon kapatıldı", time);
-          await log({
-            time, mode: state.mode, symbol: position.symbol, action: "sell",
-            reason: "Kill Switch · açık paper pozisyon kapatıldı",
-            price, quantity: position.quantity,
-            checks: [{ name: "killSwitch", passed: false }],
-            dataAgeMs: quotes?.ageMs ?? null
-          });
+        for (const sleeve of sleeves) {
+          for (const position of [...sleeve.ledger.positions]) {
+            const quote = usdQuotes(quotes).find(item => item.symbol === position.symbol);
+            const price = quote?.price || position.lastPrice;
+            if (!(price > 0)) continue;
+            sleeve.ledger = closeLedgerPosition(sleeve.ledger, position.symbol, price, "Kill Switch · paper pozisyon kapatıldı", time);
+            await log({
+              time, mode: sleeve.mode, symbol: position.symbol, action: "sell",
+              reason: "Kill Switch · açık paper pozisyon kapatıldı",
+              price, quantity: position.quantity,
+              checks: [{ name: "killSwitch", passed: false }],
+              dataAgeMs: quotes?.ageMs ?? null
+            }, sleeve);
+          }
         }
       }
       await persist();
-      return { killSwitch: policy.killSwitch, closedPositions: Boolean(enabled && closePositions), ledger: publicLedger(ledger, policy) };
+      const sleeve = activeSleeve();
+      return { killSwitch: policy.killSwitch, closedPositions: Boolean(enabled && closePositions), ledger: publicLedger(sleeve.ledger, sleevePolicy(policy, sleeve)) };
     },
-    async decisions(limit = 100) {
+    async decisions(limit = 100, sleeveId) {
       await ready;
-      return { execution: "paper", decisions: await readDecisions({ directory, limit }) };
+      return { execution: "paper", decisions: await readDecisions({ directory, limit, sleeveId: sleeveId || activeSleeveId }) };
     },
     async postmortem() {
       await ready;
       const quotes = await loadQuotes();
       return buildPostmortem({ quotes, directory, reader, writer });
     },
-    async getLedger() {
+    async getLedger(sleeveId) {
       await ready;
-      return publicLedger(ledger, policy);
+      const sleeve = resolveSleeve(sleeveId);
+      return publicLedger(sleeve.ledger, sleevePolicy(policy, sleeve));
     },
-    async resetPaper() {
+    async resetPaper(body = {}) {
       await ready;
-      ledger = createPaperLedger(policy);
-      const time = new Date(nowFn()).toISOString();
-      state.lastReason = "Paper defteri mevcut sermaye ile sıfırlandı";
-      await log({
-        time,
-        mode: state.mode,
-        symbol: null,
-        action: "hold",
-        reason: "Paper defteri mevcut sermaye ile sıfırlandı",
-        price: null,
-        quantity: 0,
-        checks: [{ name: "paperReset", passed: true }]
-      });
-      await persist();
-      return statusSync();
+      return resetSleevePaper(body.sleeveId);
+    },
+    async resetSleevePaperById(id) {
+      await ready;
+      return resetSleevePaper(id);
     },
     async backtest({ mode, symbol } = {}) {
       await ready;
-      const requestedMode = mode || state.mode || "swing";
+      const sleeve = activeSleeve();
+      const requestedMode = mode || sleeve.mode || "swing";
       resolveActiveMode(requestedMode);
       const requestedSymbol = String(symbol || "SPY").trim().toUpperCase();
       const dailyBars = await loadDailyHistories(backtestUniverse(requestedSymbol));
-      const liveLedgerBefore = JSON.stringify(ledger);
+      const liveLedgerBefore = JSON.stringify(sleeves.map(item => item.ledger));
       const result = await runPaperBacktest({
         mode: requestedMode,
         symbol: requestedSymbol,
         dailyBars,
-        policy
+        policy: sleevePolicy(policy, sleeve)
       });
-      if (JSON.stringify(ledger) !== liveLedgerBefore) {
+      if (JSON.stringify(sleeves.map(item => item.ledger)) !== liveLedgerBefore) {
         throw new Error("Paper backtest canlı defteri değiştirmemelidir");
       }
       await writer(PAPER_BACKTEST_FILE, result);
@@ -887,12 +1156,14 @@ export function createBotService({
     },
     async qualification() {
       await ready;
-      return evaluatePaperQualification({ ledger, policy, thresholds: qualificationThresholds });
+      const sleeve = activeSleeve();
+      return evaluatePaperQualification({ ledger: sleeve.ledger, policy: sleevePolicy(policy, sleeve), thresholds: qualificationThresholds });
     },
     async setQualificationThresholds(body = {}) {
       await ready;
       qualificationThresholds = { ...qualificationThresholds, ...body };
-      const report = evaluatePaperQualification({ ledger, policy, thresholds: qualificationThresholds });
+      const sleeve = activeSleeve();
+      const report = evaluatePaperQualification({ ledger: sleeve.ledger, policy: sleevePolicy(policy, sleeve), thresholds: qualificationThresholds });
       qualificationThresholds = report.thresholds;
       await persist();
       return report;
@@ -900,7 +1171,7 @@ export function createBotService({
     async selectExecutor(id) {
       await ready;
       resolveExecutor(id);
-      state.executor = "paper";
+      executorId = "paper";
       await persist();
       return describeExecutors();
     },

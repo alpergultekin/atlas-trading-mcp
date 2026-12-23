@@ -4,7 +4,7 @@ import { breakoutMode } from "./breakout.mjs";
 import { momentumMode } from "./momentum.mjs";
 import { swingMode } from "./swing.mjs";
 import { sectorMode } from "./sector.mjs";
-import { trendFollowingMode } from "./coming-soon.mjs";
+import { trendFollowingMode } from "./trend-following.mjs";
 
 const MODES = [dayMode, breakoutMode, momentumMode, swingMode, trendFollowingMode, sectorMode].map(assertStrategyMode);
 

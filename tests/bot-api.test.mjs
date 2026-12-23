@@ -155,6 +155,26 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal(status.liveLocked, true);
     assert.equal(status.execution, "paper");
     assert.equal(status.modes.length, 6);
+    assert.equal(status.activeSleeveId, "sleeve-1");
+    assert.equal(Array.isArray(status.sleeves), true);
+    assert.equal(status.sleeves.length >= 1, true);
+    assert.equal(typeof status.combined.totalEquity, "number");
+    const sleeves = await (await fetch(`${url}/api/bot/sleeves`)).json();
+    assert.equal(sleeves.liveLocked, true);
+    const created = await fetch(`${url}/api/bot/sleeves`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "Trend kovası", mode: "trend_following", capital: 7000, maxOrderValue: 7000 })
+    });
+    assert.equal(created.status, 200);
+    const createdBody = await created.json();
+    assert.equal(createdBody.sleeves.length, 2);
+    const patchWithoutOrigin = await fetch(`${url}/api/bot/sleeves/sleeve-2`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Trend" })
+    });
+    assert.equal(patchWithoutOrigin.status, 403);
     const mode = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "breakout" }) });
     assert.equal(mode.status, 200);
     const sector = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "sector" }) });
@@ -162,8 +182,9 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal((await sector.json()).mode, "sector");
     const swing = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "swing" }) });
     assert.equal(swing.status, 200);
-    const soon = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "trend_following" }) });
-    assert.equal(soon.status, 400);
+    const trend = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "trend_following" }) });
+    assert.equal(trend.status, 200);
+    assert.equal((await trend.json()).mode, "trend_following");
     const cycleWithoutOrigin = await fetch(`${url}/api/bot/cycle`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     assert.equal(cycleWithoutOrigin.status, 403);
     const cycle = await fetch(`${url}/api/bot/cycle`, { method: "POST", headers, body: "{}" });
