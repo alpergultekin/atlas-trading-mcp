@@ -37,7 +37,7 @@ function headers(response, contentType = "application/json; charset=utf-8") {
 function isAllowedLocalApiRequest(request) {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   if (!hosts.includes(request.headers.host)) return false;
-  if ((request.method === "POST" || request.method === "PUT") && request.headers.origin !== `http://${request.headers.host}`) return false;
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.headers.origin !== `http://${request.headers.host}`) return false;
   return true;
 }
 

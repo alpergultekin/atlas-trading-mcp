@@ -112,8 +112,16 @@ test("mode-specific broad screens pick different US shortlists with Turkish reas
   const momentum = screenBroadUniverse({ mode: "momentum", histories });
   const sector = screenBroadUniverse({ mode: "sector", histories });
   const day = screenBroadUniverse({ mode: "day", histories });
+  const trendHistories = historiesFor(symbols, symbol => {
+    if (["NVDA", "AVGO", "AMD", "MSFT"].includes(symbol)) {
+      return barsFromCloses(trend(40, 220, 0.32), { range: 0.4, volume: (index, total) => index === total - 1 ? 2_400_000 : 1_200_000 });
+    }
+    if (["AAPL", "MSFT", "COST", "HD", "JPM"].includes(symbol)) return swingLeader();
+    return laggard();
+  });
+  const trendFollowing = screenBroadUniverse({ mode: "trend_following", histories: trendHistories });
 
-  for (const report of [swing, breakout, momentum, sector, day]) {
+  for (const report of [swing, breakout, momentum, sector, day, trendFollowing]) {
     assert.ok(report.shortlistCount >= 12 && report.shortlistCount <= 15, report.mode);
     assert.equal(report.candidates.every(item => isUsSymbol(item.symbol)), true);
     assert.equal(report.candidates.some(item => /THYAO|GARAN|\.IS/.test(item.symbol)), false);
@@ -126,6 +134,9 @@ test("mode-specific broad screens pick different US shortlists with Turkish reas
   assert.notDeepEqual(swing.shortlist, momentum.shortlist);
   assert.notDeepEqual(breakout.shortlist, sector.shortlist);
   assert.notDeepEqual(day.shortlist, swing.shortlist);
+  assert.notDeepEqual(trendFollowing.shortlist, momentum.shortlist);
+  assert.ok(trendFollowing.candidates.some(item => ["NVDA", "AVGO", "AMD", "MSFT"].includes(item.symbol)));
+  assert.match(trendFollowing.candidates[0].reasons.join(" "), /EMA|SMA|trend|zirve|hacim|RVOL/i);
   assert.ok(momentum.candidates.some(item => ["PLTR", "COIN", "MSTR", "SMCI", "HOOD"].includes(item.symbol)));
   assert.ok(sector.candidates.some(item => item.symbol === "XLK" || item.symbol === "SMH"));
 });

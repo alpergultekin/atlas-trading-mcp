@@ -7,16 +7,17 @@ const MODE_LABELS = {
   breakout: "Breakout",
   momentum: "Momentum",
   swing: "Swing",
-  trend_following: "Trend",
+  trend_following: "Trend takibi",
   sector: "Endeks / ETF"
 };
-const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector"]);
+const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector", "trend_following"]);
 const MODE_DESCRIPTIONS = Object.freeze({
   swing: "Çok günlük (1d) trend ve geri çekilme fırsatlarını takip eder; birkaç gün–hafta tutmaya uygundur.",
   breakout: "Fiyat sıkışması sonrası 20/50 günlük zirveyi yüksek hacimle kıran hisseleri arar.",
   sector: "SPY, QQQ, SMH gibi geniş piyasa ve sektör ETF'lerinde görece güçlü olanı seçer.",
   day: "5 dakikalık mumlarda açılış kırılımı (ORB) ve gün içi ortalama dönüş fırsatlarını tarar.",
-  momentum: "5 dakikalık güçlü fiyat ivmesi ve hacim artışıyla kısa vadeli hareketleri yakalar."
+  momentum: "5 dakikalık güçlü fiyat ivmesi ve hacim artışıyla kısa vadeli hareketleri yakalar.",
+  trend_following: "Çok haftalık EMA50/EMA200 trendini ve 20 günlük kırılımı izler; kazananları daha uzun tutar."
 });
 const CONVICTION_OFF_NOTE = "Conviction kapalı — modlar kendi orijinal kurallarıyla bağımsız çalışıyor.";
 const CONVICTION_INPUT_IDS = [
@@ -85,7 +86,10 @@ const state = {
   fallbackReason: null,
   health: null,
   toastTimer: 0,
-  lastFocus: null
+  lastFocus: null,
+  sleeves: [],
+  activeSleeveId: "sleeve-1",
+  combined: null
 };
 
 function emptyLedger() {
@@ -143,6 +147,18 @@ function jsonPut(body) {
   return { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) };
 }
 
+function jsonPatch(body) {
+  return { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) };
+}
+
+function jsonDelete() {
+  return { method: "DELETE", headers: { "Content-Type": "application/json" } };
+}
+
+function selectedSleeve() {
+  return (state.sleeves || []).find(item => item.id === state.activeSleeveId) || state.sleeves[0] || null;
+}
+
 function numberOr(value, fallback) {
   if (value === undefined || value === null || value === "") return fallback;
   return Number(value);
@@ -194,7 +210,8 @@ function readPolicyForm() {
     nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
     convictionEnabled: $("#risk-conviction-enabled") ? Boolean($("#risk-conviction-enabled").checked) : state.policy.convictionEnabled !== false,
     extendedHoursEnabled: $("#risk-extended-hours") ? Boolean($("#risk-extended-hours").checked) : state.policy.extendedHoursEnabled !== false,
-    mode
+    mode,
+    sleeveId: state.activeSleeveId
   };
   normalizeRiskSettings(policy);
   for (const [key, min, max] of [
@@ -337,6 +354,35 @@ function actionLabel(action) {
   return "Bekle";
 }
 
+function renderSleeves() {
+  const pills = $("#sleeve-pills");
+  if (!pills) return;
+  const sleeves = state.sleeves || [];
+  pills.innerHTML = sleeves.map(sleeve => {
+    const active = sleeve.id === state.activeSleeveId ? " active" : "";
+    const running = sleeve.running ? " running" : "";
+    return `<button type="button" class="sleeve-pill${active}" data-sleeve-id="${escapeHtml(sleeve.id)}">
+      <span class="sleeve-pill-top"><span class="sleeve-dot${running}" aria-hidden="true"></span>${escapeHtml(sleeve.name || sleeve.id)}</span>
+      <span class="sleeve-pill-meta">${escapeHtml(MODE_LABELS[sleeve.mode] || sleeve.modeLabel || sleeve.mode)} · ${money(sleeve.equity)} / ${money(sleeve.capital)}</span>
+    </button>`;
+  }).join("");
+  const combined = $("#sleeve-combined");
+  if (combined) {
+    const show = sleeves.length >= 2 && state.combined;
+    combined.hidden = !show;
+    combined.textContent = show
+      ? `Birleşik özsermaye ${money(state.combined.totalEquity)} · ${state.combined.runningCount} kova çalışıyor`
+      : "";
+  }
+  const add = $("#sleeve-add");
+  if (add) add.disabled = sleeves.length >= 4;
+  const sleeve = selectedSleeve();
+  if ($("#sleeve-name") && sleeve) $("#sleeve-name").value = sleeve.name || "";
+  if ($("#sleeve-capital") && sleeve) $("#sleeve-capital").value = sleeve.capital;
+  if ($("#sleeve-order") && sleeve) $("#sleeve-order").value = sleeve.maxOrderValue;
+  if ($("#sleeve-delete")) $("#sleeve-delete").hidden = sleeves.length <= 1;
+}
+
 function renderStatus() {
   $("#status-connection").textContent = state.connection;
   $("#status-mode").textContent = MODE_LABELS[state.policy.mode] || "Gün İçi";
@@ -389,6 +435,11 @@ function renderBotState() {
   }
   if (state.connection === "Kapalı" || state.connection === "Eski veri") {
     banner.textContent = atlasFallbackBanner();
+    return;
+  }
+  const runningCount = state.combined?.runningCount || (state.botRunning ? 1 : 0);
+  if (runningCount >= 2) {
+    banner.textContent = `${runningCount} kova paralel çalışıyor. Seçili kova kendi bakiyesi ve modu içinde paper karar verir.`;
     return;
   }
   if (state.botRunning) {
@@ -575,6 +626,7 @@ function renderSettings() {
 }
 
 function renderAll() {
+  renderSleeves();
   renderStatus();
   renderBotState();
   renderStartGuide();
@@ -594,7 +646,10 @@ function getPublicState() {
     snapshot: state.snapshot,
     connection: state.connection,
     botRunning: state.botRunning,
-    killSwitch: state.killSwitch
+    killSwitch: state.killSwitch,
+    sleeves: state.sleeves,
+    activeSleeveId: state.activeSleeveId,
+    combined: state.combined
   };
 }
 
@@ -656,6 +711,14 @@ async function refresh() {
     state.botRunning = Boolean(botStatus.data.running ?? botStatus.data.enabled);
     if (botStatus.data.mode) state.policy.mode = botStatus.data.mode;
     if (typeof botStatus.data.killSwitch === "boolean") state.killSwitch = botStatus.data.killSwitch;
+    state.sleeves = Array.isArray(botStatus.data.sleeves) ? botStatus.data.sleeves : state.sleeves;
+    state.activeSleeveId = botStatus.data.activeSleeveId || state.activeSleeveId;
+    state.combined = botStatus.data.combined || state.combined;
+    if (botStatus.data.policy) {
+      state.policy = { ...state.policy, ...botStatus.data.policy, mode: botStatus.data.mode || state.policy.mode };
+      if ($("#risk-capital") && document.activeElement !== $("#risk-capital")) $("#risk-capital").value = state.policy.capital;
+      if ($("#risk-order") && document.activeElement !== $("#risk-order")) $("#risk-order").value = state.policy.maxOrderValue;
+    }
     state.pipeline = botStatus.data.pipeline || state.pipeline;
     state.conviction = botStatus.data.conviction || botStatus.data.pipeline?.conviction || state.conviction;
     state.dataSource = botStatus.data.dataSource || botStatus.data.pipeline?.dataSource || state.dataSource;
@@ -702,7 +765,7 @@ async function refresh() {
 async function startBot() {
   const policy = readPolicyForm();
   await savePolicy(policy);
-  const started = await firstAvailable(["/api/bot/start"], jsonPost({ mode: policy.mode }));
+  const started = await firstAvailable(["/api/bot/start"], jsonPost({ mode: policy.mode, sleeveId: state.activeSleeveId }));
   if (started.ok) {
     showToast("Bot başlatıldı.");
     await refresh();
@@ -723,7 +786,7 @@ async function startBot() {
 }
 
 async function stopBot() {
-  const stopped = await firstAvailable(["/api/bot/stop"], jsonPost({}));
+  const stopped = await firstAvailable(["/api/bot/stop"], jsonPost({ sleeveId: state.activeSleeveId }));
   if (stopped.ok) {
     showToast("Bot durduruldu.");
     await refresh();
@@ -848,13 +911,13 @@ document.querySelectorAll('input[name="mode"]').forEach(input => input.addEventL
   renderStatus();
   renderModeExplanation(input.value);
   if (state.botApi) {
-    await request("/api/bot/mode", jsonPost({ mode: input.value }));
+    await request("/api/bot/mode", jsonPost({ mode: input.value, sleeveId: state.activeSleeveId }));
   }
 }));
 
 $("#bot-cycle")?.addEventListener("click", async () => {
   try {
-    const result = await request("/api/bot/cycle", jsonPost({}));
+    const result = await request("/api/bot/cycle", jsonPost({ sleeveId: state.activeSleeveId }));
     if (!result.ok) throw new Error(result.data?.error || "Paper döngüsü çalışmadı.");
     state.pipeline = result.data?.pipeline || result.data?.trace || state.pipeline;
     state.conviction = result.data?.conviction || result.data?.pipeline?.conviction || state.conviction;
@@ -940,13 +1003,98 @@ $("#reset-paper")?.addEventListener("click", async () => {
   const confirmed = window.confirm("Açık paper pozisyonları ve işlem geçmişi temizlenip bakiye mevcut sermaye ile sıfırlansın mı?");
   if (!confirmed) return;
   try {
-    const result = await request("/api/bot/reset-paper", jsonPost({}));
+    const result = await request("/api/bot/reset-paper", jsonPost({ sleeveId: state.activeSleeveId }));
     if (!result.ok) throw new Error(result.data?.error || "Paper defteri sıfırlanamadı.");
     if ($("#reset-paper-message")) $("#reset-paper-message").textContent = "Paper defteri mevcut sermaye ile sıfırlandı.";
     showToast("Paper bakiyesi sıfırlandı.");
     await refresh();
   } catch (error) {
     if ($("#reset-paper-message")) $("#reset-paper-message").textContent = error.message;
+    showToast(error.message);
+  }
+});
+
+$("#sleeve-pills")?.addEventListener("click", async event => {
+  const button = event.target.closest("[data-sleeve-id]");
+  if (!button) return;
+  try {
+    const result = await request(`/api/bot/sleeves/${encodeURIComponent(button.dataset.sleeveId)}/select`, jsonPost({}));
+    if (!result.ok) throw new Error(result.data?.error || "Kova seçilemedi.");
+    await refresh();
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+
+function toggleSleeveForm(show) {
+  const form = $("#sleeve-add-form");
+  if (!form) return;
+  form.hidden = !show;
+  form.classList.toggle("hidden", !show);
+  if (show && $("#sleeve-add-name")) $("#sleeve-add-name").value = `Kova ${(state.sleeves || []).length + 1}`;
+}
+
+$("#sleeve-add")?.addEventListener("click", () => {
+  if ((state.sleeves || []).length >= 4) {
+    showToast("En fazla 4 paralel kova eklenebilir.");
+    return;
+  }
+  toggleSleeveForm(true);
+});
+
+$("#sleeve-add-cancel")?.addEventListener("click", () => toggleSleeveForm(false));
+
+$("#sleeve-add-form")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const name = $("#sleeve-add-name")?.value || `Kova ${(state.sleeves || []).length + 1}`;
+  const mode = $("#sleeve-add-mode")?.value || "trend_following";
+  const capital = Number($("#sleeve-add-capital")?.value);
+  if (!Number.isFinite(capital) || capital <= 0) {
+    showToast("Kova sermayesi pozitif olmalı.");
+    return;
+  }
+  try {
+    const result = await request("/api/bot/sleeves", jsonPost({ name, mode, capital, maxOrderValue: capital }));
+    if (!result.ok) throw new Error(result.data?.error || "Kova eklenemedi.");
+    toggleSleeveForm(false);
+    showToast("Yeni kova eklendi.");
+    await refresh();
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+
+$("#sleeve-save")?.addEventListener("click", async () => {
+  const sleeve = selectedSleeve();
+  if (!sleeve) return;
+  try {
+    const result = await request(`/api/bot/sleeves/${encodeURIComponent(sleeve.id)}`, jsonPatch({
+      name: $("#sleeve-name")?.value,
+      capital: Number($("#sleeve-capital")?.value),
+      maxOrderValue: Number($("#sleeve-order")?.value),
+      mode: state.policy.mode
+    }));
+    if (!result.ok) throw new Error(result.data?.error || "Kova kaydedilemedi.");
+    if ($("#sleeve-settings-message")) $("#sleeve-settings-message").textContent = "Seçili kova kaydedildi.";
+    showToast("Seçili kova kaydedildi.");
+    await refresh();
+  } catch (error) {
+    if ($("#sleeve-settings-message")) $("#sleeve-settings-message").textContent = error.message;
+    showToast(error.message);
+  }
+});
+
+$("#sleeve-delete")?.addEventListener("click", async () => {
+  const sleeve = selectedSleeve();
+  if (!sleeve || (state.sleeves || []).length <= 1) return;
+  const confirmed = window.confirm(`${sleeve.name} silinsin mi? Bu kovanın paper bakiyesi ve geçmişi kalkar.`);
+  if (!confirmed) return;
+  try {
+    const result = await request(`/api/bot/sleeves/${encodeURIComponent(sleeve.id)}`, jsonDelete());
+    if (!result.ok) throw new Error(result.data?.error || "Kova silinemedi.");
+    showToast("Kova silindi.");
+    await refresh();
+  } catch (error) {
     showToast(error.message);
   }
 });

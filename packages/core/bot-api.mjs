@@ -16,7 +16,8 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
   const botPath = pathname === "/api/risk-policy" || pathname.startsWith("/api/bot/") || pathname.startsWith("/api/paper/");
   if (!botPath) return false;
 
-  if (!isLocalHost(request, port) || ((request.method === "POST" || request.method === "PUT") && !isLocalMutation(request, port))) {
+  const mutating = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
+  if (!isLocalHost(request, port) || (mutating && !isLocalMutation(request, port))) {
     send(response, 403, "{}");
     return true;
   }
@@ -35,11 +36,11 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
       return true;
     }
     if (request.method === "POST" && pathname === "/api/bot/start") {
-      send(response, 200, await bot.start());
+      send(response, 200, await bot.start(await readJson(request)));
       return true;
     }
     if (request.method === "POST" && pathname === "/api/bot/stop") {
-      send(response, 200, await bot.stop());
+      send(response, 200, await bot.stop(await readJson(request)));
       return true;
     }
     if (request.method === "POST" && (pathname === "/api/bot/kill" || pathname === "/api/bot/kill-switch")) {
@@ -55,17 +56,54 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
     }
     if (request.method === "POST" && pathname === "/api/bot/mode") {
       const body = await readJson(request);
-      send(response, 200, await bot.setMode(body.mode || body.id));
+      send(response, 200, await bot.setMode(body.mode || body.id, body.sleeveId));
       return true;
     }
     if (request.method === "POST" && pathname === "/api/bot/cycle") {
-      send(response, 200, await bot.runCycle());
+      send(response, 200, await bot.runCycle(await readJson(request)));
       return true;
     }
     if (request.method === "GET" && pathname === "/api/bot/decisions") {
       const limit = Number(url.searchParams.get("limit") || 100);
-      send(response, 200, await bot.decisions(limit));
+      send(response, 200, await bot.decisions(limit, url.searchParams.get("sleeveId") || undefined));
       return true;
+    }
+    if (request.method === "GET" && pathname === "/api/bot/sleeves") {
+      send(response, 200, await bot.listSleeves());
+      return true;
+    }
+    if (request.method === "POST" && pathname === "/api/bot/sleeves") {
+      send(response, 200, await bot.createSleeve(await readJson(request)));
+      return true;
+    }
+    const sleeveMatch = pathname.match(/^\/api\/bot\/sleeves\/([^/]+)(?:\/(start|stop|reset-paper|select))?$/);
+    if (sleeveMatch) {
+      const sleeveId = decodeURIComponent(sleeveMatch[1]);
+      const action = sleeveMatch[2] || null;
+      if (request.method === "PATCH" && !action) {
+        send(response, 200, await bot.updateSleeve(sleeveId, await readJson(request)));
+        return true;
+      }
+      if (request.method === "DELETE" && !action) {
+        send(response, 200, await bot.deleteSleeve(sleeveId));
+        return true;
+      }
+      if (request.method === "POST" && action === "start") {
+        send(response, 200, await bot.startSleeveById(sleeveId));
+        return true;
+      }
+      if (request.method === "POST" && action === "stop") {
+        send(response, 200, await bot.stopSleeveById(sleeveId));
+        return true;
+      }
+      if (request.method === "POST" && action === "reset-paper") {
+        send(response, 200, await bot.resetSleevePaperById(sleeveId));
+        return true;
+      }
+      if (request.method === "POST" && action === "select") {
+        send(response, 200, await bot.selectSleeve(sleeveId));
+        return true;
+      }
     }
     if (request.method === "GET" && pathname === "/api/bot/postmortem") {
       send(response, 200, await bot.postmortem());
@@ -79,11 +117,11 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
       return true;
     }
     if (request.method === "GET" && (pathname === "/api/bot/ledger" || pathname === "/api/paper/ledger")) {
-      send(response, 200, await bot.getLedger());
+      send(response, 200, await bot.getLedger(url.searchParams.get("sleeveId") || undefined));
       return true;
     }
     if (request.method === "POST" && pathname === "/api/bot/reset-paper") {
-      send(response, 200, await bot.resetPaper());
+      send(response, 200, await bot.resetPaper(await readJson(request)));
       return true;
     }
     if (request.method === "GET" && pathname === "/api/paper/qualification") {

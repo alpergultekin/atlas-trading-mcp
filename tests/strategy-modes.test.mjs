@@ -46,14 +46,18 @@ function dailyBars(closes, { volume = 1_000_000, range = 0.4 } = {}) {
   }));
 }
 
-test("strategy registry exposes six modes and keeps trend following coming soon", () => {
+test("strategy registry exposes six modes and activates trend following", () => {
   const modes = listStrategyModes();
   assert.deepEqual(modes.map(mode => mode.id), ["day", "breakout", "momentum", "swing", "trend_following", "sector"]);
-  assert.equal(modes.filter(mode => mode.active).length, 5);
-  assert.equal(modes.filter(mode => mode.comingSoon).length, 1);
+  assert.equal(modes.filter(mode => mode.active).length, 6);
+  assert.equal(modes.filter(mode => mode.comingSoon).length, 0);
   assert.equal(resolveActiveMode("swing").id, "swing");
   assert.equal(resolveActiveMode("sector").label, "Endeks / ETF");
-  assert.throws(() => resolveActiveMode("trend_following"), /yakında/);
+  assert.equal(resolveActiveMode("trend_following").id, "trend_following");
+  assert.equal(resolveActiveMode("trend_following").selectable ?? true, true);
+  assert.equal(modes.find(mode => mode.id === "trend_following").selectable, true);
+  assert.equal(modes.find(mode => mode.id === "trend_following").active, true);
+  assert.equal(modes.find(mode => mode.id === "trend_following").comingSoon, false);
   assert.equal(resolveActiveMode("momentum").id, "momentum");
 });
 
@@ -120,11 +124,74 @@ test("day mode buys an opening-range breakout and flattens near the close", () =
   assert.match(flatten[0].reason, /seans/i);
 });
 
-test("coming soon trend mode only emits hold decisions", async () => {
-  const { trendFollowingMode } = await import("../packages/core/modes/coming-soon.mjs");
-  const decisions = trendFollowingMode.decide({});
+function trendBars(days = 220, { start = 40, step = 0.35, volume = 1_000_000, lastVolume = 1_800_000 } = {}) {
+  return Array.from({ length: days }, (_, index) => {
+    const close = start + index * step;
+    return {
+      time: Date.parse("2026-03-01T00:00:00.000Z") + index * 86_400_000,
+      open: close,
+      high: close + 0.45,
+      low: Math.max(0.5, close - 0.35),
+      close,
+      volume: index === days - 1 ? lastVolume : volume
+    };
+  });
+}
+
+test("trend following fails closed when daily history is too short", async () => {
+  const { trendFollowingMode } = await import("../packages/core/modes/trend-following.mjs");
+  const decisions = trendFollowingMode.decide({
+    dailyBars: { NVDA: dailyBars(Array.from({ length: 80 }, (_, index) => 50 + index * 0.4)) },
+    quotes: quotes({ NVDA: 82 }),
+    positions: [],
+    policy: DEFAULT_RISK_POLICY
+  });
   assert.equal(decisions[0].action, "hold");
-  assert.match(decisions[0].reason, /yakında/);
+  assert.match(decisions[0].reason, /yeterli günlük mum yok|200/);
+});
+
+test("trend following buys an EMA-aligned Donchian continuation with RVOL", async () => {
+  const { trendFollowingMode } = await import("../packages/core/modes/trend-following.mjs");
+  const series = trendBars();
+  const price = series.at(-1).close;
+  const decisions = trendFollowingMode.decide({
+    dailyBars: { NVDA: series },
+    quotes: quotes({ NVDA: price }),
+    positions: [],
+    policy: DEFAULT_RISK_POLICY,
+    candidates: [{ symbol: "NVDA", score: 78 }]
+  });
+  assert.equal(decisions[0].action, "buy");
+  assert.equal(decisions[0].symbol, "NVDA");
+  assert.ok(decisions[0].stop < price);
+  assert.ok(decisions[0].target > price);
+  assert.match(decisions[0].reason, /Trend takibi/);
+});
+
+test("trend following holds an open trend and exits on trailing or EMA breakdown", async () => {
+  const { trendFollowingMode } = await import("../packages/core/modes/trend-following.mjs");
+  const series = trendBars();
+  const price = series.at(-1).close;
+  const holdDecisions = trendFollowingMode.decide({
+    dailyBars: { NVDA: series },
+    quotes: quotes({ NVDA: price }),
+    positions: [{ symbol: "NVDA", quantity: 1, averageEntry: price - 4, stop: price - 12, target: price + 20 }],
+    policy: DEFAULT_RISK_POLICY
+  });
+  assert.equal(holdDecisions[0].action, "hold");
+  assert.match(holdDecisions[0].reason, /izleyen stop|EMA50/);
+
+  const broken = series.map((bar, index) => index === series.length - 1
+    ? { ...bar, close: bar.close - 18, low: bar.close - 18.4, high: bar.close - 17, price: bar.close - 18 }
+    : bar);
+  const exit = trendFollowingMode.decide({
+    dailyBars: { NVDA: broken },
+    quotes: quotes({ NVDA: broken.at(-1).close }),
+    positions: [{ symbol: "NVDA", quantity: 1, averageEntry: price, stop: price - 8, target: price + 24 }],
+    policy: DEFAULT_RISK_POLICY
+  });
+  assert.equal(exit[0].action, "sell");
+  assert.match(exit[0].reason, /stop|Donchian|EMA50|trend/i);
 });
 
 test("swing mode buys an aligned pullback with ATR levels", async () => {

@@ -39,6 +39,7 @@ export function normalizeDecisionEntry(entry = {}) {
       })) : [],
       neden: typeof entry.riskGate.neden === "string" ? entry.riskGate.neden.slice(0, 220) : null
     } : null,
+    sleeveId: typeof entry.sleeveId === "string" ? entry.sleeveId : null,
     conviction: entry.conviction && typeof entry.conviction === "object" ? {
       enabled: entry.conviction.enabled !== false,
       minConvictionScore: Number.isFinite(entry.conviction.minConvictionScore) ? entry.conviction.minConvictionScore : null,
@@ -66,15 +67,19 @@ export async function appendDecision(entry, { directory = getDataDirectory() } =
   return normalized;
 }
 
-export async function readDecisions({ directory = getDataDirectory(), limit = 100 } = {}) {
+export async function readDecisions({ directory = getDataDirectory(), limit = 100, sleeveId = null } = {}) {
   try {
     const raw = await fs.readFile(decisionLogPath(directory), "utf8");
     const lines = raw.split("\n").map(line => line.trim()).filter(Boolean);
     const parsed = [];
-    for (const line of lines.slice(-Math.max(1, Math.min(limit, 2000)))) {
+    const window = sleeveId ? lines : lines.slice(-Math.max(1, Math.min(limit, 2000)));
+    for (const line of window) {
       try { parsed.push(normalizeDecisionEntry(JSON.parse(line))); } catch { /* skip malformed historical lines */ }
     }
-    return parsed.reverse();
+    const filtered = sleeveId
+      ? parsed.filter(entry => !entry.sleeveId || entry.sleeveId === sleeveId || (sleeveId === "sleeve-1" && !entry.sleeveId))
+      : parsed;
+    return filtered.slice(-Math.max(1, Math.min(limit, 2000))).reverse();
   } catch {
     return [];
   }

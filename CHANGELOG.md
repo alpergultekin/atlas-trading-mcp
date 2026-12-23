@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `trend_following` (**Trend takibi**) tam strateji modu olarak açıldı: günlük EMA50/EMA200 hizası, 20 gün Donchian kırılımı, RVOL teyidi, ATR izleyen stop ve geniş trend hedefi. Mod seçicide Yakında rozeti kalktı; tarama, paper backtest ve Türkçe `neden` metinleri eklendi.
+- **Paralel Strateji Kovaları**: en fazla 4 kova ayrı bütçe, defter, karar günlüğü ve start/stop ile çalışır. Mevcut tek bot durumu Kova 1’e taşınır. `GET /api/bot/status` eski alanları korur; `sleeves`, `activeSleeveId` ve `combined` eklenir. Kill Switch tüm kovaları durdurur. Canlı emir yolu kilitli, MCP salt okunur kalır.
 - Sermaye artırıldığında paper defteri açık pozisyon ve işlem geçmişini koruyarak nakit farkını ekler; yetersiz nakitte sermaye düşürme reddedilir. Ayarlar çekmecesine tek tık **Paper bakiyesini sıfırla** eklendi. Atlas Connect, taze kotasyon varken boş ikinci sekmenin `no-table` durumunu 30 saniye yok sayar.
 - Paper tarama artık ABD ile sınırlı iki aşamalı bir huni kullanır: moda özel geniş günlük tarama önbelleğe alınır, sıcak 12–15 aday canlı paper döngüsünde izlenir. Atlas portföy/takip ABD sembolleri önceliklidir; bağlantı yoksa tarama geniş ABD evreninde sürer. Karar Akışı huni özetini, `Portföy` rozetini ve Türkçe nedenleri gösterir.
 - Atlas Connect `content.js`, eklenti yeniden yüklenince `Extension context invalidated` hatasını yakalar ve gözlemciyi temiz kapatır.

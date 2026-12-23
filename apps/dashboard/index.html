@@ -52,6 +52,31 @@
       <section class="view" id="view-bot" aria-labelledby="tab-bot">
         <p class="state-banner" id="bot-state" role="status">Atlas bağlantısı kapalı. Atlas sekmesinde eklentiyi açıp bağlantıyı başlat.</p>
 
+        <section class="sleeve-strip" id="sleeve-strip" aria-label="Paralel Kovalar">
+          <div class="sleeve-strip-head">
+            <strong>Paralel Kovalar</strong>
+            <span class="hint" id="sleeve-combined" hidden></span>
+          </div>
+          <div class="sleeve-pills" id="sleeve-pills"></div>
+          <button type="button" class="button secondary" id="sleeve-add">+ Kova Ekle</button>
+          <form class="sleeve-add-form hidden" id="sleeve-add-form" hidden>
+            <label>Ad <input id="sleeve-add-name" maxlength="40" value="Kova 2" required></label>
+            <label>Mod
+              <select id="sleeve-add-mode">
+                <option value="day">Gün İçi</option>
+                <option value="momentum">Momentum</option>
+                <option value="swing">Swing</option>
+                <option value="breakout">Breakout</option>
+                <option value="sector">Endeks / ETF</option>
+                <option value="trend_following" selected>Trend takibi</option>
+              </select>
+            </label>
+            <label>Sermaye <input id="sleeve-add-capital" type="number" min="1" step="1" value="7000" required></label>
+            <button type="submit" class="button primary" id="sleeve-add-save">Ekle</button>
+            <button type="button" class="button secondary" id="sleeve-add-cancel">Vazgeç</button>
+          </form>
+        </section>
+
         <aside class="start-guide" id="start-guide" aria-labelledby="start-guide-title">
           <div class="start-guide-head">
             <strong id="start-guide-title">Buradan başla</strong>
@@ -78,7 +103,7 @@
                 <label class="mode-option priority"><input type="radio" name="mode" value="sector"><span class="mode-copy"><span class="mode-name">Endeks / ETF</span><span class="mode-desc">Görece güçlü piyasa ETF’si</span></span></label>
                 <label class="mode-option"><input type="radio" name="mode" value="day" checked><span class="mode-copy"><span class="mode-name">Gün İçi</span><span class="mode-desc">5 dk açılış kırılımı ve dönüş</span></span></label>
                 <label class="mode-option"><input type="radio" name="mode" value="momentum"><span class="mode-copy"><span class="mode-name">Momentum</span><span class="mode-desc">5 dk fiyat ivmesi ve hacim</span></span></label>
-                <label class="mode-option soon"><input type="radio" name="mode" value="trend_following" disabled><span class="mode-copy"><span class="mode-name">Trend</span><span class="soon-badge">Yakında</span></span></label>
+                <label class="mode-option"><input type="radio" name="mode" value="trend_following"><span class="mode-copy"><span class="mode-name">Trend takibi</span><span class="mode-desc">Çok haftalık EMA trendi ve 20 gün kırılımı</span></span></label>
               </div>
               <p class="hint" id="mode-explanation">Gün İçi: 5 dakikalık mumlarda açılış kırılımı (ORB) ve gün içi ortalama dönüş fırsatlarını tarar.</p>
               <div class="risk-grid">
@@ -187,6 +212,29 @@
           <article class="metric"><span>Azami düşüş</span><strong id="perf-drawdown">—</strong></article>
           <article class="metric"><span>Kapanan işlem</span><strong id="perf-closed">—</strong></article>
         </div>
+
+        <article class="card hidden" id="sleeve-performance-card" hidden>
+          <div class="card-head">
+            <h2>Kova karşılaştırması</h2>
+            <p>Birleşik paper özeti ve her kovanın ayrı bakiyesi. Canlı emir yolu kapalıdır.</p>
+          </div>
+          <div class="metric-row" id="sleeve-combined-metrics">
+            <article class="metric"><span>Birleşik sermaye</span><strong id="perf-combined-capital">—</strong></article>
+            <article class="metric"><span>Birleşik özsermaye</span><strong id="perf-combined-equity">—</strong></article>
+            <article class="metric"><span>Birleşik K/Z</span><strong id="perf-combined-pnl">—</strong></article>
+            <article class="metric"><span>Çalışan kova</span><strong id="perf-combined-running">—</strong></article>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Kova</th><th>Mod</th><th>Sermaye</th><th>Özsermaye</th><th>K/Z</th><th>Pozisyon</th><th>İşlem</th></tr>
+              </thead>
+              <tbody id="sleeve-performance-body">
+                <tr class="empty-row"><td colspan="7">Tek kova çalışıyor. İkinci kova eklenince karşılaştırma görünür.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
 
         <article class="card" id="backtest-card">
           <div class="card-head">
@@ -335,6 +383,24 @@
         <p id="settings-health">Yerel sunucu durumu bekleniyor.</p>
         <p class="hint">Okuma zamanı yerel yakalama anıdır; borsa zaman damgası değildir.</p>
       </section>
+      <section class="drawer-section" id="sleeve-settings">
+        <h3>Seçili kova</h3>
+        <p>Ad, mod, bütçe ve emir üst sınırı yalnızca seçili kovaya uygulanır. Küresel risk ve Conviction varsayılanları ayrı kalır.</p>
+        <label>Kova adı
+          <input id="sleeve-name" maxlength="40" autocomplete="off">
+        </label>
+        <label>Kova sermayesi (USD)
+          <input id="sleeve-capital" type="number" min="1" step="1" inputmode="decimal">
+        </label>
+        <label>Kova emir üst sınırı (USD)
+          <input id="sleeve-order" type="number" min="1" step="1" inputmode="decimal">
+        </label>
+        <div class="card-actions">
+          <button type="button" class="button secondary" id="sleeve-save">Kovayı kaydet</button>
+          <button type="button" class="button danger-outline" id="sleeve-delete" hidden>Kovayı sil</button>
+        </div>
+        <p class="hint" id="sleeve-settings-message" role="status"></p>
+      </section>
       <section class="drawer-section">
         <h3>Katmanlı risk</h3>
         <p>Bu korumalar yalnızca paper girişlerini etkiler. Canlı emir yolu kapalıdır.</p>
@@ -399,7 +465,7 @@
       </section>
       <section class="drawer-section">
         <h3>Paper defteri</h3>
-        <p>Açık paper pozisyonları ve işlem geçmişi silinir. Bakiye kayıtlı sermaye ile yeniden başlar. Canlı emir yolu kapalı kalır.</p>
+        <p>Seçili kovanın açık paper pozisyonları ve işlem geçmişi silinir. Bakiye o kovanın sermayesi ile yeniden başlar. Canlı emir yolu kapalı kalır.</p>
         <button type="button" class="button danger-outline" id="reset-paper">Paper bakiyesini sıfırla</button>
         <p class="hint" id="reset-paper-message" role="status"></p>
       </section>
