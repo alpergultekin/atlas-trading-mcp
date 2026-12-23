@@ -333,6 +333,31 @@ main { padding: 16px 24px 28px; }
 
 .pipeline-grid .hint { font-size: 14px; }
 
+.pipeline-candidates { display: grid; gap: 8px; }
+
+.pipeline-candidate {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 6px 8px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.pipeline-candidate strong { font-size: 15px; }
+
+.pipeline-candidate p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.pipeline-candidate-score { color: var(--label); font-size: 14px; font-weight: 650; }
+
+.badge.portfolio-badge { background: #1b3148; color: #d5e8ff; }
+
+.badge.watch-badge { background: #243044; color: #c9d4e0; }
+
 .conviction-line {
   display: flex;
   flex-wrap: wrap;

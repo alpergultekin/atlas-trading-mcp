@@ -6,7 +6,6 @@ import { preserveLegacyPaperFiles } from "./legacy-paper.mjs";
 import { getStrategyMode, listPriorityModes, listStrategyModes, resolveActiveMode } from "./strategy-modes.mjs";
 import { mergeBars, quotesToSampleBars } from "./modes/samples.mjs";
 import { usdQuotes } from "./modes/contract.mjs";
-import { INDEX_ETF_SYMBOLS } from "./modes/sector.mjs";
 import { bypassedConvictionSummary, isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
 import { MODE_SIGNALS_FILE, runSignalPipeline, signalToDecision } from "./signal-pipeline.mjs";
 import { runRiskGate } from "./risk-gate.mjs";
@@ -23,12 +22,18 @@ import {
 import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-qualification.mjs";
 import { marketClock, marketPhase, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
 import { DEFAULT_RISK_POLICY, isConvictionEnabled, isExtendedHoursEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
-import { loadDailyBars, loadExtendedHoursMarket, resolveScanUniverse } from "./market-history.mjs";
+import { loadDailyBars, loadExtendedHoursMarket } from "./market-history.mjs";
 import { backtestUniverse, PAPER_BACKTEST_FILE, runPaperBacktest } from "./paper-backtest.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
 import { buildPostmortem } from "./postmortem-service.mjs";
 import { ATLAS_QUOTE_MAX_AGE_MS } from "./snapshot-status.mjs";
+import {
+  createBroadScreener,
+  usSymbolsFromPortfolio,
+  usSymbolsFromQuotes
+} from "./broad-screener.mjs";
+import { uniqueUsSymbols } from "./us-universe.mjs";
 
 const BOT_STATE_FILE = "bot-state.json";
 const MAX_SAMPLES = 80;
@@ -106,7 +111,8 @@ export function createBotService({
   intervalMs = 10_000,
   nowFn = () => Date.now(),
   loadBars = loadDailyBars,
-  loadIntraday
+  loadIntraday,
+  loadPortfolio
 } = {}) {
   let policy = { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
   let ledger = createPaperLedger(policy);
@@ -118,6 +124,13 @@ export function createBotService({
   let lastPipeline = null;
   let lastDataSource = "none";
   let lastSessionPhase = "closed";
+  const screener = createBroadScreener({ loadBars, nowFn });
+  const readPortfolio = typeof loadPortfolio === "function"
+    ? loadPortfolio
+    : async () => {
+      const snapshot = await reader("latest-atlas-snapshot.json", null);
+      return snapshot ? { connected: true, snapshot } : { connected: false, snapshot: null };
+    };
   let lastAtlasQuotes = null;
   let lastFallbackReason = null;
 
@@ -165,22 +178,93 @@ export function createBotService({
   async function loadDailyHistories(symbols) {
     const local = await reader("daily-history.json", {});
     const histories = {};
-    const needed = [...new Set([...(symbols || []), "SPY", "QQQ", ...INDEX_ETF_SYMBOLS])];
-    await Promise.all(needed.map(async symbol => {
-      const saved = Array.isArray(local?.[symbol]) ? local[symbol] : local?.[symbol]?.bars;
-      if (Array.isArray(saved) && saved.length) {
-        histories[symbol] = saved;
-        return;
+    const needed = uniqueUsSymbols([...(symbols || []), "SPY", "QQQ"]);
+    const limit = 5;
+    let index = 0;
+    async function worker() {
+      while (index < needed.length) {
+        const current = index;
+        index += 1;
+        const symbol = needed[current];
+        const saved = Array.isArray(local?.[symbol]) ? local[symbol] : local?.[symbol]?.bars;
+        if (Array.isArray(saved) && saved.length) {
+          histories[symbol] = saved;
+          continue;
+        }
+        try {
+          const pending = Promise.resolve(loadBars(symbol, "US"));
+          const timeout = new Promise(resolve => setTimeout(() => resolve([]), 1500));
+          histories[symbol] = (await Promise.race([pending, timeout])) || [];
+        } catch {
+          histories[symbol] = [];
+        }
       }
-      try {
-        const pending = Promise.resolve(loadBars(symbol, "US"));
-        const timeout = new Promise(resolve => setTimeout(() => resolve([]), 1500));
-        histories[symbol] = (await Promise.race([pending, timeout])) || [];
-      } catch {
-        histories[symbol] = [];
-      }
-    }));
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, needed.length) || 0 }, () => worker()));
     return histories;
+  }
+
+  async function loadLiveQuotesFor(symbols, atlasQuotes, now) {
+    const wanted = uniqueUsSymbols(symbols);
+    const atlasFresh = atlasQuotesFresh(atlasQuotes);
+    const atlasWanted = atlasFresh
+      ? usdQuotes(atlasQuotes).filter(quote => wanted.includes(quote.symbol))
+      : [];
+    const have = new Set(atlasWanted.map(quote => quote.symbol));
+    const missing = wanted.filter(symbol => !have.has(symbol));
+    let yahoo = null;
+    if (wanted.length && (!atlasFresh || missing.length)) {
+      yahoo = await loadExtendedHoursMarket(atlasFresh ? missing : wanted, {
+        now,
+        ...(typeof loadIntraday === "function" ? { loadIntraday } : {})
+      });
+    }
+    const yahooQuotes = yahoo?.connected && Array.isArray(yahoo.quotes) ? yahoo.quotes : [];
+    if (atlasFresh && atlasWanted.length) {
+      const merged = [...atlasWanted];
+      for (const quote of yahooQuotes) {
+        if (!have.has(quote.symbol)) merged.push(quote);
+      }
+      const capturedAt = atlasQuotes.snapshot?.capturedAt || yahoo?.capturedAt || new Date(now).toISOString();
+      return {
+        quotes: {
+          ...atlasQuotes,
+          connected: true,
+          stale: false,
+          dataSource: "atlas-live",
+          maxAgeMs: ATLAS_QUOTE_MAX_AGE_MS,
+          snapshot: {
+            ...(atlasQuotes.snapshot || {}),
+            capturedAt,
+            quotes: merged
+          }
+        },
+        dataSource: "atlas-live",
+        dataFresh: true,
+        sessionBarsFromYahoo: yahoo?.bars || {}
+      };
+    }
+    if (yahoo?.connected && yahooQuotes.length) {
+      return {
+        quotes: {
+          connected: true,
+          stale: yahoo.stale === true,
+          ageMs: yahoo.ageMs,
+          dataSource: "yahoo-extended",
+          maxAgeMs: yahoo.maxAgeMs,
+          snapshot: yahoo.snapshot
+        },
+        dataSource: "yahoo-extended",
+        dataFresh: yahoo.stale !== true,
+        sessionBarsFromYahoo: yahoo.bars || {}
+      };
+    }
+    return {
+      quotes: emptyQuotes(),
+      dataSource: "none",
+      dataFresh: false,
+      sessionBarsFromYahoo: {}
+    };
   }
 
   function rememberSamples(quotes, capturedAt) {
@@ -218,37 +302,44 @@ export function createBotService({
       ledger = rollLedgerDay(ledger, clockNow);
       if (session.open && clockNow.minute >= 570) ledger = recordLedgerSession(ledger, clockNow.date);
 
-      let quotes = atlasQuotes;
-      let dataSource = "none";
-      let dataFresh = atlasQuotesFresh(atlasQuotes);
-      let sessionBarsFromYahoo = {};
-      if (dataFresh) {
-        dataSource = "atlas-live";
-        quotes = { ...atlasQuotes, dataSource, maxAgeMs: ATLAS_QUOTE_MAX_AGE_MS };
-      } else {
-        const universe = resolveScanUniverse(policy);
-        const yahoo = await loadExtendedHoursMarket(universe, {
-          now,
-          ...(typeof loadIntraday === "function" ? { loadIntraday } : {})
+      let portfolioSnapshot = { connected: false, snapshot: null };
+      try { portfolioSnapshot = await readPortfolio(); } catch { portfolioSnapshot = { connected: false, snapshot: null }; }
+      const portfolioSymbols = usSymbolsFromPortfolio(portfolioSnapshot?.snapshot || portfolioSnapshot);
+      const watchlistSymbols = usSymbolsFromQuotes(atlasQuotes);
+      const localHistory = await reader("daily-history.json", {});
+      let funnel;
+      try {
+        funnel = await screener.screen({
+          mode: state.mode,
+          portfolioSymbols,
+          watchlistSymbols,
+          openPositions: ledger.positions,
+          allowedSymbols: policy.allowedSymbols,
+          localHistories: localHistory,
+          regime: lastRegime.regime || "neutral"
         });
-        if (yahoo?.connected && Array.isArray(yahoo.quotes) && yahoo.quotes.length) {
-          dataSource = "yahoo-extended";
-          dataFresh = yahoo.stale !== true;
-          sessionBarsFromYahoo = yahoo.bars || {};
-          quotes = {
-            connected: true,
-            stale: yahoo.stale === true,
-            ageMs: yahoo.ageMs,
-            dataSource,
-            maxAgeMs: yahoo.maxAgeMs,
-            snapshot: yahoo.snapshot
-          };
-        } else {
-          quotes = emptyQuotes();
-          dataSource = "none";
-          dataFresh = false;
-        }
+      } catch {
+        funnel = {
+          broadUniverseCount: 0,
+          screenedCount: 0,
+          shortlistCount: 0,
+          portfolioPriorityCount: 0,
+          funnelSummary: null,
+          filteredPriority: [],
+          candidates: [],
+          shortlist: []
+        };
       }
+      const liveSymbols = uniqueUsSymbols([
+        ...(funnel.shortlist || []),
+        ...ledger.positions.map(position => position.symbol)
+      ]);
+
+      const live = await loadLiveQuotesFor(liveSymbols, atlasQuotes, now);
+      let quotes = live.quotes;
+      let dataSource = live.dataSource;
+      let dataFresh = live.dataFresh;
+      let sessionBarsFromYahoo = live.sessionBarsFromYahoo;
       lastDataSource = dataSource;
       lastAtlasQuotes = atlasQuotes;
       lastFallbackReason = atlasFallbackReason(atlasQuotes, dataSource);
@@ -286,6 +377,10 @@ export function createBotService({
           mode: state.mode,
           regime: lastRegime.regime || "neutral",
           screenedCount: 0,
+          broadUniverseCount: funnel.broadUniverseCount || 0,
+          shortlistCount: funnel.shortlistCount || 0,
+          portfolioPriorityCount: funnel.portfolioPriorityCount || 0,
+          funnelSummary: funnel.funnelSummary || null,
           scanReason: "Atlas ve Yahoo verisi yok veya eski · tarama yapılmadı",
           candidates: [],
           conviction: staleConviction,
@@ -492,7 +587,8 @@ export function createBotService({
         clock,
         dataFresh,
         regime: lastRegime.regime,
-        dataSource
+        dataSource,
+        funnel
       });
       lastRegime = { regime: pipeline.regime || lastRegime.regime || "neutral", at: lastRegime.at || now };
       const decisions = pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
@@ -560,7 +656,12 @@ export function createBotService({
         sessionPhaseLabel: phaseInfo.phaseLabel,
         dataFresh,
         atlasAgeMs: Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null,
-        fallbackReason: lastFallbackReason
+        fallbackReason: lastFallbackReason,
+        broadUniverseCount: funnel.broadUniverseCount || pipeline.broadUniverseCount || 0,
+        shortlistCount: funnel.shortlistCount || pipeline.shortlistCount || 0,
+        portfolioPriorityCount: funnel.portfolioPriorityCount || pipeline.portfolioPriorityCount || 0,
+        funnelSummary: funnel.funnelSummary || pipeline.funnelSummary || null,
+        filteredPriority: funnel.filteredPriority || []
       });
 
       state.lastSnapshotAt = capturedAt;
@@ -591,6 +692,11 @@ export function createBotService({
       priorityModes: listPriorityModes(),
       pipeline: lastPipeline ? {
         screenedCount: lastPipeline.screenedCount || 0,
+        broadUniverseCount: lastPipeline.broadUniverseCount || 0,
+        shortlistCount: lastPipeline.shortlistCount || 0,
+        portfolioPriorityCount: lastPipeline.portfolioPriorityCount || 0,
+        funnelSummary: lastPipeline.funnelSummary || null,
+        filteredPriority: lastPipeline.filteredPriority || [],
         scanReason: lastPipeline.scanReason || null,
         topSignal: lastPipeline.topSignal || null,
         riskGate: lastPipeline.riskGate || null,
@@ -698,7 +804,7 @@ export function createBotService({
         const atlasQuotes = await loadQuotes();
         let quotes = atlasQuotes;
         if (!atlasQuotesFresh(atlasQuotes)) {
-          const yahoo = await loadExtendedHoursMarket(resolveScanUniverse(policy), {
+          const yahoo = await loadExtendedHoursMarket(uniqueUsSymbols(ledger.positions.map(position => position.symbol)), {
             now: nowFn(),
             ...(typeof loadIntraday === "function" ? { loadIntraday } : {})
           });

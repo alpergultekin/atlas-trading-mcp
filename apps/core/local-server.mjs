@@ -96,7 +96,7 @@ const dailySwing=createDailySwingService({enabledTimer:port===4173});
 const paperStrategies=createPaperStrategyService({enabledTimer:port===4173});
 const multiAssetPaper=createMultiAssetPaperService({enabledTimer:port===4173,loadVisibleQuotes:getWatchlistQuotes});
 const research = createResearchService({getSnapshot,getQuotes,scheduleEnabled:port===4173 && process.env.ATLAS_RESEARCH_SCHEDULER!=="off"});
-const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes });
+const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes, loadPortfolio: getSnapshot });
 async function readJson(request) {
   let body="";
   for await (const chunk of request) { body+=chunk; if(body.length>8192)throw Error("İstek çok büyük"); }

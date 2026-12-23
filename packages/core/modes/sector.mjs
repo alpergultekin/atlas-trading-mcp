@@ -1,7 +1,8 @@
 import { hold, normalizeDecision, usdQuotes, visibleSymbols } from "./contract.mjs";
 import { atr, atrLevels, dailySeries, lastDailyPrice, periodReturn, sma } from "./daily-metrics.mjs";
+import { US_ETF_UNIVERSE } from "../us-universe.mjs";
 
-export const INDEX_ETF_SYMBOLS = Object.freeze(["SPY", "QQQ", "IWM", "XLK", "XLF", "XLE", "XLV", "SMH", "DIA"]);
+export const INDEX_ETF_SYMBOLS = US_ETF_UNIVERSE;
 const DEFENSIVE = new Set(["XLV", "XLP", "XLU", "TLT", "GLD"]);
 
 export function isIndexEtfSymbol(symbol, quote) {

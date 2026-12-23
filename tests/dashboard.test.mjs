@@ -93,6 +93,7 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /id="conviction-toggle-hint"/);
   assert.match(html, /kendi orijinal kurallarıyla bağımsız çalışır/);
   assert.match(html, /id="pipeline-scan-hint"/);
+  assert.match(html, /sıcak adaylar canlı izlenir|ABD evreni/);
   assert.match(html, /id="pipeline-signal-hint"/);
   assert.match(html, /id="pipeline-gate-hint"/);
   assert.match(html, /id="risk-extended-hours"/);
@@ -180,6 +181,10 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.match(app, /input.disabled = !on/);
   assert.match(app, /scanEmptyReason|scanReason/);
   assert.match(app, /0 aday tarandı|screenedCount === 0/);
+  assert.match(app, /funnelSummary/);
+  assert.match(app, /Portföy/);
+  assert.match(app, /item\.neden|neden/);
+  assert.match(app, /portfolio-badge/);
   assert.match(app, /atlas-start-guide-dismissed/);
   assert.match(app, /status !== 404/);
   const performance = await readDashboard("daily-swing-ui.js");
