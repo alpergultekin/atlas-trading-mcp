@@ -1,5 +1,5 @@
-import { INDEX_ETF_SYMBOLS } from "./modes/sector.mjs";
 import { marketClock } from "./research-schedule.mjs";
+import { US_BROAD_UNIVERSE, US_EQUITY_UNIVERSE } from "./us-universe.mjs";
 
 const day = 86400;
 const cache = new Map();
@@ -7,10 +7,8 @@ const barCache = new Map();
 const intradayCache = new Map();
 
 export const YAHOO_EXTENDED_MAX_AGE_MS = 12 * 60_000;
-export const LIQUID_US_SYMBOLS = Object.freeze([
-  "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "NFLX", "AVGO", "JPM", "XOM"
-]);
-export const DEFAULT_SCAN_UNIVERSE = Object.freeze([...INDEX_ETF_SYMBOLS, ...LIQUID_US_SYMBOLS]);
+export const LIQUID_US_SYMBOLS = US_EQUITY_UNIVERSE;
+export const DEFAULT_SCAN_UNIVERSE = US_BROAD_UNIVERSE;
 
 export function summarizeHistory(series) {
   const adjusted = series.indicators?.adjclose?.[0]?.adjclose || [];

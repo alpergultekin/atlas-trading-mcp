@@ -499,11 +499,23 @@ function renderPipeline() {
     return;
   }
   const screenedCount = pipeline.screenedCount || 0;
-  screened.textContent = `${screenedCount} aday tarandı`;
-  const names = (pipeline.candidates || []).slice(0, 4).map(item => `${item.symbol} ${item.score ?? "—"}`).join(" · ");
-  candidates.textContent = screenedCount === 0
-    ? scanEmptyReason(pipeline)
-    : (names || "Bu döngüde sıralanan aday yok.");
+  screened.textContent = pipeline.funnelSummary
+    || (screenedCount === 0 ? "0 aday tarandı" : `${screenedCount} aday tarandı`);
+  if (screenedCount === 0) {
+    candidates.textContent = scanEmptyReason(pipeline);
+  } else if (!(pipeline.candidates || []).length) {
+    candidates.textContent = "Bu döngüde sıralanan aday yok.";
+  } else {
+    candidates.innerHTML = (pipeline.candidates || []).slice(0, 8).map(item => {
+      const badge = item.inPortfolio || item.sourceTag === "portfolio"
+        ? '<span class="badge portfolio-badge">Portföy</span>'
+        : item.sourceTag === "watchlist"
+          ? '<span class="badge watch-badge">Takip</span>'
+          : "";
+      const neden = item.neden || (Array.isArray(item.reasons) ? item.reasons[0] : "") || "";
+      return `<div class="pipeline-candidate"><strong>${escapeHtml(item.symbol)}</strong> ${badge}<span class="pipeline-candidate-score">${item.score ?? "—"}</span><p>${escapeHtml(neden)}</p></div>`;
+    }).join("");
+  }
   const signal = pipeline.topSignal;
   signalEl.textContent = signal?.symbol ? `${signal.symbol} · ${signal.side === "buy" ? "Al" : signal.side === "sell" ? "Sat" : "Bekle"}` : "Bekle";
   rationale.textContent = signal?.rationale || "Sinyal gerekçesi yok.";

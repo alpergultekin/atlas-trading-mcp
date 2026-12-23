@@ -78,7 +78,8 @@ export function runSignalPipeline({
   clock,
   dataFresh = false,
   regime = "neutral",
-  dataSource = "none"
+  dataSource = "none",
+  funnel = null
 } = {}) {
   const mode = resolveActiveMode(modeId);
   const symbols = visibleSymbols(quotes, policy);
@@ -89,6 +90,20 @@ export function runSignalPipeline({
     quotes: usdQuotes(quotes),
     dataFresh
   });
+  const funnelBySymbol = new Map((funnel?.candidates || []).map(item => [item.symbol, item]));
+  const mergedCandidates = screened.candidates.map(item => {
+    const hot = funnelBySymbol.get(item.symbol);
+    if (!hot) return item;
+    return {
+      ...item,
+      score: Number.isFinite(hot.score) ? hot.score : item.score,
+      reasons: Array.isArray(hot.reasons) && hot.reasons.length ? hot.reasons : item.reasons,
+      neden: hot.neden || hot.reasons?.[0] || item.reasons?.[0] || null,
+      sourceTag: hot.sourceTag || null,
+      inPortfolio: hot.inPortfolio === true
+    };
+  }).sort((a, b) => Number(b.inPortfolio) - Number(a.inPortfolio) || b.score - a.score || a.symbol.localeCompare(b.symbol));
+  screened.candidates = mergedCandidates;
   const activeRegime = screened.regime || regime || "neutral";
   const convictionOn = isConvictionEnabled(policy);
   const conviction = convictionOn
@@ -189,17 +204,25 @@ export function runSignalPipeline({
     regime: activeRegime,
     regimeDetail: screened.regimeDetail,
     screenedCount: screened.candidates.length,
+    broadUniverseCount: funnel?.broadUniverseCount ?? screened.candidates.length,
+    shortlistCount: funnel?.shortlistCount ?? screened.candidates.length,
+    portfolioPriorityCount: funnel?.portfolioPriorityCount ?? screened.candidates.filter(item => item.inPortfolio).length,
+    funnelSummary: funnel?.funnelSummary || null,
+    filteredPriority: funnel?.filteredPriority || [],
     scanReason: screened.candidates.length
       ? null
       : (dataSource === "yahoo-extended"
         ? "Yahoo tarama evreninde uygun USD sembol yok · tarama yapılmadı"
         : "Görünür USD hisse yok · tarama yapılmadı"),
     dataSource,
-    candidates: screened.candidates.slice(0, 8).map(item => ({
+    candidates: screened.candidates.slice(0, 15).map(item => ({
       symbol: item.symbol,
       score: item.score,
       stage: item.stage,
-      reasons: item.reasons
+      reasons: item.reasons,
+      neden: item.neden || item.reasons?.[0] || null,
+      sourceTag: item.sourceTag || null,
+      inPortfolio: item.inPortfolio === true
     })),
     conviction: convictionOn
       ? publicConvictionSummary({ ...conviction, enabled: true }, { policy, openPositions: Array.isArray(positions) ? positions.length : 0 })

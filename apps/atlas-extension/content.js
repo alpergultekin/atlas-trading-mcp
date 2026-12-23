@@ -10,6 +10,40 @@
   const lastPayloadByType = new Map();
   const lastCapturedAtByType = new Map();
 
+  function isInvalidatedError(err) {
+    return /Extension context invalidated/i.test(String(err?.message || err || ""));
+  }
+
+  function teardownInvalidated() {
+    active = false;
+    if (observer) {
+      try { observer.disconnect(); } catch { /* already gone */ }
+      observer = undefined;
+    }
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (captureInterval) {
+      clearInterval(captureInterval);
+      captureInterval = undefined;
+    }
+    globalThis.__atlasTradingBridgeInstalled = false;
+  }
+
+  function sendRuntimeMessage(message) {
+    try {
+      const pending = chrome.runtime.sendMessage(message);
+      if (pending && typeof pending.catch === "function") {
+        pending.catch(err => {
+          if (isInvalidatedError(err)) teardownInvalidated();
+        });
+      }
+    } catch (err) {
+      if (isInvalidatedError(err) || err) teardownInvalidated();
+    }
+  }
+
   const normalize = text => (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
   const cellText = cell => (cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim().slice(0, 128);
   const isVisible = element => {
@@ -363,7 +397,7 @@
       headers: table.headers,
       rows: table.rows
     };
-    chrome.runtime.sendMessage({ type: "atlas:visible-snapshot", payload }).catch(() => {});
+    sendRuntimeMessage({ type: "atlas:visible-snapshot", payload });
   }
 
   let lastChartCapture=0;
@@ -387,7 +421,7 @@
       if(Object.values(fields).length!==5||Object.values(fields).some(v=>!v))continue;
       const payload={schema:"atlas.visible-chart.v1",pageOrigin:location.origin,capturedAt:new Date(now).toISOString(),
         symbol,interval,currency:"USD",price,...fields};
-      chrome.runtime.sendMessage({type:"atlas:visible-snapshot",payload}).catch(()=>{});
+      sendRuntimeMessage({type:"atlas:visible-snapshot",payload});
       sent=true;
     }
     if(sent)lastChartCapture=now;
@@ -400,7 +434,7 @@
     const positions = extractVisibleTable();
     const quotes = extractVisibleQuoteTable();
     if (!positions && !quotes && !chartSent) {
-      chrome.runtime.sendMessage({ type: "atlas:bridge-status", status: "no-table" }).catch(() => {});
+      sendRuntimeMessage({ type: "atlas:bridge-status", status: "no-table" });
       return;
     }
     if (positions?.rows?.length) sendTable(positions, "atlas.visible-table.v1", { force });
@@ -412,6 +446,7 @@
     timer = setTimeout(() => { timer = null; sendSnapshot(); }, 900);
   }
 
+  try {
   chrome.runtime.onMessage.addListener(message => {
     if (message?.type === "atlas:begin-capture") {
       active = true;
@@ -443,7 +478,10 @@
       timer = undefined;
       if (captureInterval) clearInterval(captureInterval);
       captureInterval = undefined;
-      chrome.runtime.sendMessage({ type: "atlas:bridge-status", status: "stopped" }).catch(() => {});
+      sendRuntimeMessage({ type: "atlas:bridge-status", status: "stopped" });
     }
   });
+  } catch (err) {
+    teardownInvalidated();
+  }
 })();
