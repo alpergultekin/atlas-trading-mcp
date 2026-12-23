@@ -32,6 +32,10 @@ test("default risk policy matches the single v0.3.0 source of truth", () => {
   assert.equal(policy.nightlyResearchEnabled, false);
   assert.equal(policy.convictionEnabled, true);
   assert.equal(policy.extendedHoursEnabled, true);
+  assert.equal(policy.liveGuardrails.maxLiveOrderValue, 10);
+  assert.equal(policy.liveGuardrails.maxLiveOrdersPerDay, 3);
+  assert.equal(policy.liveGuardrails.maxSlippagePercent, 0.5);
+  assert.equal(policy.liveGuardrails.requireDomCalibration, true);
 });
 
 test("rejects invalid risk policy values in Turkish", () => {

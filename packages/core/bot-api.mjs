@@ -2,8 +2,18 @@ export function isLocalHost(request, port) {
   return [`127.0.0.1:${port}`, `localhost:${port}`].includes(request.headers.host);
 }
 
+export function isExtensionOrigin(origin) {
+  return /^chrome-extension:\/\/[a-p]{32}$/.test(String(origin || ""));
+}
+
 export function isLocalMutation(request, port) {
   return isLocalHost(request, port) && request.headers.origin === `http://${request.headers.host}`;
+}
+
+export function isAtlasBridgeMutation(request, port) {
+  if (!isLocalHost(request, port)) return false;
+  const origin = request.headers.origin;
+  return origin === `http://${request.headers.host}` || isExtensionOrigin(origin);
 }
 
 function send(response, status, body) {
@@ -13,11 +23,17 @@ function send(response, status, body) {
 
 export async function handleBotApi({ request, response, url, port, bot, readJson }) {
   const { pathname } = url;
-  const botPath = pathname === "/api/risk-policy" || pathname.startsWith("/api/bot/") || pathname.startsWith("/api/paper/");
+  const atlasOrderPath = pathname === "/api/atlas/order-panel-schema"
+    || pathname === "/api/atlas/orders"
+    || pathname === "/api/atlas/orders/claim"
+    || pathname === "/api/atlas/orders/test-dry-run"
+    || /^\/api\/atlas\/orders\/[^/]+\/result$/.test(pathname);
+  const botPath = pathname === "/api/risk-policy" || pathname.startsWith("/api/bot/") || pathname.startsWith("/api/paper/") || atlasOrderPath;
   if (!botPath) return false;
 
   const mutating = ["POST", "PUT", "PATCH", "DELETE"].includes(request.method);
-  if (!isLocalHost(request, port) || (mutating && !isLocalMutation(request, port))) {
+  const originOk = atlasOrderPath ? (!mutating || isAtlasBridgeMutation(request, port)) : (!mutating || isLocalMutation(request, port));
+  if (!isLocalHost(request, port) || !originOk) {
     send(response, 403, "{}");
     return true;
   }
@@ -135,6 +151,31 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
     if (request.method === "POST" && pathname === "/api/bot/executor") {
       const body = await readJson(request);
       send(response, 200, await bot.selectExecutor(body.executor || body.id));
+      return true;
+    }
+    if (request.method === "GET" && pathname === "/api/atlas/order-panel-schema") {
+      send(response, 200, await bot.getOrderPanelSchema());
+      return true;
+    }
+    if (request.method === "POST" && pathname === "/api/atlas/order-panel-schema") {
+      send(response, 200, await bot.saveOrderPanelSchema(await readJson(request)));
+      return true;
+    }
+    if (request.method === "GET" && pathname === "/api/atlas/orders") {
+      send(response, 200, await bot.listBrowserOrders(Number(url.searchParams.get("limit") || 40)));
+      return true;
+    }
+    if (request.method === "POST" && pathname === "/api/atlas/orders/claim") {
+      send(response, 200, await bot.claimBrowserOrder());
+      return true;
+    }
+    if (request.method === "POST" && pathname === "/api/atlas/orders/test-dry-run") {
+      send(response, 200, await bot.testDryRun(await readJson(request)));
+      return true;
+    }
+    const resultMatch = pathname.match(/^\/api\/atlas\/orders\/([^/]+)\/result$/);
+    if (request.method === "POST" && resultMatch) {
+      send(response, 200, await bot.reportBrowserOrder(decodeURIComponent(resultMatch[1]), await readJson(request)));
       return true;
     }
     send(response, 404, { error: "Not found" });

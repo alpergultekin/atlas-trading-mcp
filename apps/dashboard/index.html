@@ -408,11 +408,44 @@
         <label>Kova emir üst sınırı (USD)
           <input id="sleeve-order" type="number" min="1" step="1" inputmode="decimal">
         </label>
+        <label>Yürütme Modu
+          <select id="sleeve-execution-mode">
+            <option value="paper">Paper</option>
+            <option value="browser_dry_run">Tarayıcı Dry-Run</option>
+            <option value="browser_live">Tarayıcı Canlı (Otomatik)</option>
+          </select>
+        </label>
+        <p class="hint" id="sleeve-live-risk">Tarayıcı Canlı gerçek Midas Atlas ekranında emir gönderir. Varsayılan Paper kalır. Canlı kipte tutar, günlük adet, fiyat sapması, DOM kalibrasyonu ve Kill Switch kapalı kalamaz.</p>
         <div class="card-actions">
           <button type="button" class="button secondary" id="sleeve-save">Kovayı kaydet</button>
           <button type="button" class="button danger-outline" id="sleeve-delete" hidden>Kovayı sil</button>
         </div>
         <p class="hint" id="sleeve-settings-message" role="status"></p>
+      </section>
+      <section class="drawer-section" id="live-guardrails-settings">
+        <h3>Canlı Tarayıcı Güvenlik Limitleri</h3>
+        <p>Bu limitler yalnızca Tarayıcı Canlı emirlerini keser. Paper ve Dry-Run varsayılan yolda kalır.</p>
+        <label>Maks. Canlı Emir ($)
+          <input id="live-max-order" type="number" min="1" max="5000" step="1" inputmode="decimal">
+        </label>
+        <label>Günlük Maks. Canlı Emir
+          <input id="live-max-daily" type="number" min="1" max="50" step="1" inputmode="numeric">
+        </label>
+        <label>Maks. Fiyat Sapması (%)
+          <input id="live-max-slippage" type="number" min="0.1" max="5" step="0.1" inputmode="decimal">
+        </label>
+        <button type="button" class="button secondary" id="save-live-guardrails">Canlı limitleri kaydet</button>
+        <p class="hint" id="live-guardrails-message" role="status"></p>
+      </section>
+      <section class="drawer-section" id="dom-calibration-card">
+        <h3>Midas Atlas DOM Kalibrasyonu</h3>
+        <p id="dom-calibration-status">Kalibrasyon yok. Atlas sekmesinde Al/Sat Panelini Tara.</p>
+        <p class="hint" id="dom-calibration-count">Tespit edilen seçici: 0</p>
+        <div class="card-actions">
+          <button type="button" class="button secondary" id="dom-probe-request">Al/Sat Panelini Tara</button>
+          <button type="button" class="button secondary" id="dry-run-test-order">Dry-Run Test Emri Gönder</button>
+        </div>
+        <p class="hint" id="dom-calibration-message" role="status"></p>
       </section>
       <section class="drawer-section">
         <h3>Katmanlı risk</h3>

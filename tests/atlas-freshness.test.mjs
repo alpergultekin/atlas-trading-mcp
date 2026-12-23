@@ -26,7 +26,7 @@ test("extension keeps pushing visible Atlas quotes while the dashboard tab is in
   const content = await readFile(new URL("../apps/atlas-extension/content.js", import.meta.url), "utf8");
   const manifest = JSON.parse(await readFile(new URL("../apps/atlas-extension/manifest.json", import.meta.url), "utf8"));
   assert.equal(manifest.permissions.includes("alarms"), true);
-  assert.deepEqual(manifest.host_permissions, ["https://atlas.getmidas.com/*"]);
+  assert.deepEqual(manifest.host_permissions, ["https://atlas.getmidas.com/*", "http://127.0.0.1:4173/*", "http://localhost:4173/*"]);
   assert.match(background, /chrome\.alarms/);
   assert.match(background, /atlas-visible-quote-refresh/);
   assert.match(background, /https:\/\/atlas\.getmidas\.com\/\*/);

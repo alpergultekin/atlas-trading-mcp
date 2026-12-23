@@ -43,8 +43,18 @@ export const DEFAULT_RISK_POLICY = Object.freeze({
   convictionWeights: DEFAULT_CONVICTION_WEIGHTS,
   nightlyResearchEnabled: false,
   convictionEnabled: true,
-  extendedHoursEnabled: true
+  extendedHoursEnabled: true,
+  liveGuardrails: Object.freeze({
+    maxLiveOrderValue: 10,
+    maxLiveOrdersPerDay: 3,
+    maxSlippagePercent: 0.5,
+    requireDomCalibration: true
+  })
 });
+
+export const DEFAULT_LIVE_GUARDRAILS = DEFAULT_RISK_POLICY.liveGuardrails;
+
+export const EXECUTION_MODES = Object.freeze(["paper", "browser_dry_run", "browser_live"]);
 
 export function isConvictionEnabled(policy) {
   if (!policy || typeof policy !== "object") return true;
@@ -112,6 +122,36 @@ export function convictionWeightShares(weights = DEFAULT_CONVICTION_WEIGHTS) {
   return Object.fromEntries(CONVICTION_WEIGHT_KEYS.map(key => [key, normalized[key] / total]));
 }
 
+export function normalizeLiveGuardrails(value, fallback = DEFAULT_LIVE_GUARDRAILS) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const base = fallback && typeof fallback === "object" ? fallback : DEFAULT_LIVE_GUARDRAILS;
+  const maxLiveOrderValue = finiteNumber(source.maxLiveOrderValue, base.maxLiveOrderValue ?? 10);
+  const maxLiveOrdersPerDay = finiteNumber(source.maxLiveOrdersPerDay, base.maxLiveOrdersPerDay ?? 3);
+  const maxSlippagePercent = finiteNumber(source.maxSlippagePercent, base.maxSlippagePercent ?? 0.5);
+  const requireDomCalibration = source.requireDomCalibration === undefined
+    ? (typeof base.requireDomCalibration === "boolean" ? base.requireDomCalibration : true)
+    : source.requireDomCalibration;
+  if (!Number.isFinite(maxLiveOrderValue) || maxLiveOrderValue < 1 || maxLiveOrderValue > 5000) {
+    throw new Error("Maks. canlı emir 1 ile 5000 USD arasında olmalıdır");
+  }
+  if (!Number.isInteger(maxLiveOrdersPerDay) || maxLiveOrdersPerDay < 1 || maxLiveOrdersPerDay > 50) {
+    throw new Error("Günlük maks. canlı emir 1 ile 50 arasında bir tam sayı olmalıdır");
+  }
+  if (!Number.isFinite(maxSlippagePercent) || maxSlippagePercent < 0.1 || maxSlippagePercent > 5) {
+    throw new Error("Maks. fiyat sapması %0.1 ile %5 arasında olmalıdır");
+  }
+  if (typeof requireDomCalibration !== "boolean") {
+    throw new Error("DOM kalibrasyon zorunluluğu yalnızca açık veya kapalı olabilir");
+  }
+  return { maxLiveOrderValue, maxLiveOrdersPerDay, maxSlippagePercent, requireDomCalibration };
+}
+
+export function normalizeExecutionMode(value, fallback = "paper") {
+  if (value === undefined || value === null || value === "") return EXECUTION_MODES.includes(fallback) ? fallback : "paper";
+  if (!EXECUTION_MODES.includes(value)) throw new Error("Yürütme modu Paper, Tarayıcı Dry-Run veya Tarayıcı Canlı olmalıdır");
+  return value;
+}
+
 export function normalizeAllowedSymbols(value) {
   if (value == null) return [];
   if (!Array.isArray(value)) throw new Error("İzinli semboller bir liste olmalıdır");
@@ -155,7 +195,11 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
       : source.convictionEnabled,
     extendedHoursEnabled: source.extendedHoursEnabled === undefined
       ? (typeof base.extendedHoursEnabled === "boolean" ? base.extendedHoursEnabled : true)
-      : source.extendedHoursEnabled
+      : source.extendedHoursEnabled,
+    liveGuardrails: normalizeLiveGuardrails(
+      source.liveGuardrails === undefined ? (base.liveGuardrails || DEFAULT_LIVE_GUARDRAILS) : source.liveGuardrails,
+      base.liveGuardrails || DEFAULT_LIVE_GUARDRAILS
+    )
   };
 
   requirePositive("capital", policy.capital, "Sermaye");
@@ -177,6 +221,7 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
   if (typeof policy.nightlyResearchEnabled !== "boolean") throw new Error("Sabah özeti yalnızca açık veya kapalı olabilir");
   if (typeof policy.convictionEnabled !== "boolean") throw new Error("Conviction katmanı yalnızca açık veya kapalı olabilir");
   if (typeof policy.extendedHoursEnabled !== "boolean") throw new Error("Uzatılmış saatler yalnızca açık veya kapalı olabilir");
+  policy.liveGuardrails = normalizeLiveGuardrails(policy.liveGuardrails);
   policy.allowedSymbols = normalizeAllowedSymbols(policy.allowedSymbols);
   return policy;
 }
@@ -202,6 +247,7 @@ export function publicRiskPolicy(policy) {
   return {
     ...normalized,
     allowedSymbols: [...normalized.allowedSymbols],
-    convictionWeights: { ...normalized.convictionWeights }
+    convictionWeights: { ...normalized.convictionWeights },
+    liveGuardrails: { ...normalized.liveGuardrails }
   };
 }

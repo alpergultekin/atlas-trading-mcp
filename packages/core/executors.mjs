@@ -1,6 +1,7 @@
 import { applyLedgerOrder } from "./paper-ledger.mjs";
+import { isDomCalibrationValid } from "./order-panel-schema.mjs";
 
-export const EXECUTOR_IDS = Object.freeze(["paper", "broker"]);
+export const EXECUTOR_IDS = Object.freeze(["paper", "broker", "browser_dry_run", "browser_live"]);
 
 export function createPaperExecutor() {
   return {
@@ -37,12 +38,93 @@ export function createBrokerExecutor() {
   };
 }
 
-export function resolveExecutor(id = "paper") {
+export function liveGuardrailBlock({
+  mode,
+  notionalUsd,
+  killSwitch = false,
+  liveGuardrails,
+  schema,
+  liveOrdersToday = 0
+} = {}) {
+  if (mode !== "browser_live") return null;
+  if (killSwitch) return "Kill Switch açık · canlı tarayıcı emri kuyruğa alınmadı";
+  const rails = liveGuardrails || {};
+  const maxValue = Number(rails.maxLiveOrderValue);
+  const maxPerDay = Number(rails.maxLiveOrdersPerDay);
+  if (!(Number(notionalUsd) > 0)) return "Canlı emir tutarı geçersiz";
+  if (Number.isFinite(maxValue) && Number(notionalUsd) > maxValue + 1e-8) {
+    return `Canlı emir tutarı limiti aşıldı · en fazla $${maxValue}`;
+  }
+  if (Number.isFinite(maxPerDay) && liveOrdersToday >= maxPerDay) {
+    return `Günlük canlı emir limiti doldu · en fazla ${maxPerDay}`;
+  }
+  if (rails.requireDomCalibration !== false && !isDomCalibrationValid(schema)) {
+    return "DOM kalibrasyonu yok · Tarayıcı Canlı emir kilitli";
+  }
+  return null;
+}
+
+export function createBrowserOrderExecutor({
+  queue,
+  mode = "browser_dry_run",
+  getPolicy = async () => ({}),
+  getSchema = async () => ({}),
+  nowFn = () => Date.now()
+} = {}) {
+  if (!queue) throw new Error("Tarayıcı emir kuyruğu gerekli");
+  const live = mode === "browser_live";
+  return {
+    id: live ? "browser_live" : "browser_dry_run",
+    enabled: true,
+    live,
+    async execute({ order, ledger } = {}) {
+      const policy = await getPolicy();
+      const schema = await getSchema();
+      if (policy?.killSwitch) {
+        throw new Error("Kill Switch açık · tarayıcı emri kuyruğa alınmadı");
+      }
+      const notionalUsd = Number(order?.notionalUsd ?? (Number(order?.quantity) * Number(order?.price || order?.expectedPrice)));
+      if (live) {
+        const blocked = liveGuardrailBlock({
+          mode: "browser_live",
+          notionalUsd,
+          killSwitch: Boolean(policy?.killSwitch),
+          liveGuardrails: policy?.liveGuardrails,
+          schema,
+          liveOrdersToday: queue.liveOrdersToday(new Date(nowFn()).toISOString().slice(0, 10))
+        });
+        if (blocked) throw new Error(blocked);
+      }
+      const queued = await queue.enqueue({
+        clientOrderId: order?.clientOrderId,
+        sleeveId: order?.sleeveId,
+        mode: live ? "browser_live" : "browser_dry_run",
+        symbol: order?.symbol,
+        side: order?.side === "stop" ? "sell" : order?.side,
+        notionalUsd,
+        quantity: order?.quantity,
+        expectedPrice: order?.expectedPrice ?? order?.price,
+        maxSlippagePercent: order?.maxSlippagePercent ?? policy?.liveGuardrails?.maxSlippagePercent ?? 0.5
+      });
+      return {
+        ledger,
+        executed: false,
+        queued: true,
+        duplicate: queued.duplicate,
+        execution: live ? "browser_live" : "browser_dry_run",
+        order: queued.order
+      };
+    }
+  };
+}
+
+export function resolveExecutor(id = "paper", options = {}) {
   if (id === "paper" || id == null || id === "") return createPaperExecutor();
   if (id === "broker" || id === "live") {
     const broker = createBrokerExecutor();
     throw Object.assign(new Error("Canlı yürütücü devre dışı · BrokerExecutor seçilemez"), { executor: broker.id, enabled: false });
   }
+  if (id === "browser_dry_run" || id === "browser_live") return createBrowserOrderExecutor({ ...options, mode: id });
   throw new Error("Bilinmeyen yürütücü");
 }
 
@@ -51,6 +133,8 @@ export function describeExecutors() {
     active: "paper",
     liveLocked: true,
     paper: { id: "paper", enabled: true },
-    broker: { id: "broker", enabled: false, reason: "Canlı yürütücü kilitli" }
+    broker: { id: "broker", enabled: false, reason: "Canlı yürütücü kilitli" },
+    browser_dry_run: { id: "browser_dry_run", enabled: true },
+    browser_live: { id: "browser_live", enabled: true, reason: "Yalnızca opt-in kova ve güvenlik limitleriyle" }
   };
 }

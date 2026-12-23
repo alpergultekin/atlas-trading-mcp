@@ -428,6 +428,178 @@
     return sent;
   }
 
+  function cssEscape(value) {
+    return String(value || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  }
+
+  function stableSelector(element) {
+    const testId = element.getAttribute("data-testid") || element.getAttribute("data-test-id");
+    if (testId) return `[data-testid="${cssEscape(testId)}"]`;
+    const gtm = element.getAttribute("data-gtm-handle");
+    if (gtm) return `[data-gtm-handle="${cssEscape(gtm)}"]`;
+    if (element.id && /^[A-Za-z][\w:-]*$/.test(element.id)) return `#${element.id}`;
+    const tag = element.tagName.toLowerCase();
+    const aria = element.getAttribute("aria-label");
+    if (aria) return `${tag}[aria-label="${cssEscape(aria)}"]`;
+    const placeholder = element.getAttribute("placeholder");
+    if (placeholder) return `${tag}[placeholder="${cssEscape(placeholder)}"]`;
+    const text = cellText(element);
+    if (text && text.length <= 32 && (tag === "button" || element.getAttribute("role") === "tab" || element.getAttribute("role") === "button")) {
+      return `${tag}`;
+    }
+    const parent = element.parentElement;
+    if (!parent) return tag;
+    const siblings = [...parent.children].filter(child => child.tagName === element.tagName);
+    const index = siblings.indexOf(element) + 1;
+    return `${stableSelector(parent)} > ${tag}:nth-of-type(${Math.max(1, index)})`;
+  }
+
+  function classifyProbeCandidate(candidate) {
+    const blob = normalize([candidate.text, candidate.ariaLabel, candidate.placeholder, candidate.dataTestId, candidate.dataGtmHandle].filter(Boolean).join(" "));
+    const kinds = [];
+    if (/^[A-Z][A-Z0-9.-]{0,11}$/.test(String(candidate.text || "").trim().toUpperCase())) kinds.push("symbol");
+    if (blob === "al" || blob === "alis" || blob === "buy" || (/\bal\b/.test(blob) && blob.length <= 24 && !/\bsat\b/.test(blob))) kinds.push("buy");
+    if (blob === "sat" || blob === "satis" || blob === "sell" || (/\bsat\b/.test(blob) && blob.length <= 24)) kinds.push("sell");
+    if (/\bpiyasa\b/.test(blob) || blob === "market") kinds.push("marketType");
+    if (blob === "limit" || (/\blimit\b/.test(blob) && blob.length <= 24)) kinds.push("limitType");
+    if (/\b(tutar|adet|miktar|quantity|amount)\b/.test(blob) || blob === "$" || candidate.tag === "input") kinds.push("amount");
+    if (/\$\s*\d/.test(candidate.text || "") || /\b(fiyat|price)\b/.test(blob)) kinds.push("price");
+    if (/\b(emri gonder|emir gonder|gonder|submit)\b/.test(blob)) kinds.push("submit");
+    if (/\b(onayla|onay|confirm)\b/.test(blob)) kinds.push("confirm");
+    if (candidate.role === "status" || candidate.role === "alert" || /\b(toast|durum|status)\b/.test(blob)) kinds.push("status");
+    if ((blob === "al" || blob === "sat") && (candidate.tag === "button" || candidate.role === "button") && !kinds.includes("submit")) kinds.push("submit");
+    return [...new Set(kinds)];
+  }
+
+  function probeOrderPanel() {
+    const nodes = [...document.querySelectorAll("button, [role='tab'], [role='button'], input, textarea, [role='status'], [role='alert'], [data-testid], [data-gtm-handle], span, div, p, h1, h2, h3")];
+    const candidates = [];
+    const seen = new Set();
+    for (const element of nodes) {
+      if (!isVisible(element)) continue;
+      const text = cellText(element);
+      const candidate = {
+        tag: element.tagName.toLowerCase(),
+        text,
+        ariaLabel: element.getAttribute("aria-label"),
+        placeholder: element.getAttribute("placeholder"),
+        dataTestId: element.getAttribute("data-testid") || element.getAttribute("data-test-id"),
+        dataGtmHandle: element.getAttribute("data-gtm-handle"),
+        role: element.getAttribute("role"),
+        selector: stableSelector(element)
+      };
+      const kinds = classifyProbeCandidate(candidate);
+      if (!kinds.length) continue;
+      const key = `${candidate.selector}|${candidate.text}|${kinds.join(",")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push({ ...candidate, kinds });
+      if (candidates.length >= 80) break;
+    }
+    return {
+      schema: "atlas.order-panel-probe.v1",
+      pageOrigin: location.origin,
+      capturedAt: new Date().toISOString(),
+      candidates
+    };
+  }
+
+  function querySelectorSafe(selector) {
+    if (!selector) return null;
+    try { return document.querySelector(selector); } catch { return null; }
+  }
+
+  function setNativeValue(element, value) {
+    const proto = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+    if (descriptor?.set) descriptor.set.call(element, value);
+    else element.value = value;
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function parsePrice(value) {
+    const match = String(value || "").replace(",", ".").match(/(\d+(?:\.\d+)?)/);
+    const price = match ? Number(match[1]) : NaN;
+    return Number.isFinite(price) && price > 0 ? price : null;
+  }
+
+  async function executeBrowserOrder(order, schema) {
+    const trace = [];
+    const reject = reason => ({ status: "rejected", reason, neden: reason, trace, clickedSubmit: false });
+    const selectors = schema?.selectors || {};
+    if (location.origin !== "https://atlas.getmidas.com") {
+      trace.push({ step: "origin", ok: false, detail: location.origin });
+      return reject("Sayfa kökeni https://atlas.getmidas.com değil · emir durduruldu");
+    }
+    trace.push({ step: "origin", ok: true, detail: "Atlas kökeni doğrulandı" });
+    const symbolNode = querySelectorSafe(selectors.symbolSelector);
+    const visibleSymbol = cellText(symbolNode || document.body).toUpperCase();
+    if (!visibleSymbol.includes(String(order.symbol || "").toUpperCase())) {
+      trace.push({ step: "symbol", ok: false, detail: visibleSymbol.slice(0, 40) });
+      return reject("Görünen sembol emir sembolü ile eşleşmiyor");
+    }
+    trace.push({ step: "symbol", ok: true, detail: order.symbol });
+    const sideSelector = order.side === "sell" ? selectors.sellTabSelector : selectors.buyTabSelector;
+    const sideNode = querySelectorSafe(sideSelector);
+    if (!sideNode || !isVisible(sideNode)) {
+      trace.push({ step: "side", ok: false, detail: order.side });
+      return reject(order.side === "sell" ? "Sat kontrolü bulunamadı" : "Al kontrolü bulunamadı");
+    }
+    sideNode.click();
+    trace.push({ step: "side", ok: true, detail: order.side === "sell" ? "Sat seçildi" : "Al seçildi" });
+    const amountNode = querySelectorSafe(selectors.amountInputSelector);
+    if (!amountNode || !isVisible(amountNode)) {
+      trace.push({ step: "amount", ok: false, detail: "Tutar alanı yok" });
+      return reject("Tutar veya adet alanı bulunamadı");
+    }
+    const amountValue = String(order.notionalUsd);
+    setNativeValue(amountNode, amountValue);
+    const readBack = String(amountNode.value || "");
+    const numeric = Number(String(readBack).replace(",", ".").replace(/[^\d.]/g, ""));
+    if (!(numeric > 0) || Math.abs(numeric - Number(amountValue)) > 0.011) {
+      trace.push({ step: "amount", ok: false, detail: readBack });
+      return reject("Tutar alanı yazılan değeri tutmadı");
+    }
+    trace.push({ step: "amount", ok: true, detail: readBack });
+    const priceNode = querySelectorSafe(selectors.priceSelector);
+    const visiblePrice = parsePrice(priceNode ? cellText(priceNode) : "");
+    if (!(order.expectedPrice > 0) || !(visiblePrice > 0)) {
+      trace.push({ step: "price", ok: false, detail: "Fiyat okunamadı" });
+      return reject("Görünen fiyat veya beklenen fiyat okunamadı");
+    }
+    const slip = Math.abs(visiblePrice - order.expectedPrice) / order.expectedPrice * 100;
+    if (slip > Number(order.maxSlippagePercent)) {
+      trace.push({ step: "price", ok: false, detail: `Sapma %${slip.toFixed(2)}` });
+      return reject(`Fiyat sapması limiti aşıldı · %${slip.toFixed(2)} > %${order.maxSlippagePercent}`);
+    }
+    trace.push({ step: "price", ok: true, detail: `$${visiblePrice}` });
+    const submitNode = querySelectorSafe(selectors.submitButtonSelector);
+    if (!submitNode || !isVisible(submitNode)) {
+      trace.push({ step: "submit", ok: false, detail: "Gönder düğmesi yok" });
+      return reject("Emri Gönder düğmesi bulunamadı");
+    }
+    if (submitNode.disabled || submitNode.getAttribute("aria-disabled") === "true") {
+      trace.push({ step: "submit", ok: false, detail: "Gönder düğmesi kapalı" });
+      return reject("Emri Gönder düğmesi etkin değil");
+    }
+    trace.push({ step: "submit", ok: true, detail: "Gönder düğmesi hazır" });
+    if (order.mode === "browser_dry_run") {
+      trace.push({ step: "dry-run", ok: true, detail: "Gönder ve Onayla tıklanmadı" });
+      return { status: "dry_run_ok", reason: "Dry-Run tamam · gönder tuşuna basılmadı", neden: "Dry-Run tamam · gönder tuşuna basılmadı", trace, clickedSubmit: false };
+    }
+    if (order.mode !== "browser_live") return reject("Tarayıcı emir kipi geçersiz");
+    submitNode.click();
+    trace.push({ step: "live-submit", ok: true, detail: "Emri Gönder tıklandı" });
+    const confirmNode = querySelectorSafe(selectors.confirmButtonSelector);
+    if (confirmNode && isVisible(confirmNode) && !confirmNode.disabled) {
+      confirmNode.click();
+      trace.push({ step: "confirm", ok: true, detail: "Onayla tıklandı" });
+    }
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return { status: "submitted", reason: "Tarayıcı emri gönderildi", neden: "Tarayıcı emri gönderildi", trace, clickedSubmit: true };
+  }
+
   function sendSnapshot({ force = false } = {}) {
     if (!active) return;
     const chartSent = sendVisibleCharts({ force });
@@ -469,6 +641,23 @@
         captureInterval = setInterval(sendSnapshot, 10000);
       }
       sendSnapshot({ force: true });
+    }
+    if (message?.type === "atlas:probe-order-panel") {
+      const report = probeOrderPanel();
+      sendRuntimeMessage({ type: "atlas:order-panel-probe", payload: report });
+      return;
+    }
+    if (message?.type === "atlas:execute-order") {
+      executeBrowserOrder(message.order, message.schema).then(result => {
+        sendRuntimeMessage({ type: "atlas:order-result", clientOrderId: message.order?.clientOrderId, result });
+      }).catch(error => {
+        sendRuntimeMessage({
+          type: "atlas:order-result",
+          clientOrderId: message.order?.clientOrderId,
+          result: { status: "rejected", reason: String(error?.message || "Tarayıcı emri durduruldu"), neden: "Tarayıcı emri durduruldu", trace: [] }
+        });
+      });
+      return;
     }
     if (message?.type === "atlas:end-capture") {
       active = false;

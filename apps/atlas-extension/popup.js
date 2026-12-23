@@ -1,4 +1,5 @@
 const connectButton = document.querySelector("#connect");
+const probeButton = document.querySelector("#probe");
 const stopButton = document.querySelector("#stop");
 const statusLight = document.querySelector("#status-light");
 const statusLabel = document.querySelector("#status-label");
@@ -40,6 +41,24 @@ connectButton.addEventListener("click", async () => {
     renderStatus({ status: "error", detail: error?.message || "Bağlantı başlatılamadı" });
   } finally {
     connectButton.disabled = false;
+  }
+});
+
+probeButton?.addEventListener("click", async () => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id || !tab.url?.startsWith("https://atlas.getmidas.com/")) {
+    renderStatus({ status: "error", detail: "Önce bu pencerede Atlas dashboard'u aç." });
+    return;
+  }
+  probeButton.disabled = true;
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "atlas:probe-order-panel", tabId: tab.id });
+    if (!result?.ok) throw new Error(result?.error || "Al/Sat paneli taranamadı");
+    renderStatus({ status: "connected", detail: "Al/Sat paneli tarandı. Hiçbir emir düğmesine basılmadı." });
+  } catch (error) {
+    renderStatus({ status: "error", detail: error?.message || "Al/Sat paneli taranamadı" });
+  } finally {
+    probeButton.disabled = false;
   }
 });
 

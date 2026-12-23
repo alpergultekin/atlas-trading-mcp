@@ -1,6 +1,6 @@
 import { getStrategyMode } from "./strategy-modes.mjs";
 import { applyCapitalDelta, createPaperLedger, ledgerEquity, publicLedger } from "./paper-ledger.mjs";
-import { DEFAULT_RISK_POLICY } from "./risk-policy.mjs";
+import { DEFAULT_RISK_POLICY, EXECUTION_MODES } from "./risk-policy.mjs";
 
 export const PAPER_SLEEVES_FILE = "paper-sleeves.json";
 export const MAX_SLEEVES = 4;
@@ -53,7 +53,8 @@ export function createSleeve({
   lastCycleAt = null,
   startedAt = null,
   lastPipeline = null,
-  lastSnapshotAt = null
+  lastSnapshotAt = null,
+  executionMode = "paper"
 } = {}, policy = DEFAULT_RISK_POLICY) {
   const resolvedMode = getStrategyMode(mode)?.active ? mode : "day";
   const budget = Number.isFinite(Number(capital)) && Number(capital) > 0 ? Number(capital) : policy.capital;
@@ -74,7 +75,8 @@ export function createSleeve({
     lastCycleAt: typeof lastCycleAt === "string" ? lastCycleAt : null,
     startedAt: typeof startedAt === "string" ? startedAt : null,
     lastPipeline: lastPipeline && typeof lastPipeline === "object" ? lastPipeline : null,
-    lastSnapshotAt: typeof lastSnapshotAt === "string" ? lastSnapshotAt : null
+    lastSnapshotAt: typeof lastSnapshotAt === "string" ? lastSnapshotAt : null,
+    executionMode: EXECUTION_MODES.includes(executionMode) ? executionMode : "paper"
   };
 }
 
@@ -157,6 +159,7 @@ export function publicSleeve(sleeve, policy) {
     pnl: cents(ledger.equity - sleeve.capital),
     ledger,
     pipeline: sleeve.lastPipeline || null,
+    executionMode: sleeve.executionMode || "paper",
     execution: "paper",
     liveExecution: "locked"
   };
@@ -209,6 +212,7 @@ export function persistableSleeves({ activeSleeveId, sleeves }) {
       startedAt: sleeve.startedAt,
       lastPipeline: sleeve.lastPipeline,
       lastSnapshotAt: sleeve.lastSnapshotAt,
+      executionMode: sleeve.executionMode || "paper",
       ledger: sleeve.ledger
     })),
     updatedAt: new Date().toISOString()

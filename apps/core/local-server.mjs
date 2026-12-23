@@ -37,7 +37,15 @@ function headers(response, contentType = "application/json; charset=utf-8") {
 function isAllowedLocalApiRequest(request) {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   if (!hosts.includes(request.headers.host)) return false;
-  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method) && request.headers.origin !== `http://${request.headers.host}`) return false;
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+    const origin = request.headers.origin;
+    const dashboardOrigin = origin === `http://${request.headers.host}`;
+    const extensionOrigin = /^chrome-extension:\/\/[a-p]{32}$/.test(String(origin || ""));
+    const atlasBridge = String(request.url || "").startsWith("/api/atlas/order-panel-schema")
+      || String(request.url || "").startsWith("/api/atlas/orders");
+    if (atlasBridge) return dashboardOrigin || extensionOrigin;
+    if (!dashboardOrigin) return false;
+  }
   return true;
 }
 
@@ -99,7 +107,7 @@ const research = createResearchService({getSnapshot,getQuotes,scheduleEnabled:po
 const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes, loadPortfolio: getSnapshot });
 async function readJson(request) {
   let body="";
-  for await (const chunk of request) { body+=chunk; if(body.length>8192)throw Error("İstek çok büyük"); }
+  for await (const chunk of request) { body+=chunk; if(body.length>65536)throw Error("İstek çok büyük"); }
   return JSON.parse(body || "{}");
 }
 
