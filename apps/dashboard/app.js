@@ -836,7 +836,7 @@ $("#risk-form").addEventListener("submit", async event => {
     const message = await savePolicy(policy);
     $("#risk-message").textContent = message;
     showToast(message);
-    renderAll();
+    await refresh();
   } catch (error) {
     $("#risk-message").textContent = error.message;
   }
@@ -917,6 +917,7 @@ $("#save-layered-risk")?.addEventListener("click", async () => {
     $("#layered-risk-message").textContent = "Katmanlı risk kaydedildi.";
     showToast(message);
     fillPolicyForm(state.policy);
+    await refresh();
   } catch (error) {
     $("#layered-risk-message").textContent = error.message;
   }
@@ -929,8 +930,23 @@ $("#reset-defaults").addEventListener("click", async () => {
     $("#risk-message").textContent = message;
     showToast("Varsayılan limitler yüklendi.");
     closeSettings();
-    renderAll();
+    await refresh();
   } catch (error) {
+    showToast(error.message);
+  }
+});
+
+$("#reset-paper")?.addEventListener("click", async () => {
+  const confirmed = window.confirm("Açık paper pozisyonları ve işlem geçmişi temizlenip bakiye mevcut sermaye ile sıfırlansın mı?");
+  if (!confirmed) return;
+  try {
+    const result = await request("/api/bot/reset-paper", jsonPost({}));
+    if (!result.ok) throw new Error(result.data?.error || "Paper defteri sıfırlanamadı.");
+    if ($("#reset-paper-message")) $("#reset-paper-message").textContent = "Paper defteri mevcut sermaye ile sıfırlandı.";
+    showToast("Paper bakiyesi sıfırlandı.");
+    await refresh();
+  } catch (error) {
+    if ($("#reset-paper-message")) $("#reset-paper-message").textContent = error.message;
     showToast(error.message);
   }
 });

@@ -26,10 +26,12 @@ export function createPaperLedger(policy = DEFAULT_RISK_POLICY, saved = {}) {
     Number.isFinite(trade.quantity) && Number.isFinite(trade.price)
   ).slice(0, 500) : [];
   const cash = Number.isFinite(cashValue) ? Math.max(0, cashValue) : risk.capital;
-  const equityPeak = Number.isFinite(saved.equityPeak) ? saved.equityPeak : Math.max(risk.capital, cash);
+  const capital = recordedLedgerCapital(saved, risk, cash, positions, trades);
+  const equityPeak = Number.isFinite(saved.equityPeak) ? saved.equityPeak : Math.max(capital, cash);
   const dayStartEquity = Number.isFinite(saved.dayStartEquity) ? saved.dayStartEquity : cash;
   return {
     schema: "atlas.paper-ledger.v1",
+    capital: cents(capital),
     cash: cents(cash),
     positions,
     trades,
@@ -182,6 +184,60 @@ export function closeLedgerPosition(ledger, symbol, price, reason, time) {
   });
 }
 
+function recordedLedgerCapital(saved, risk, cash, positions, trades) {
+  const savedCapital = Number(saved?.capital);
+  if (Number.isFinite(savedCapital) && savedCapital > 0) return savedCapital;
+  if (!positions.length && !trades.length) {
+    return Number.isFinite(Number(saved?.cash)) ? cash : risk.capital;
+  }
+  const cost = positions.reduce((sum, position) => sum + position.quantity * position.averageEntry, 0);
+  const realized = trades.reduce((sum, trade) => {
+    if (trade.side !== "sell" && trade.side !== "stop") return sum;
+    return sum + (Number(trade.realizedPnl) || 0);
+  }, 0);
+  const inferred = cash + cost - realized;
+  return inferred > 0 ? inferred : risk.capital;
+}
+
+function ledgerPolicy(capital) {
+  const safeCapital = Number.isFinite(capital) && capital > 0 ? capital : DEFAULT_RISK_POLICY.capital;
+  return {
+    ...DEFAULT_RISK_POLICY,
+    capital: safeCapital,
+    maxOrderValue: Math.min(DEFAULT_RISK_POLICY.maxOrderValue, safeCapital)
+  };
+}
+
+export function applyCapitalDelta(ledger, targetCapital) {
+  const target = Number(targetCapital);
+  if (!Number.isFinite(target) || target <= 0) {
+    throw new Error("Sermaye pozitif ve sonlu bir sayı olmalıdır");
+  }
+  const recordedHint = Number.isFinite(ledger?.capital) && ledger.capital > 0 ? ledger.capital : DEFAULT_RISK_POLICY.capital;
+  const current = createPaperLedger(ledgerPolicy(recordedHint), ledger || {});
+  const empty = current.trades.length === 0 && current.positions.length === 0;
+  if (empty) return createPaperLedger(ledgerPolicy(target));
+
+  const recorded = Number.isFinite(current.capital) && current.capital > 0 ? current.capital : recordedHint;
+  const delta = cents(target - recorded);
+  if (delta === 0) {
+    current.capital = cents(target);
+    return current;
+  }
+  if (delta < 0 && current.cash + delta < -1e-8) {
+    throw new Error("Sermaye azaltılamadı: paper nakit yetersiz. Açık paper pozisyonlarını kapatın veya Ayarlar’dan Paper bakiyesini sıfırla kullanın.");
+  }
+
+  const next = structuredClone(current);
+  next.cash = cents(Math.max(0, next.cash + delta));
+  next.capital = cents(target);
+  next.dayStartEquity = cents(next.dayStartEquity + delta);
+  const equity = ledgerEquity(next);
+  next.equityPeak = cents(Math.max(next.equityPeak + delta, equity));
+  next.updatedAt = new Date().toISOString();
+  return next;
+}
+
 export function publicLedger(ledger, policy) {
   const equity = ledgerEquity(ledger);
   return {
@@ -189,7 +245,7 @@ export function publicLedger(ledger, policy) {
     equity,
     exposure: ledgerExposure(ledger),
     drawdownPercent: Math.round(ledgerDrawdownPercent(ledger) * 100) / 100,
-    capital: policy?.capital ?? null,
+    capital: Number.isFinite(ledger?.capital) ? ledger.capital : (policy?.capital ?? null),
     execution: "paper",
     liveExecution: "locked"
   };
