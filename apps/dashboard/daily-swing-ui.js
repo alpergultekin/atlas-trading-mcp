@@ -177,10 +177,96 @@ $("#watchlist-items")?.addEventListener("click", event => {
   saveWatchlist(getWatchlist().filter(entry => entry.market !== market || entry.symbol !== symbol));
 });
 
+const STAGE_LABELS = {
+  insufficient: "Yetersiz veri",
+  watch: "İzle",
+  setup: "Kurulum",
+  ready: "Hazır",
+  extended: "Uzamış"
+};
+const REGIME_LABELS = {
+  risk_on: "Risk-on",
+  neutral: "Nötr",
+  risk_off: "Risk-off"
+};
+
+let researchLoadedAt = 0;
+let researchLoading = false;
+
+function metricText(value, suffix = "") {
+  return Number.isFinite(value) ? `${value}${suffix}` : "—";
+}
+
+function renderCandidates(report) {
+  const badge = $("#regime-badge");
+  const explanation = $("#regime-explanation");
+  const list = $("#candidate-list");
+  if (!badge || !list) return;
+  const regime = report?.regime || "neutral";
+  badge.textContent = REGIME_LABELS[regime] || "Nötr";
+  badge.className = `badge ${regime === "risk_on" ? "regime-on" : regime === "risk_off" ? "regime-off" : "regime-neutral"}`;
+  explanation.textContent = report?.regimeDetail?.explanation || "Piyasa rejimi nötr kabul edildi.";
+  const rows = Array.isArray(report?.candidates) ? report.candidates.slice(0, 6) : [];
+  if (!rows.length) {
+    list.innerHTML = '<p class="empty-state">Puanlanacak aday yok. Takip listesine sembol ekle veya Atlas kotasyonunu bekle.</p>';
+    return;
+  }
+  list.innerHTML = rows.map(item => {
+    const metrics = item.metrics || {};
+    const reason = (item.reasons || [])[0] || "Gerekçe yok.";
+    const warning = (item.warnings || [])[0];
+    return `<article class="candidate">
+      <div class="candidate-top">
+        <strong>${escapeHtml(item.symbol)}</strong>
+        <span>Puan ${escapeHtml(item.score)}</span>
+        <span>${escapeHtml(STAGE_LABELS[item.stage] || item.stage || "İzle")}</span>
+      </div>
+      <div class="candidate-metrics">RVOL ${escapeHtml(metricText(metrics.rvol))} · Sıkılık ${escapeHtml(metricText(metrics.tightness))} · Kırılım ${escapeHtml(metricText(metrics.breakoutDistancePct, "%"))}</div>
+      <p>${escapeHtml(reason)}</p>
+      ${warning ? `<p class="hint">${escapeHtml(warning)}</p>` : ""}
+    </article>`;
+  }).join("");
+}
+
+function renderPostmortem(report) {
+  if (!$("#pm-executed")) return;
+  $("#pm-executed").textContent = Number.isFinite(report?.counts?.executed) ? String(report.counts.executed) : "—";
+  $("#pm-holds").textContent = Number.isFinite(report?.counts?.holds) ? String(report.counts.holds) : "—";
+  $("#pm-vetoed").textContent = Number.isFinite(report?.counts?.vetoed) ? String(report.counts.vetoed) : "—";
+  const filter = report?.topProtectiveRule;
+  $("#pm-filter").textContent = filter
+    ? `En çok koruyan filtre: ${filter.label} (${filter.count} veto).`
+    : "Bugün kayda geçen bir risk vetosu yok.";
+  const highlights = Array.isArray(report?.highlights) ? report.highlights : [];
+  $("#pm-highlights").innerHTML = highlights.length
+    ? highlights.map(item => `<li>${escapeHtml(item)}</li>`).join("")
+    : "<li>Henüz gün sonu incelemesi yok.</li>";
+}
+
+async function refreshResearch(force = false) {
+  if (researchLoading) return;
+  if (!force && Date.now() - researchLoadedAt < 45_000) return;
+  researchLoading = true;
+  try {
+    const symbols = getWatchlist().map(item => item.symbol).join(",");
+    const [candidates, postmortem] = await Promise.all([
+      fetch(`/api/research/candidates?symbols=${encodeURIComponent(symbols)}`, { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null),
+      fetch("/api/bot/postmortem", { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null)
+    ]);
+    if (candidates) renderCandidates(candidates);
+    if (postmortem) renderPostmortem(postmortem);
+    researchLoadedAt = Date.now();
+  } finally {
+    researchLoading = false;
+  }
+}
+
 window.addEventListener("atlas:state", () => {
   renderPerformance();
   renderWatchlist();
+  refreshResearch();
 });
 
 renderPerformance();
 renderWatchlist();
+refreshResearch(true);

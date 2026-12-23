@@ -501,6 +501,70 @@ td { font-size: 15px; }
 
 .research-box h3 { margin-bottom: 8px; }
 
+.regime-row {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+  justify-items: start;
+}
+
+.regime-row p { color: var(--muted); font-size: 15px; }
+
+.badge.regime-on { background: #16382f; color: var(--green); }
+.badge.regime-off { background: #3a1d22; color: var(--red); }
+.badge.regime-neutral { background: #2a3140; color: var(--amber); }
+
+.candidate-list { display: grid; gap: 10px; }
+
+.candidate {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 15px;
+}
+
+.candidate-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  font-size: 15px;
+}
+
+.candidate-metrics { color: var(--label); font-size: 14px; }
+
+.candidate p { font-size: 15px; }
+
+.postmortem-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 160px));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.postmortem-metrics span { display: block; color: var(--label); font-size: 14px; font-weight: 650; }
+
+.postmortem-metrics strong { display: block; margin-top: 4px; font-size: 22px; }
+
+.highlight-list {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.drawer-section label.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+}
+
+.toggle-row input { width: auto; min-height: 20px; }
+
 @media (max-width: 1100px) {
   .bot-grid, .metric-row, .risk-grid { grid-template-columns: 1fr 1fr; }
 }
@@ -511,7 +575,7 @@ td { font-size: 15px; }
   .brand-name { font-size: 15px; }
   .tabs { order: 3; width: 100%; }
   .tab { flex: 1; }
-  .bot-grid, .metric-row, .risk-grid { grid-template-columns: 1fr; }
+  .bot-grid, .metric-row, .risk-grid, .postmortem-metrics { grid-template-columns: 1fr; }
   .kill-switch { margin-left: 0; width: 100%; }
   .status-bar { position: static; padding-top: 10px; padding-bottom: 10px; gap: 10px 14px; }
   .status-item { min-width: 0; }

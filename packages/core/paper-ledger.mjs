@@ -74,6 +74,16 @@ export function ledgerExposure(ledger) {
   }, 0));
 }
 
+export function consecutiveLosingTrades(ledger) {
+  let count = 0;
+  for (const trade of ledger?.trades || []) {
+    if (trade.side !== "sell" && trade.side !== "stop") continue;
+    if ((Number(trade.realizedPnl) || 0) < 0) count += 1;
+    else break;
+  }
+  return count;
+}
+
 export function ledgerDrawdownPercent(ledger) {
   const equity = ledgerEquity(ledger);
   if (!(ledger.equityPeak > 0)) return 0;

@@ -62,6 +62,55 @@ test("stale or missing quotes veto new entries", () => {
   const stale = buy({ quotes: { connected: false, stale: true, ageMs: 45_000, snapshot: { quotes: [{ symbol: "SOXL", price: 40, currency: "USD" }] } } });
   assert.equal(stale.allowed, false);
   assert.equal(stale.checks.find(check => check.name === "dataFreshness").passed, false);
+  assert.match(stale.reasons.join(" "), /Veri eski veya yok · yeni giriş yok/);
+});
+
+test("consecutive losing paper trades pause new entries", () => {
+  const losing = createPaperLedger(policy, {
+    cash: 100,
+    trades: [
+      { side: "stop", symbol: "AAA", quantity: 1, price: 9, realizedPnl: -1 },
+      { side: "sell", symbol: "BBB", quantity: 1, price: 9, realizedPnl: -1 },
+      { side: "sell", symbol: "CCC", quantity: 1, price: 9, realizedPnl: -1 }
+    ]
+  });
+  const blocked = buy({ ledger: losing });
+  const allowed = buy({
+    ledger: createPaperLedger(policy, {
+      cash: 100,
+      trades: [
+        { side: "sell", symbol: "AAA", quantity: 1, price: 11, realizedPnl: 1 },
+        { side: "sell", symbol: "BBB", quantity: 1, price: 9, realizedPnl: -1 }
+      ]
+    })
+  });
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.checks.find(check => check.name === "consecutiveLosses").passed, false);
+  assert.match(blocked.reasons.join(" "), /Ardışık zarar freni/);
+  assert.equal(allowed.allowed, true);
+});
+
+test("risk-off veto stays off by default and blocks only when enabled", () => {
+  const open = evaluateRisk({
+    decision: { action: "buy", symbol: "SOXL", stop: 38.8, target: 42.4 },
+    ledger: createPaperLedger(policy),
+    policy,
+    quotes: quotes(),
+    clock: { now, date: "2026-12-21", minute: 600 },
+    regime: "risk_off"
+  });
+  const blocked = evaluateRisk({
+    decision: { action: "buy", symbol: "SOXL", stop: 38.8, target: 42.4 },
+    ledger: createPaperLedger(policy),
+    policy: { ...policy, blockEntriesInRiskOff: true },
+    quotes: quotes(),
+    clock: { now, date: "2026-12-21", minute: 600 },
+    regime: "risk_off"
+  });
+  assert.equal(open.allowed, true);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.checks.find(check => check.name === "riskOff").passed, false);
+  assert.match(blocked.reasons.join(" "), /risk-off/);
 });
 
 test("daily loss limit allows a buy under the cap and blocks at the cap", () => {
