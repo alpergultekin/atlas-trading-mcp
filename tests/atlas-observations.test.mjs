@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {atlasObservations,regularAtlasBars,loadAtlasObservations} from "../packages/core/atlas-observations.mjs";
+import {atlasObservations,regularAtlasBars,extendedAtlasBars,loadAtlasObservations} from "../packages/core/atlas-observations.mjs";
 
 const bucket=(iso,fields={})=>{
   const t=Date.parse(iso);
@@ -28,6 +28,15 @@ test("regular Atlas aggregation keeps a continuous current-session prefix only",
   assert.equal(bars[0].volume,3000);
   const gap=regularAtlasBars(observations.filter(x=>x.minute!==575),15,start+40*60000);
   assert.equal(gap.length,0);
+});
+test("extended Atlas bars keep pre-market five-minute observations",()=>{
+  const start=Date.parse("2026-12-21T04:00:00-05:00");
+  const observations=atlasObservations(Array.from({length:6},(_,i)=>bucket(new Date(start+i*300000).toISOString())),
+    "SOXL",start+40*60000);
+  assert.equal(regularAtlasBars(observations,5,start+40*60000).length,0);
+  const bars=extendedAtlasBars(observations,5,start+40*60000);
+  assert.equal(bars.length,6);
+  assert.equal(bars[0].minute,240);
 });
 test("Atlas archive loader is local-only and returns no invented observations",async()=>{
   const rows=await loadAtlasObservations("SOXL",{now:Date.now(),reader:async(_name,fallback)=>fallback});

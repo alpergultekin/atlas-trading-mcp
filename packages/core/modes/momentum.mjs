@@ -1,5 +1,6 @@
-import { hold, lastPrice, normalizeDecision, sessionBars, usdQuotes, visibleSymbols } from "./contract.mjs";
+import { extendedSessionBars, hold, lastPrice, normalizeDecision, sessionBars, usdQuotes, visibleSymbols } from "./contract.mjs";
 import { recentMomentum } from "./samples.mjs";
+import { isExtendedHoursEnabled } from "../risk-policy.mjs";
 
 export const momentumMode = {
   id: "momentum",
@@ -11,13 +12,15 @@ export const momentumMode = {
     const minute = clock?.minute;
     const date = clock?.date;
     const end = clock?.early ? 780 : 960;
+    const extended = isExtendedHoursEnabled(policy) && clock?.extendedHoursEnabled !== false;
     if (!clock || minute == null) return hold("Seans saati yok");
-    if (minute < 570 || minute >= end) return hold("Momentum modu · normal seans dışında bekleniyor");
+    if (!extended && (minute < 570 || minute >= end)) return hold("Momentum modu · normal seans dışında bekleniyor");
+    if (extended && (clock.phase === "closed" || clock.tradable === false)) return hold("Momentum modu · piyasa kapalı, bekleniyor");
 
     const quotesBySymbol = new Map(usdQuotes(quotes).map(quote => [quote.symbol, quote]));
     const ranked = [];
     for (const symbol of visibleSymbols(quotes, policy)) {
-      const symbolBars = sessionBars(bars, symbol, date);
+      const symbolBars = extended ? extendedSessionBars(bars, symbol, clock) : sessionBars(bars, symbol, date);
       const quote = quotesBySymbol.get(symbol);
       const price = lastPrice(symbolBars, quote);
       const momentum = recentMomentum(symbolBars, quote?.capturedAt || symbolBars.at(-1)?.time);

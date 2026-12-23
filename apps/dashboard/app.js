@@ -38,6 +38,7 @@ const DEFAULT_POLICY = Object.freeze({
   convictionWeights: { ...DEFAULT_CONVICTION_WEIGHTS },
   nightlyResearchEnabled: false,
   convictionEnabled: true,
+  extendedHoursEnabled: true,
   mode: "day"
 });
 
@@ -54,6 +55,10 @@ const state = {
   ledger: emptyLedger(),
   decisions: [],
   pipeline: null,
+  dataSource: "none",
+  dataSourceLabel: "Veri yok",
+  sessionPhase: "closed",
+  sessionPhaseLabel: "Kapalı",
   conviction: null,
   health: null,
   toastTimer: 0,
@@ -165,6 +170,7 @@ function readPolicyForm() {
     convictionWeights: readConvictionWeights(),
     nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
     convictionEnabled: $("#risk-conviction-enabled") ? Boolean($("#risk-conviction-enabled").checked) : state.policy.convictionEnabled !== false,
+    extendedHoursEnabled: $("#risk-extended-hours") ? Boolean($("#risk-extended-hours").checked) : state.policy.extendedHoursEnabled !== false,
     mode
   };
   normalizeRiskSettings(policy);
@@ -198,6 +204,7 @@ function fillPolicyForm(policy) {
   if ($("#risk-riskoff")) $("#risk-riskoff").checked = Boolean(policy.blockEntriesInRiskOff);
   if ($("#risk-nightly")) $("#risk-nightly").checked = Boolean(policy.nightlyResearchEnabled);
   if ($("#risk-conviction-enabled")) $("#risk-conviction-enabled").checked = policy.convictionEnabled !== false;
+  if ($("#risk-extended-hours")) $("#risk-extended-hours").checked = policy.extendedHoursEnabled !== false;
   if ($("#risk-min-score")) $("#risk-min-score").value = policy.minConvictionScore ?? 65;
   if ($("#risk-max-concurrent")) $("#risk-max-concurrent").value = policy.maxConcurrentPositions ?? 1;
   if ($("#risk-conviction-stop")) $("#risk-conviction-stop").value = policy.convictionStopLossPct ?? 14;
@@ -309,12 +316,12 @@ function renderBotState() {
     banner.textContent = "Kill Switch açık. Yeni giriş yok. Devam etmek için Kill Switch’i kapat.";
     return;
   }
-  if (state.connection === "Kapalı") {
-    banner.textContent = "Atlas bağlantısı kapalı. Atlas sekmesinde eklentiyi açıp bağlantıyı başlat.";
-    return;
-  }
-  if (state.connection === "Eski veri") {
-    banner.textContent = "Atlas verisi eski. Bot yeni giriş yapmaz; görünür listeyi yenile.";
+  if (state.connection === "Kapalı" || state.connection === "Eski veri") {
+    banner.textContent = state.dataSource === "yahoo-extended"
+      ? "Atlas bağlı değil. Tarama Yahoo 24/5 fiyatlarıyla sürüyor."
+      : (state.connection === "Eski veri"
+        ? "Atlas verisi eski. Yahoo 24/5 yedek kaynağı denenir; iki kaynak da eskiyse yeni giriş yok."
+        : "Atlas bağlantısı kapalı. Yahoo 24/5 ile tarama yapılabilir; Atlas açılırsa canlı kotasyon tercih edilir.");
     return;
   }
   if (state.botRunning) {
@@ -359,7 +366,7 @@ function scanEmptyReason(pipeline) {
     pipeline?.riskGate?.neden
   ].filter(Boolean).join(" ");
   if (/Kill Switch/.test(text)) return "Kill Switch açık · tarama yapılmadı";
-  if (/eski|bağlı değil|Veri eski/.test(text)) return "Midas Atlas eklentisi bağlı değil veya veri eski · tarama yapılmadı";
+  if (/eski|bağlı değil|Veri eski|Yahoo/.test(text)) return pipeline?.scanReason || "Atlas ve Yahoo verisi yok veya eski · tarama yapılmadı";
   if (/Günlük zarar/.test(text)) return "Günlük zarar limiti · tarama yapılmadı";
   if (/Azami düşüş|düşüş limiti/.test(text)) return "Azami düşüş limiti · tarama yapılmadı";
   return "Görünür USD hisse yok · tarama yapılmadı";
@@ -400,6 +407,12 @@ function renderPipeline() {
       : (conviction?.verdict
         || (conviction?.rejectedReasons && conviction.rejectedReasons[0])
         || (conviction?.selectedSymbol ? `Conviction geçti · ${conviction.selectedSymbol}` : "Conviction filtresi bot döngüsünden sonra görünür."));
+  }
+  if ($("#pipeline-data-source")) {
+    $("#pipeline-data-source").textContent = pipeline?.dataSourceLabel || state.dataSourceLabel || "Veri yok";
+  }
+  if ($("#pipeline-session-phase")) {
+    $("#pipeline-session-phase").textContent = pipeline?.sessionPhaseLabel || state.sessionPhaseLabel || "—";
   }
   if (!screened) return;
   if (!pipeline) {
@@ -560,6 +573,13 @@ async function refresh() {
     if (typeof botStatus.data.killSwitch === "boolean") state.killSwitch = botStatus.data.killSwitch;
     state.pipeline = botStatus.data.pipeline || state.pipeline;
     state.conviction = botStatus.data.conviction || botStatus.data.pipeline?.conviction || state.conviction;
+    state.dataSource = botStatus.data.dataSource || botStatus.data.pipeline?.dataSource || state.dataSource;
+    state.dataSourceLabel = botStatus.data.dataSourceLabel || botStatus.data.pipeline?.dataSourceLabel || state.dataSourceLabel;
+    state.sessionPhase = botStatus.data.sessionPhase || botStatus.data.pipeline?.sessionPhase || state.sessionPhase;
+    state.sessionPhaseLabel = botStatus.data.sessionPhaseLabel || botStatus.data.pipeline?.sessionPhaseLabel || state.sessionPhaseLabel;
+    if (typeof botStatus.data.policy?.extendedHoursEnabled === "boolean") {
+      state.policy.extendedHoursEnabled = botStatus.data.policy.extendedHoursEnabled;
+    }
   } else {
     state.botRunning = Boolean(multi.data?.config?.enabled);
   }
@@ -750,6 +770,10 @@ $("#bot-cycle")?.addEventListener("click", async () => {
     if (!result.ok) throw new Error(result.data?.error || "Paper döngüsü çalışmadı.");
     state.pipeline = result.data?.pipeline || result.data?.trace || state.pipeline;
     state.conviction = result.data?.conviction || result.data?.pipeline?.conviction || state.conviction;
+    state.dataSource = result.data?.dataSource || result.data?.pipeline?.dataSource || state.dataSource;
+    state.dataSourceLabel = result.data?.dataSourceLabel || result.data?.pipeline?.dataSourceLabel || state.dataSourceLabel;
+    state.sessionPhase = result.data?.sessionPhase || result.data?.pipeline?.sessionPhase || state.sessionPhase;
+    state.sessionPhaseLabel = result.data?.sessionPhaseLabel || result.data?.pipeline?.sessionPhaseLabel || state.sessionPhaseLabel;
     showToast("Paper karar döngüsü tamamlandı.");
     await refresh();
   } catch (error) {
@@ -798,6 +822,7 @@ $("#save-layered-risk")?.addEventListener("click", async () => {
       convictionWeights: readConvictionWeights(),
       nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
       convictionEnabled: $("#risk-conviction-enabled") ? Boolean($("#risk-conviction-enabled").checked) : state.policy.convictionEnabled !== false,
+      extendedHoursEnabled: $("#risk-extended-hours") ? Boolean($("#risk-extended-hours").checked) : state.policy.extendedHoursEnabled !== false,
       killSwitch: state.killSwitch
     };
     const message = await savePolicy(policy);

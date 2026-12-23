@@ -31,6 +31,26 @@ export function sessionBars(bars, symbol, date) {
   return date ? list.filter(bar => !bar.date || bar.date === date) : list;
 }
 
+export function extendedSessionBars(bars, symbol, clock) {
+  const list = sessionBars(bars, symbol);
+  if (!clock?.date) return list;
+  const minute = clock.minute;
+  return list.filter(bar => {
+    if (!bar.date || bar.date === clock.date) {
+      const barMinute = Number.isFinite(bar.minute) ? bar.minute : null;
+      return barMinute == null || (barMinute >= 240 && barMinute < 1200) || minute == null;
+    }
+    if (minute != null && minute < 240) {
+      const previous = new Date(`${clock.date}T12:00:00Z`);
+      previous.setUTCDate(previous.getUTCDate() - 1);
+      const prevDate = previous.toISOString().slice(0, 10);
+      const barMinute = Number.isFinite(bar.minute) ? bar.minute : null;
+      return bar.date === prevDate && (barMinute == null || barMinute >= 1200 || barMinute >= 960);
+    }
+    return false;
+  });
+}
+
 export function quoteList(quotes) {
   if (Array.isArray(quotes?.snapshot?.quotes)) return quotes.snapshot.quotes;
   if (Array.isArray(quotes?.quotes)) return quotes.quotes;

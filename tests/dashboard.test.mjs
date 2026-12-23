@@ -95,6 +95,12 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /id="pipeline-scan-hint"/);
   assert.match(html, /id="pipeline-signal-hint"/);
   assert.match(html, /id="pipeline-gate-hint"/);
+  assert.match(html, /id="risk-extended-hours"/);
+  assert.match(html, /Uzatılmış saatler \(24\/5\)/);
+  assert.match(html, /id="extended-hours-hint"/);
+  assert.match(html, /id="pipeline-data-source"/);
+  assert.match(html, /id="pipeline-session-phase"/);
+  assert.match(html, /Yahoo 24\/5/);
 });
 
 test("dashboard removes dead controls and keeps readable empty states", async () => {
@@ -150,6 +156,8 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.equal(app.includes("atlas-risk-settings"), false);
   assert.match(app, /Kill Switch/);
   assert.match(app, /convictionEnabled/);
+  assert.match(app, /extendedHoursEnabled/);
+  assert.match(app, /Yahoo 24\/5|yahoo-extended/);
   assert.match(app, /Conviction katmanı kapalı/);
   assert.match(app, /scanEmptyReason|scanReason/);
   assert.match(app, /0 aday tarandı|screenedCount === 0/);

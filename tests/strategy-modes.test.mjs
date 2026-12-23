@@ -104,7 +104,7 @@ test("day mode buys an opening-range breakout and flattens near the close", () =
     bars,
     quotes: quotes({ AAPL: 101.5 }),
     positions: [],
-    policy: DEFAULT_RISK_POLICY,
+    policy: { ...DEFAULT_RISK_POLICY, extendedHoursEnabled: false },
     clock
   });
   assert.equal(entry[0].action, "buy");
@@ -113,7 +113,7 @@ test("day mode buys an opening-range breakout and flattens near the close", () =
     bars,
     quotes: quotes({ AAPL: 101.5 }),
     positions: [{ symbol: "AAPL", quantity: 1, averageEntry: 101.5 }],
-    policy: DEFAULT_RISK_POLICY,
+    policy: { ...DEFAULT_RISK_POLICY, extendedHoursEnabled: false },
     clock: { date: "2026-12-21", minute: 956, early: false }
   });
   assert.equal(flatten[0].action, "sell");

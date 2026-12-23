@@ -204,7 +204,7 @@ export function scoreCandidate({
   const price = lastClose(series, quote);
   const insufficient = series.length < MIN_BARS || !(price > 0);
   if (insufficient) warnings.push("Yetersiz geçmiş · aday puanı sınırlı");
-  if (!dataFresh) warnings.push("Atlas kotasyonu taze değil · araştırma yine de yerel geçmişle yapıldı");
+  if (!dataFresh) warnings.push("Kotasyon taze değil · araştırma yine de yerel geçmişle yapıldı");
 
   const tightness = tightnessMetric(series);
   const relativeStrength = relativeStrengthMetric(series, benchmarkBars);

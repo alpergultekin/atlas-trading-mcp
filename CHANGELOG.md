@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added 24/5 paper scanning with a two-tier quote source: fresh Midas Atlas watchlist quotes stay primary, and Yahoo Finance extended-hours 5-minute data is the fallback when Atlas is disconnected or stale. Frozen or missing prices still block new entries.
+- Added `extendedHoursEnabled` (default `true`) so Gün İçi and Momentum can evaluate paper signals during pre-market, regular, after-hours, and weekday overnight sessions. Ayarlar has an **Uzatılmış saatler (24/5)** toggle, and Karar Akışı shows `Atlas Canlı` or `Yahoo 24/5`.
+- Scanning uses a liquid standalone US equity/ETF universe when Atlas quotes are absent, still respects `allowedSymbols`, and never reads the real Atlas portfolio snapshot.
 - Added `convictionEnabled` (default `true`) so the Conviction layer can be turned off from the Ayarlar drawer. When off, Swing, Breakout, and Index/ETF modes keep their pre-Conviction paper rules; base risk guards stay in place. Turkish status text reports whether Conviction is active or bypassed.
 - Karar Akışı now explains why a cycle scanned 0 candidates (Atlas disconnected/stale, Kill Switch, daily loss/drawdown halt, or no visible USD symbols) and adds a compact dismissible Buradan başla strip on the Bot tab.
 

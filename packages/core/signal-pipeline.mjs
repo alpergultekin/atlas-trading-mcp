@@ -77,7 +77,8 @@ export function runSignalPipeline({
   policy,
   clock,
   dataFresh = false,
-  regime = "neutral"
+  regime = "neutral",
+  dataSource = "none"
 } = {}) {
   const mode = resolveActiveMode(modeId);
   const symbols = visibleSymbols(quotes, policy);
@@ -190,7 +191,10 @@ export function runSignalPipeline({
     screenedCount: screened.candidates.length,
     scanReason: screened.candidates.length
       ? null
-      : "Görünür USD hisse yok · tarama yapılmadı",
+      : (dataSource === "yahoo-extended"
+        ? "Yahoo tarama evreninde uygun USD sembol yok · tarama yapılmadı"
+        : "Görünür USD hisse yok · tarama yapılmadı"),
+    dataSource,
     candidates: screened.candidates.slice(0, 8).map(item => ({
       symbol: item.symbol,
       score: item.score,

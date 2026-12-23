@@ -38,7 +38,8 @@ test("bot loop writes decision-log entries and refuses entries when quotes are s
     directory,
     ...files,
     nowFn: () => Date.parse("2026-12-21T15:00:00.000Z"),
-    loadQuotes: async () => quotesAt("2026-12-21T14:59:59.000Z", { AAPL: 100, NVDA: 150 }, stale)
+    loadQuotes: async () => quotesAt("2026-12-21T14:59:59.000Z", { AAPL: 100, NVDA: 150 }, stale),
+    loadIntraday: async () => null
   });
   await bot.ready();
   await bot.putPolicy(DEFAULT_RISK_POLICY);
@@ -47,7 +48,8 @@ test("bot loop writes decision-log entries and refuses entries when quotes are s
   assert.equal(started.running, true);
   assert.equal(started.execution, "paper");
   assert.equal(started.pipeline.screenedCount, 0);
-  assert.match(started.pipeline.scanReason, /bağlı değil|veri eski/);
+  assert.match(started.pipeline.scanReason, /bağlı değil|veri eski|Yahoo/);
+  assert.equal(started.dataSource, "none");
   const decisions = await bot.decisions();
   assert.ok(decisions.decisions.length >= 1);
   assert.equal(decisions.decisions[0].action, "hold");
@@ -81,7 +83,9 @@ test("kill switch blocks autonomous entries for every active mode", async () => 
       loadQuotes: async () => {
         const [at, price] = samples[Math.min(index, samples.length - 1)];
         return quotesAt(at, { AAPL: price, NVDA: 150 });
-      }
+      },
+      loadIntraday: async () => null,
+      loadBars: async () => []
     });
     await bot.ready();
     await bot.setKillSwitch({ enabled: true });
@@ -114,7 +118,9 @@ test("momentum mode can open a paper position when risk checks pass", async () =
     loadQuotes: async () => {
       const [at, prices] = samples[Math.min(index, samples.length - 1)];
       return quotesAt(at, prices);
-    }
+    },
+    loadIntraday: async () => null,
+    loadBars: async () => []
   });
   await bot.ready();
   await bot.setMode("momentum");
@@ -124,7 +130,7 @@ test("momentum mode can open a paper position when risk checks pass", async () =
   assert.equal(ledger.positions[0]?.symbol, "AAPL");
   const decisions = await bot.decisions();
   assert.ok(decisions.decisions.some(entry => entry.action === "buy" && entry.symbol === "AAPL" && entry.checks.length));
-  const reloaded = createBotService({ directory, ...files, loadQuotes: async () => quotesAt(samples.at(-1)[0], samples.at(-1)[1]) });
+  const reloaded = createBotService({ directory, ...files, loadQuotes: async () => quotesAt(samples.at(-1)[0], samples.at(-1)[1]), loadIntraday: async () => null, loadBars: async () => [] });
   await reloaded.ready();
   assert.equal((await reloaded.getLedger()).positions[0].symbol, "AAPL");
   await fs.rm(directory, { recursive: true, force: true });

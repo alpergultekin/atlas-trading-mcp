@@ -26,6 +26,39 @@ export function marketSession(date) {
   const early=date===dateKey(thanksgiving)||date===dateKey(utc(y,7,3))||date===dateKey(utc(y,12,24));
   return {open:true,early};
 }
+export const SESSION_PHASE_LABELS = Object.freeze({
+  pre_market: "Seans öncesi",
+  regular: "Normal seans",
+  after_hours: "Seans sonrası",
+  overnight: "Gece seansı",
+  closed: "Kapalı"
+});
+export function marketPhase(now=new Date()) {
+  const clock = marketClock(now instanceof Date ? now : new Date(now));
+  const session = marketSession(clock.date);
+  const weekday = clock.weekday;
+  const minute = clock.minute;
+  const regularEnd = session.early ? 780 : 960;
+  const afterEnd = session.early ? 1020 : 1200;
+  let phase = "closed";
+  if (weekday === "Sat") phase = "closed";
+  else if (weekday === "Sun") phase = minute >= 1200 ? "overnight" : "closed";
+  else if (!session.open) phase = "closed";
+  else if (minute < 240) phase = "overnight";
+  else if (minute < 570) phase = "pre_market";
+  else if (minute < regularEnd) phase = "regular";
+  else if (minute < afterEnd) phase = "after_hours";
+  else if (weekday === "Fri") phase = "closed";
+  else phase = "overnight";
+  return {
+    ...clock,
+    early: Boolean(session.early),
+    sessionOpen: Boolean(session.open),
+    phase,
+    phaseLabel: SESSION_PHASE_LABELS[phase] || SESSION_PHASE_LABELS.closed,
+    tradable: phase !== "closed"
+  };
+}
 export function dueSlot(now, config) {
   if(!config.enabled)return null;
   const clock=marketClock(now), session=marketSession(clock.date);

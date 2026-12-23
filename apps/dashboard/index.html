@@ -60,7 +60,7 @@
           <ol class="start-guide-steps">
             <li>Modu seç: Swing, Breakout, Endeks/ETF veya diğer aktif mod.</li>
             <li>Riski ayarla: sağ üst Ayarlar çekmecesinden limitleri ve Conviction tercihini kaydet.</li>
-            <li>Taramayı çalıştır: tek seferlik döngü veya Botu başlat. Midas Atlas eklentisi bağlı olmalı.</li>
+            <li>Taramayı çalıştır: tek seferlik döngü veya Botu başlat. Atlas bağlıysa canlı kotasyon, değilse Yahoo 24/5 kullanılır.</li>
             <li>Karar Akışı'nı oku: tarama, sinyal, risk kapısı ve Türkçe neden özeti.</li>
           </ol>
         </aside>
@@ -131,11 +131,15 @@
             <h2>Karar Akışı (Tarama → Sinyal → Risk Kapısı)</h2>
             <p>Son paper döngüsünde taranan adaylar, seçilen sinyal ve risk kapısı sonucu.</p>
           </div>
+          <div class="pipeline-source" id="pipeline-source">
+            <span>Veri kaynağı: <strong id="pipeline-data-source">Bekleniyor</strong></span>
+            <span>Seans: <strong id="pipeline-session-phase">—</strong></span>
+          </div>
           <div class="pipeline-grid">
             <div>
               <span class="status-label">Tarama</span>
               <strong id="pipeline-screened">Henüz tarama yok</strong>
-              <p class="hint" id="pipeline-scan-hint">Görünür USD hisseler puanlanır. 0 ise nedeni burada yazar.</p>
+              <p class="hint" id="pipeline-scan-hint">Atlas yoksa Yahoo 24/5 evreni taranır. 0 ise nedeni burada yazar.</p>
               <p class="hint" id="pipeline-candidates">Aday listesi bot döngüsünden sonra görünür.</p>
             </div>
             <div>
@@ -331,6 +335,11 @@
           Conviction katmanı
         </label>
         <p class="hint" id="conviction-toggle-hint">Açıkken Swing, Breakout ve Endeks/ETF yeni alışları skor ve filtrelerden geçer; kapalıyken modlar kendi orijinal kurallarıyla bağımsız çalışır.</p>
+        <label class="toggle-row">
+          <input id="risk-extended-hours" type="checkbox" checked>
+          Uzatılmış saatler (24/5)
+        </label>
+        <p class="hint" id="extended-hours-hint">Açıkken tarama ve paper işlemler seans öncesi, normal seans, seans sonrası ve hafta içi gece saatlerinde de çalışır. Atlas yoksa Yahoo 24/5 fiyatları kullanılır.</p>
         <label>Minimum Skor Eşiği
           <input id="risk-min-score" type="number" min="0" max="100" step="1" inputmode="numeric">
         </label>

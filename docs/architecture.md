@@ -23,9 +23,11 @@ Local native host
 
 ## Atlas is the primary source
 
-This prototype does not fall back to a market-data provider. The bridge can read quote rows only when they are already rendered in Atlas's visible watchlist module. It does not add symbols to Atlas and does not provide quotes for symbols that appear only in the app's local list. The official Atlas product page describes live market data for people using Atlas, but that does not establish a third-party API, external redistribution rights, or the freshness of a value read from the page. See [Atlas](https://www.getmidas.com/atlas/).
+Paper scanning prefers fresh Midas Atlas watchlist quotes when the extension is connected and the snapshot is at most 30 seconds old. The bridge can read quote rows only when they are already rendered in Atlas's visible watchlist module. It does not add symbols to Atlas. The official Atlas product page describes live market data for people using Atlas, but that does not establish a third-party API, external redistribution rights, or the freshness of a value read from the page. See [Atlas](https://www.getmidas.com/atlas/).
 
-`capturedAt` is the local time when the extension read the visible DOM. It is not an exchange timestamp. If Atlas is disconnected or the last capture ages past the local threshold, the UI reports stale/disconnected state. A secondary provider must never be selected silently.
+If Atlas quotes are disconnected or stale, paper scanning falls back to Yahoo Finance extended-hours 5-minute bars for a liquid standalone US universe. The dashboard shows the active source (`Atlas Canlı` or `Yahoo 24/5`). Frozen or missing prices still block new entries. Bot scanning never reads the real Atlas portfolio snapshot.
+
+`capturedAt` is the local time when the extension read the visible DOM. It is not an exchange timestamp. If Atlas is disconnected or the last capture ages past the local threshold, the UI reports stale/disconnected state. Yahoo fallback is labeled in Karar Akışı rather than selected silently.
 
 ## Execution boundary
 

@@ -2,6 +2,7 @@ import { consecutiveLosingTrades, ledgerDrawdownPercent, ledgerEquity, ledgerExp
 import { normalizeRiskPolicy, SYMBOL_PATTERN } from "./risk-policy.mjs";
 
 const MAX_QUOTE_AGE_MS = 30_000;
+const MAX_YAHOO_QUOTE_AGE_MS = 12 * 60_000;
 
 function check(checks, reasons, name, passed, reason) {
   checks.push({ name, passed: Boolean(passed) });
@@ -23,12 +24,18 @@ function dataAgeMs(quotes, clockNow) {
   return Math.max(0, clockNow - captured);
 }
 
+function maxQuoteAgeMs(quotes) {
+  if (Number.isFinite(quotes?.maxAgeMs) && quotes.maxAgeMs > 0) return quotes.maxAgeMs;
+  if (quotes?.dataSource === "yahoo-extended") return MAX_YAHOO_QUOTE_AGE_MS;
+  return MAX_QUOTE_AGE_MS;
+}
+
 function isFresh(quotes, clockNow) {
   if (!quotes) return false;
   if (quotes.connected === false || quotes.stale === true) return false;
   const age = dataAgeMs(quotes, clockNow);
   if (age == null) return quotes.connected === true && quotes.stale !== true;
-  return age <= MAX_QUOTE_AGE_MS;
+  return age <= maxQuoteAgeMs(quotes);
 }
 
 function visibleUsdSymbols(quotes) {
