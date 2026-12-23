@@ -1,8 +1,10 @@
-import { ACTIVE_MODE_IDS, COMING_SOON_MODE_IDS, MODE_IDS, assertStrategyMode } from "./contract.mjs";
+import { ACTIVE_MODE_IDS, COMING_SOON_MODE_IDS, MODE_IDS, PRIORITY_MODE_IDS, assertStrategyMode } from "./contract.mjs";
 import { dayMode } from "./day.mjs";
 import { breakoutMode } from "./breakout.mjs";
 import { momentumMode } from "./momentum.mjs";
-import { sectorMode, swingMode, trendFollowingMode } from "./coming-soon.mjs";
+import { swingMode } from "./swing.mjs";
+import { sectorMode } from "./sector.mjs";
+import { trendFollowingMode } from "./coming-soon.mjs";
 
 const MODES = [dayMode, breakoutMode, momentumMode, swingMode, trendFollowingMode, sectorMode].map(assertStrategyMode);
 
@@ -13,8 +15,22 @@ export function listStrategyModes() {
     timeframe: mode.timeframe,
     active: Boolean(mode.active),
     comingSoon: Boolean(mode.comingSoon),
-    selectable: Boolean(mode.active)
+    selectable: Boolean(mode.active),
+    priority: PRIORITY_MODE_IDS.includes(mode.id) ? PRIORITY_MODE_IDS.indexOf(mode.id) + 1 : null
   }));
+}
+
+export function listPriorityModes() {
+  return PRIORITY_MODE_IDS.map(id => {
+    const mode = getStrategyMode(id);
+    return {
+      id,
+      label: mode?.label || id,
+      timeframe: mode?.timeframe || null,
+      active: Boolean(mode?.active),
+      priority: PRIORITY_MODE_IDS.indexOf(id) + 1
+    };
+  });
 }
 
 export function getStrategyMode(id) {
@@ -28,5 +44,5 @@ export function resolveActiveMode(id) {
   return mode;
 }
 
-export { ACTIVE_MODE_IDS, COMING_SOON_MODE_IDS, MODE_IDS };
+export { ACTIVE_MODE_IDS, COMING_SOON_MODE_IDS, MODE_IDS, PRIORITY_MODE_IDS };
 export { dayMode, breakoutMode, momentumMode, swingMode, trendFollowingMode, sectorMode };

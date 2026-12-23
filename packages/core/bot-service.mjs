@@ -1,11 +1,14 @@
 import { atlasObservations, regularAtlasBars } from "./atlas-observations.mjs";
 import { appendDecision, readDecisions } from "./decision-log.mjs";
-import { evaluateProtectiveExits, evaluateRisk } from "./evaluate-risk.mjs";
+import { evaluateProtectiveExits } from "./evaluate-risk.mjs";
 import { describeExecutors, resolveExecutor } from "./executors.mjs";
 import { preserveLegacyPaperFiles } from "./legacy-paper.mjs";
-import { getStrategyMode, listStrategyModes, resolveActiveMode } from "./modes/index.mjs";
+import { getStrategyMode, listPriorityModes, listStrategyModes, resolveActiveMode } from "./strategy-modes.mjs";
 import { mergeBars, quotesToSampleBars } from "./modes/samples.mjs";
 import { usdQuotes } from "./modes/contract.mjs";
+import { INDEX_ETF_SYMBOLS } from "./modes/sector.mjs";
+import { MODE_SIGNALS_FILE, runSignalPipeline, signalToDecision } from "./signal-pipeline.mjs";
+import { runRiskGate } from "./risk-gate.mjs";
 import {
   closeLedgerPosition,
   createPaperLedger,
@@ -36,7 +39,8 @@ function defaultState() {
     lastSnapshotAt: null,
     lastCycleAt: null,
     lastReason: "Bot durdu",
-    startedAt: null
+    startedAt: null,
+    lastPipeline: null
   };
 }
 
@@ -76,6 +80,7 @@ export function createBotService({
   let runningCycle = false;
   let ready = null;
   let lastRegime = { regime: "neutral", at: 0 };
+  let lastPipeline = null;
 
   const persist = async () => {
     await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy, updatedAt: new Date(nowFn()).toISOString() });
@@ -93,6 +98,7 @@ export function createBotService({
       state = { ...defaultState(), ...savedState, samples: savedState.samples && typeof savedState.samples === "object" ? savedState.samples : {} };
       if (!getStrategyMode(state.mode)?.active) state.mode = "day";
       state.executor = "paper";
+      lastPipeline = savedState.lastPipeline && typeof savedState.lastPipeline === "object" ? savedState.lastPipeline : null;
     }
     const savedThresholds = await reader("paper-qualification.json", null);
     if (savedThresholds) {
@@ -103,7 +109,39 @@ export function createBotService({
   })();
 
   async function log(entry) {
-    return appendDecision({ ...entry, mode: entry.mode || state.mode, execution: "paper" }, { directory });
+    return appendDecision({
+      ...entry,
+      mode: entry.mode || state.mode,
+      regime: entry.regime || lastRegime.regime || "neutral",
+      execution: "paper"
+    }, { directory });
+  }
+
+  async function persistPipeline(pipeline) {
+    lastPipeline = pipeline;
+    state.lastPipeline = pipeline;
+    await writer(MODE_SIGNALS_FILE, { schema: "atlas.mode-signals.v1", ...pipeline });
+  }
+
+  async function loadDailyHistories(symbols) {
+    const local = await reader("daily-history.json", {});
+    const histories = {};
+    const needed = [...new Set([...(symbols || []), "SPY", "QQQ", ...INDEX_ETF_SYMBOLS])];
+    await Promise.all(needed.map(async symbol => {
+      const saved = Array.isArray(local?.[symbol]) ? local[symbol] : local?.[symbol]?.bars;
+      if (Array.isArray(saved) && saved.length) {
+        histories[symbol] = saved;
+        return;
+      }
+      try {
+        const pending = Promise.resolve(loadBars(symbol, "US"));
+        const timeout = new Promise(resolve => setTimeout(() => resolve([]), 1500));
+        histories[symbol] = (await Promise.race([pending, timeout])) || [];
+      } catch {
+        histories[symbol] = [];
+      }
+    }));
+    return histories;
   }
 
   function rememberSamples(quotes, capturedAt) {
@@ -135,12 +173,30 @@ export function createBotService({
         ledger.blockedEntriesOnStaleData += 1;
         state.lastReason = "Veri eski · yeni giriş yok";
         state.lastCycleAt = time;
+        const staleGate = {
+          allowed: false,
+          decision: "veto",
+          vetoReasons: ["Veri eski veya yok · yeni giriş yok"],
+          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas kotasyonu taze değil" }]
+        };
+        await persistPipeline({
+          generatedAt: time,
+          execution: "paper",
+          liveExecution: "locked",
+          mode: state.mode,
+          regime: lastRegime.regime || "neutral",
+          screenedCount: 0,
+          candidates: [],
+          topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Veri eski veya yok · yeni giriş yok", regime: lastRegime.regime || "neutral" },
+          riskGate: staleGate
+        });
         await log({
           time, mode: state.mode, symbol: null, action: "hold",
           reason: "Veri eski veya yok · yeni giriş yok",
           price: null, quantity: 0,
           checks: [{ name: "dataFreshness", passed: false }],
-          dataAgeMs
+          dataAgeMs,
+          riskGate: staleGate
         });
         await persist();
         return statusSync();
@@ -154,12 +210,12 @@ export function createBotService({
       const executor = resolveExecutor("paper");
       const exits = evaluateProtectiveExits({ ledger, policy, quotes });
       for (const exit of exits) {
-        const verdict = evaluateRisk({ decision: exit, ledger, policy, quotes, clock });
+        const verdict = runRiskGate({ decision: exit, ledger, policy, quotes, clock, regime: lastRegime.regime });
         if (!verdict.allowed) {
           await log({
             time, mode: state.mode, symbol: exit.symbol, action: "hold",
-            reason: verdict.reasons[0] || "Koruyucu çıkış veto edildi",
-            price: exit.price, quantity: 0, checks: verdict.checks, dataAgeMs
+            reason: verdict.vetoReasons[0] || "Koruyucu çıkış veto edildi",
+            price: exit.price, quantity: 0, checks: verdict.checks, dataAgeMs, riskGate: verdict
           });
           continue;
         }
@@ -171,18 +227,36 @@ export function createBotService({
         await log({
           time, mode: state.mode, symbol: exit.symbol, action: "sell",
           reason: exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı",
-          price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs
+          price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs, riskGate: verdict
         });
       }
 
       if (policy.killSwitch) {
         state.lastReason = "Kill Switch açık · yeni giriş yok";
+        const killGate = {
+          allowed: false,
+          decision: "veto",
+          vetoReasons: ["Kill Switch açık · yeni giriş yok"],
+          checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }]
+        };
+        await persistPipeline({
+          generatedAt: time,
+          execution: "paper",
+          liveExecution: "locked",
+          mode: state.mode,
+          regime: lastRegime.regime || "neutral",
+          screenedCount: 0,
+          candidates: [],
+          topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Kill Switch açık · yeni giriş yok", regime: lastRegime.regime || "neutral" },
+          riskGate: killGate
+        });
         await log({
           time, mode: state.mode, symbol: null, action: "hold",
           reason: "Kill Switch açık · yeni giriş yok",
           price: null, quantity: 0,
           checks: [{ name: "killSwitch", passed: false }],
-          dataAgeMs
+          dataAgeMs,
+          riskGate: killGate
         });
         state.lastCycleAt = time;
         await persist();
@@ -207,41 +281,45 @@ export function createBotService({
         return statusSync();
       }
 
-      const mode = resolveActiveMode(state.mode);
+      resolveActiveMode(state.mode);
       const symbols = markedQuotes.map(quote => quote.symbol);
       const archive = await reader("atlas-chart-history.json", []);
       const bars = mergeBars(loadChartBars(archive, symbols, now), quotesToSampleBars(state.samples));
+      const dailyBars = await loadDailyHistories(symbols);
       if (now - lastRegime.at > 60_000) {
         try {
-          const local = await reader("daily-history.json", {});
-          const benchmarkBars = {};
-          for (const symbol of ["SPY", "QQQ"]) {
-            const saved = Array.isArray(local?.[symbol]) ? local[symbol] : local?.[symbol]?.bars;
-            if (Array.isArray(saved) && saved.length) {
-              benchmarkBars[symbol] = saved;
-            } else {
-              const pending = Promise.resolve(loadBars(symbol, "US"));
-              const timeout = new Promise(resolve => setTimeout(() => resolve([]), 1500));
-              benchmarkBars[symbol] = (await Promise.race([pending, timeout])) || [];
-            }
-          }
-          lastRegime = { ...classifyMarketRegime({ benchmarkBars, fallbackBars: {} }), at: now };
+          lastRegime = { ...classifyMarketRegime({ benchmarkBars: { SPY: dailyBars.SPY, QQQ: dailyBars.QQQ }, fallbackBars: dailyBars }), at: now };
         } catch {
           lastRegime = { regime: lastRegime.regime || "neutral", at: now };
         }
       }
-      const decisions = mode.decide({ bars, quotes, positions: ledger.positions, policy, clock }) || [];
-      if (!decisions.length) decisions.push({ action: "hold", symbol: null, reason: "Mod karar üretmedi" });
+      const pipeline = runSignalPipeline({
+        mode: state.mode,
+        quotes,
+        sessionBars: bars,
+        dailyBars,
+        positions: ledger.positions,
+        policy,
+        clock,
+        dataFresh: true,
+        regime: lastRegime.regime
+      });
+      lastRegime = { regime: pipeline.regime || lastRegime.regime || "neutral", at: lastRegime.at || now };
+      const decisions = pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
+      let lastGate = null;
 
-      for (const decision of decisions) {
-        const verdict = evaluateRisk({ decision, ledger, policy, quotes, clock, regime: lastRegime.regime });
+      for (const raw of decisions) {
+        const decision = raw.action ? raw : signalToDecision(pipeline.topSignal);
+        const verdict = runRiskGate({ decision, ledger, policy, quotes, clock, regime: pipeline.regime });
+        lastGate = verdict;
         if (decision.action === "hold" || !verdict.allowed) {
           await log({
             time, mode: state.mode, symbol: decision.symbol, action: !verdict.allowed && decision.action === "buy" ? "buy" : (decision.action === "hold" || !verdict.allowed ? "hold" : decision.action),
-            reason: verdict.allowed ? (decision.reason || "Bekle") : (verdict.reasons[0] || decision.reason || "Risk motoru veto etti"),
-            price: verdict.price, quantity: 0, checks: verdict.checks, dataAgeMs
+            reason: verdict.allowed ? (decision.reason || "Bekle") : (verdict.vetoReasons[0] || decision.reason || "Risk kapısı veto etti"),
+            price: verdict.price, quantity: 0, checks: verdict.checks, dataAgeMs,
+            regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict
           });
-          if (!verdict.allowed && decision.action === "buy") state.lastReason = verdict.reasons[0] || "Risk motoru veto etti";
+          if (!verdict.allowed && decision.action === "buy") state.lastReason = verdict.vetoReasons[0] || "Risk kapısı veto etti";
           else state.lastReason = decision.reason || "Bekle";
           continue;
         }
@@ -263,9 +341,16 @@ export function createBotService({
         await log({
           time, mode: state.mode, symbol: decision.symbol, action: decision.action,
           reason: decision.reason, price: verdict.price, quantity: verdict.quantity,
-          checks: verdict.checks, dataAgeMs
+          checks: verdict.checks, dataAgeMs,
+          regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict
         });
       }
+
+      await persistPipeline({
+        ...pipeline,
+        riskGate: lastGate,
+        topSignal: pipeline.topSignal
+      });
 
       state.lastSnapshotAt = capturedAt;
       state.lastCycleAt = time;
@@ -292,6 +377,15 @@ export function createBotService({
       mode: state.mode,
       modeLabel: mode?.label || state.mode,
       modes: listStrategyModes(),
+      priorityModes: listPriorityModes(),
+      pipeline: lastPipeline ? {
+        screenedCount: lastPipeline.screenedCount || 0,
+        topSignal: lastPipeline.topSignal || null,
+        riskGate: lastPipeline.riskGate || null,
+        regime: lastPipeline.regime || lastRegime.regime || "neutral",
+        candidates: lastPipeline.candidates || [],
+        generatedAt: lastPipeline.generatedAt || null
+      } : null,
       killSwitch: policy.killSwitch,
       lastReason: state.lastReason,
       lastCycleAt: state.lastCycleAt,
@@ -314,6 +408,17 @@ export function createBotService({
   return {
     ready: () => ready,
     cycle,
+    async runCycle() {
+      await ready;
+      const status = await cycle({ force: true });
+      return {
+        ...status,
+        pipeline: lastPipeline,
+        trace: lastPipeline,
+        execution: "paper",
+        liveExecution: "locked"
+      };
+    },
     async status() { await ready; return statusSync(); },
     async getPolicy() { await ready; return publicRiskPolicy(policy); },
     async putPolicy(body = {}) {

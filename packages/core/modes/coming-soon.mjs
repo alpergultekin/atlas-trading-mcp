@@ -13,6 +13,4 @@ function comingSoonMode({ id, label, timeframe }) {
   };
 }
 
-export const swingMode = comingSoonMode({ id: "swing", label: "Swing", timeframe: "1d" });
 export const trendFollowingMode = comingSoonMode({ id: "trend_following", label: "Trend takibi", timeframe: "1d" });
-export const sectorMode = comingSoonMode({ id: "sector", label: "Sektör", timeframe: "1d" });

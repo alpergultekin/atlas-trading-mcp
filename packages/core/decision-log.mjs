@@ -23,7 +23,19 @@ export function normalizeDecisionEntry(entry = {}) {
     quantity: Number.isFinite(entry.quantity) ? entry.quantity : 0,
     checks,
     dataAgeMs: Number.isFinite(entry.dataAgeMs) ? entry.dataAgeMs : null,
-    execution: "paper"
+    execution: "paper",
+    regime: typeof entry.regime === "string" ? entry.regime : null,
+    signal: entry.signal && typeof entry.signal === "object" ? entry.signal : null,
+    riskGate: entry.riskGate && typeof entry.riskGate === "object" ? {
+      allowed: Boolean(entry.riskGate.allowed),
+      decision: ["allow", "veto", "hold"].includes(entry.riskGate.decision) ? entry.riskGate.decision : (entry.riskGate.allowed ? "allow" : "veto"),
+      vetoReasons: Array.isArray(entry.riskGate.vetoReasons) ? entry.riskGate.vetoReasons.map(item => String(item).slice(0, 180)) : [],
+      checks: Array.isArray(entry.riskGate.checks) ? entry.riskGate.checks.map(check => ({
+        name: String(check?.name || "unknown"),
+        passed: Boolean(check?.passed),
+        detail: String(check?.detail || "")
+      })) : []
+    } : null
   };
 }
 

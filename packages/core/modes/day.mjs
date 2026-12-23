@@ -7,7 +7,7 @@ function sessionEndMinute(clock) {
 
 export const dayMode = {
   id: "day",
-  label: "Gün içi",
+  label: "Gün İçi",
   timeframe: "5m",
   active: true,
   comingSoon: false,

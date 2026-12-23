@@ -1,0 +1,141 @@
+import { usdQuotes, visibleSymbols } from "./modes/contract.mjs";
+import { resolveActiveMode } from "./modes/index.mjs";
+import { screenCandidates } from "./stock-screener.mjs";
+
+export const MODE_SIGNALS_FILE = "mode-signals.json";
+
+function quoteMap(quotes) {
+  return new Map(usdQuotes(quotes).map(quote => [quote.symbol, quote]));
+}
+
+function historiesForScreen({ dailyBars = {}, sessionBars = {}, symbols = [] }) {
+  const histories = {};
+  for (const symbol of symbols) {
+    const daily = Array.isArray(dailyBars[symbol]) ? dailyBars[symbol] : [];
+    const session = Array.isArray(sessionBars[symbol]) ? sessionBars[symbol] : [];
+    histories[symbol] = daily.length >= 20 ? daily : session;
+  }
+  for (const symbol of ["SPY", "QQQ"]) {
+    if (!histories[symbol] && Array.isArray(dailyBars[symbol])) histories[symbol] = dailyBars[symbol];
+  }
+  return histories;
+}
+
+function confidenceFromScore(score) {
+  if (!Number.isFinite(score)) return 0.35;
+  return Math.max(0.1, Math.min(0.95, Math.round((score / 100) * 100) / 100));
+}
+
+export function normalizeSignal({
+  symbol = null,
+  mode,
+  side = "hold",
+  score = 0,
+  confidence,
+  entryPrice = null,
+  stopLoss = null,
+  takeProfit = null,
+  regime = "neutral",
+  rationale = "Bekle",
+  metrics = {}
+} = {}) {
+  const action = ["buy", "sell", "hold"].includes(side) ? side : "hold";
+  return {
+    symbol: typeof symbol === "string" ? symbol : null,
+    mode,
+    side: action,
+    score: Number.isFinite(score) ? score : 0,
+    confidence: Number.isFinite(confidence) ? confidence : confidenceFromScore(score),
+    entryPrice: Number.isFinite(entryPrice) ? entryPrice : null,
+    stopLoss: Number.isFinite(stopLoss) ? stopLoss : null,
+    takeProfit: Number.isFinite(takeProfit) ? takeProfit : null,
+    regime: regime || "neutral",
+    rationale: String(rationale || "Bekle").slice(0, 300),
+    metrics: metrics && typeof metrics === "object" ? metrics : {}
+  };
+}
+
+export function signalToDecision(signal) {
+  return {
+    action: signal?.side || "hold",
+    symbol: signal?.symbol || null,
+    stop: signal?.stopLoss ?? null,
+    target: signal?.takeProfit ?? null,
+    price: signal?.entryPrice ?? null,
+    reason: signal?.rationale || "Bekle"
+  };
+}
+
+export function runSignalPipeline({
+  mode: modeId = "day",
+  quotes,
+  sessionBars = {},
+  dailyBars = {},
+  positions = [],
+  policy,
+  clock,
+  dataFresh = false,
+  regime = "neutral"
+} = {}) {
+  const mode = resolveActiveMode(modeId);
+  const symbols = visibleSymbols(quotes, policy);
+  const histories = historiesForScreen({ dailyBars, sessionBars, symbols });
+  const screened = screenCandidates({
+    symbols: [...new Set([...symbols, ...Object.keys(dailyBars || {})])].slice(0, 40),
+    histories,
+    quotes: usdQuotes(quotes),
+    dataFresh
+  });
+  const activeRegime = screened.regime || regime || "neutral";
+  const decisions = mode.decide({
+    bars: sessionBars,
+    dailyBars,
+    quotes,
+    positions,
+    policy,
+    clock,
+    candidates: screened.candidates,
+    regime: activeRegime
+  }) || [];
+  const primary = decisions[0] || { action: "hold", symbol: null, reason: "Mod karar üretmedi" };
+  const quotesBySymbol = quoteMap(quotes);
+  const candidate = screened.candidates.find(item => item.symbol === primary.symbol) || screened.candidates[0] || null;
+  const quote = primary.symbol ? quotesBySymbol.get(primary.symbol) : null;
+  const entryPrice = Number.isFinite(primary.price) ? primary.price : (quote?.price ?? candidate?.metrics?.price ?? null);
+  const topSignal = normalizeSignal({
+    symbol: primary.symbol,
+    mode: mode.id,
+    side: primary.action,
+    score: candidate?.score ?? (primary.action === "buy" ? 60 : 0),
+    entryPrice,
+    stopLoss: primary.stop,
+    takeProfit: primary.target,
+    regime: activeRegime,
+    rationale: primary.reason,
+    metrics: {
+      ...(candidate?.metrics || {}),
+      stage: candidate?.stage || null,
+      screenedCount: screened.candidates.length
+    }
+  });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    execution: "paper",
+    liveExecution: "locked",
+    mode: mode.id,
+    modeLabel: mode.label,
+    regime: activeRegime,
+    regimeDetail: screened.regimeDetail,
+    screenedCount: screened.candidates.length,
+    candidates: screened.candidates.slice(0, 8).map(item => ({
+      symbol: item.symbol,
+      score: item.score,
+      stage: item.stage,
+      reasons: item.reasons
+    })),
+    signals: [topSignal],
+    topSignal,
+    decisions
+  };
+}

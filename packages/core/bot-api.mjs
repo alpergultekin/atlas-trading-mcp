@@ -58,6 +58,10 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
       send(response, 200, await bot.setMode(body.mode || body.id));
       return true;
     }
+    if (request.method === "POST" && pathname === "/api/bot/cycle") {
+      send(response, 200, await bot.runCycle());
+      return true;
+    }
     if (request.method === "GET" && pathname === "/api/bot/decisions") {
       const limit = Number(url.searchParams.get("limit") || 100);
       send(response, 200, await bot.decisions(limit));
