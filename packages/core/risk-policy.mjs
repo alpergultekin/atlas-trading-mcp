@@ -15,7 +15,9 @@ export const DEFAULT_RISK_POLICY = Object.freeze({
   allowedSymbols: Object.freeze([]),
   killSwitch: false,
   maxConsecutiveLosses: 3,
-  blockEntriesInRiskOff: false
+  blockEntriesInRiskOff: false,
+  minConvictionScore: 65,
+  maxConcurrentPositions: 1
 });
 
 const PERCENT_FIELDS = [
@@ -79,7 +81,9 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
     allowedSymbols: source.allowedSymbols === undefined ? [...(base.allowedSymbols || [])] : normalizeAllowedSymbols(source.allowedSymbols),
     killSwitch: source.killSwitch === undefined ? Boolean(base.killSwitch) : source.killSwitch,
     maxConsecutiveLosses: finiteNumber(source.maxConsecutiveLosses, base.maxConsecutiveLosses ?? 3),
-    blockEntriesInRiskOff: source.blockEntriesInRiskOff === undefined ? Boolean(base.blockEntriesInRiskOff) : source.blockEntriesInRiskOff
+    blockEntriesInRiskOff: source.blockEntriesInRiskOff === undefined ? Boolean(base.blockEntriesInRiskOff) : source.blockEntriesInRiskOff,
+    minConvictionScore: finiteNumber(source.minConvictionScore, base.minConvictionScore ?? 65),
+    maxConcurrentPositions: finiteNumber(source.maxConcurrentPositions, base.maxConcurrentPositions ?? 1)
   };
 
   requirePositive("capital", policy.capital, "Sermaye");
@@ -91,17 +95,21 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
   if (typeof policy.killSwitch !== "boolean") throw new Error("Kill Switch yalnızca açık veya kapalı olabilir");
   requirePositiveInt(policy.maxConsecutiveLosses, "Ardışık zarar freni", 20);
   if (typeof policy.blockEntriesInRiskOff !== "boolean") throw new Error("Risk-off giriş engeli yalnızca açık veya kapalı olabilir");
+  if (!Number.isFinite(policy.minConvictionScore) || policy.minConvictionScore < 0 || policy.minConvictionScore > 100) {
+    throw new Error("Minimum skor eşiği 0 ile 100 arasında olmalıdır");
+  }
+  requirePositiveInt(policy.maxConcurrentPositions, "Maksimum açık pozisyon", 10);
   policy.allowedSymbols = normalizeAllowedSymbols(policy.allowedSymbols);
   return policy;
 }
 
 export async function loadRiskPolicy(reader = readResearchFile) {
   const saved = await reader(RISK_POLICY_FILE, null);
-  if (!saved) return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false };
+  if (!saved) return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false, minConvictionScore: 65, maxConcurrentPositions: 1 };
   try {
     return normalizeRiskPolicy(saved);
   } catch {
-    return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false };
+    return { ...DEFAULT_RISK_POLICY, allowedSymbols: [], maxConsecutiveLosses: 3, blockEntriesInRiskOff: false, minConvictionScore: 65, maxConcurrentPositions: 1 };
   }
 }
 

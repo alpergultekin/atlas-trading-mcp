@@ -61,6 +61,14 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /value="swing"/);
   assert.match(html, /Endeks \/ ETF/);
   assert.match(html, /id="bot-cycle"/);
+  assert.match(html, /id="pipeline-conviction"/);
+  assert.match(html, /Skor Eşiği/);
+  assert.match(html, /Geçen Filtreler/);
+  assert.match(html, /Açık Pozisyon/);
+  assert.match(html, /id="risk-min-score"/);
+  assert.match(html, /id="risk-max-concurrent"/);
+  assert.match(html, /Minimum Skor Eşiği/);
+  assert.match(html, /1 = Tek Pozisyon/);
 });
 
 test("dashboard removes dead controls and keeps readable empty states", async () => {

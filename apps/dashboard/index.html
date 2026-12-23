@@ -135,6 +135,12 @@
               <p class="hint" id="pipeline-gate-reason">İzin veya veto gerekçesi Türkçe yazılır.</p>
             </div>
           </div>
+          <div class="conviction-line" id="pipeline-conviction">
+            <span>Skor Eşiği: <strong id="pipeline-min-score">—</strong></span>
+            <span>Geçen Filtreler: <strong id="pipeline-passed-filters">—</strong></span>
+            <span>Açık Pozisyon: <strong id="pipeline-slots">— / —</strong></span>
+          </div>
+          <p class="hint" id="pipeline-conviction-verdict">Conviction filtresi bot döngüsünden sonra görünür.</p>
           <div class="card-actions">
             <button type="button" class="button secondary" id="bot-cycle">Tek paper döngüsü çalıştır</button>
           </div>
@@ -284,6 +290,12 @@
         <label class="toggle-row">
           <input id="risk-riskoff" type="checkbox">
           Risk-off rejiminde yeni girişi durdur
+        </label>
+        <label>Minimum Skor Eşiği
+          <input id="risk-min-score" type="number" min="0" max="100" step="1" inputmode="numeric">
+        </label>
+        <label>Maksimum Açık Pozisyon (1 = Tek Pozisyon)
+          <input id="risk-max-concurrent" type="number" min="1" max="10" step="1" inputmode="numeric">
         </label>
         <button type="button" class="button secondary" id="save-layered-risk">Katmanlı riski kaydet</button>
         <p class="hint" id="layered-risk-message" role="status"></p>

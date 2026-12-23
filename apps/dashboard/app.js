@@ -21,6 +21,8 @@ const DEFAULT_POLICY = Object.freeze({
   killSwitch: false,
   maxConsecutiveLosses: 3,
   blockEntriesInRiskOff: false,
+  minConvictionScore: 65,
+  maxConcurrentPositions: 1,
   mode: "day"
 });
 
@@ -37,6 +39,7 @@ const state = {
   ledger: emptyLedger(),
   decisions: [],
   pipeline: null,
+  conviction: null,
   health: null,
   toastTimer: 0,
   lastFocus: null
@@ -113,6 +116,8 @@ function readPolicyForm() {
     killSwitch: state.killSwitch,
     maxConsecutiveLosses: Number($("#risk-consecutive")?.value || state.policy.maxConsecutiveLosses || 3),
     blockEntriesInRiskOff: Boolean($("#risk-riskoff")?.checked),
+    minConvictionScore: Number($("#risk-min-score")?.value || state.policy.minConvictionScore || 65),
+    maxConcurrentPositions: Number($("#risk-max-concurrent")?.value || state.policy.maxConcurrentPositions || 1),
     mode
   };
   normalizeRiskSettings(policy);
@@ -120,7 +125,9 @@ function readPolicyForm() {
     ["maxOpenPositions", 1, 20],
     ["maxTotalExposurePercent", 1, 100],
     ["maxDrawdownPercent", 0.1, 100],
-    ["maxTradesPerDay", 1, 100]
+    ["maxTradesPerDay", 1, 100],
+    ["minConvictionScore", 0, 100],
+    ["maxConcurrentPositions", 1, 10]
   ]) {
     if (!Number.isFinite(policy[key]) || policy[key] < min || policy[key] > max) {
       throw new Error("Limit değerleri geçerli aralıkta olmalı.");
@@ -140,6 +147,8 @@ function fillPolicyForm(policy) {
   $("#risk-trades").value = policy.maxTradesPerDay;
   if ($("#risk-consecutive")) $("#risk-consecutive").value = policy.maxConsecutiveLosses ?? 3;
   if ($("#risk-riskoff")) $("#risk-riskoff").checked = Boolean(policy.blockEntriesInRiskOff);
+  if ($("#risk-min-score")) $("#risk-min-score").value = policy.minConvictionScore ?? 65;
+  if ($("#risk-max-concurrent")) $("#risk-max-concurrent").value = policy.maxConcurrentPositions ?? 1;
   const mode = ACTIVE_MODES.has(policy.mode) ? policy.mode : "day";
   const input = document.querySelector(`input[name="mode"][value="${mode}"]`);
   if (input) input.checked = true;
@@ -296,6 +305,17 @@ function renderPipeline() {
   const rationale = $("#pipeline-rationale");
   const gateEl = $("#pipeline-gate");
   const gateReason = $("#pipeline-gate-reason");
+  const conviction = pipeline?.conviction || state.conviction;
+  if ($("#pipeline-min-score")) {
+    $("#pipeline-min-score").textContent = Number.isFinite(conviction?.minConvictionScore) ? String(conviction.minConvictionScore) : String(state.policy.minConvictionScore ?? 65);
+    $("#pipeline-passed-filters").textContent = Number.isFinite(conviction?.passedFilters) ? `${conviction.passedFilters}/5` : "—";
+    const open = Number.isFinite(conviction?.openPositions) ? conviction.openPositions : (state.ledger.positions || []).length;
+    const cap = Number.isFinite(conviction?.maxConcurrentPositions) ? conviction.maxConcurrentPositions : (state.policy.maxConcurrentPositions ?? 1);
+    $("#pipeline-slots").textContent = `${open} / ${cap}`;
+    $("#pipeline-conviction-verdict").textContent = conviction?.verdict
+      || (conviction?.rejectedReasons && conviction.rejectedReasons[0])
+      || (conviction?.selectedSymbol ? `Conviction geçti · ${conviction.selectedSymbol}` : "Conviction filtresi bot döngüsünden sonra görünür.");
+  }
   if (!screened) return;
   if (!pipeline) {
     screened.textContent = "Henüz tarama yok";
@@ -446,6 +466,7 @@ async function refresh() {
     if (botStatus.data.mode) state.policy.mode = botStatus.data.mode;
     if (typeof botStatus.data.killSwitch === "boolean") state.killSwitch = botStatus.data.killSwitch;
     state.pipeline = botStatus.data.pipeline || state.pipeline;
+    state.conviction = botStatus.data.conviction || botStatus.data.pipeline?.conviction || state.conviction;
   } else {
     state.botRunning = Boolean(multi.data?.config?.enabled);
   }
@@ -630,6 +651,7 @@ $("#bot-cycle")?.addEventListener("click", async () => {
     const result = await request("/api/bot/cycle", jsonPost({}));
     if (!result.ok) throw new Error(result.data?.error || "Paper döngüsü çalışmadı.");
     state.pipeline = result.data?.pipeline || result.data?.trace || state.pipeline;
+    state.conviction = result.data?.conviction || result.data?.pipeline?.conviction || state.conviction;
     showToast("Paper karar döngüsü tamamlandı.");
     await refresh();
   } catch (error) {
@@ -671,6 +693,8 @@ $("#save-layered-risk")?.addEventListener("click", async () => {
       ...state.policy,
       maxConsecutiveLosses: Number($("#risk-consecutive").value),
       blockEntriesInRiskOff: Boolean($("#risk-riskoff").checked),
+      minConvictionScore: Number($("#risk-min-score").value),
+      maxConcurrentPositions: Number($("#risk-max-concurrent").value),
       killSwitch: state.killSwitch
     };
     const message = await savePolicy(policy);

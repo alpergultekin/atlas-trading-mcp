@@ -1,3 +1,4 @@
+import { applyConvictionFilter, isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
 import { usdQuotes, visibleSymbols } from "./modes/contract.mjs";
 import { resolveActiveMode } from "./modes/index.mjs";
 import { screenCandidates } from "./stock-screener.mjs";
@@ -87,7 +88,16 @@ export function runSignalPipeline({
     dataFresh
   });
   const activeRegime = screened.regime || regime || "neutral";
-  const decisions = mode.decide({
+  const conviction = applyConvictionFilter({
+    candidates: screened.candidates,
+    histories,
+    dataFresh,
+    regime: activeRegime,
+    policy,
+    positions,
+    mode: mode.id
+  });
+  const rawDecisions = mode.decide({
     bars: sessionBars,
     dailyBars,
     quotes,
@@ -97,9 +107,25 @@ export function runSignalPipeline({
     candidates: screened.candidates,
     regime: activeRegime
   }) || [];
+  const gatedDecisions = rawDecisions.map(decision => {
+    if (!isEquityConvictionMode(mode.id) || decision?.action !== "buy") return decision;
+    const selected = conviction.selectedSymbols || [];
+    if (selected.includes(decision.symbol)) return decision;
+    return {
+      action: "hold",
+      symbol: decision.symbol || conviction.selectedSymbol || null,
+      stop: null,
+      target: null,
+      reason: conviction.rejectedReasons[0] || conviction.verdict || "Conviction filtresi yeni girişi durdurdu"
+    };
+  });
+  const decisions = gatedDecisions.length ? gatedDecisions : rawDecisions;
   const primary = decisions[0] || { action: "hold", symbol: null, reason: "Mod karar üretmedi" };
   const quotesBySymbol = quoteMap(quotes);
-  const candidate = screened.candidates.find(item => item.symbol === primary.symbol) || screened.candidates[0] || null;
+  const candidate = screened.candidates.find(item => item.symbol === primary.symbol)
+    || screened.candidates.find(item => item.symbol === conviction.selectedSymbol)
+    || screened.candidates[0]
+    || null;
   const quote = primary.symbol ? quotesBySymbol.get(primary.symbol) : null;
   const entryPrice = Number.isFinite(primary.price) ? primary.price : (quote?.price ?? candidate?.metrics?.price ?? null);
   const topSignal = normalizeSignal({
@@ -115,7 +141,8 @@ export function runSignalPipeline({
     metrics: {
       ...(candidate?.metrics || {}),
       stage: candidate?.stage || null,
-      screenedCount: screened.candidates.length
+      screenedCount: screened.candidates.length,
+      convictionPassed: conviction.passed
     }
   });
 
@@ -134,6 +161,7 @@ export function runSignalPipeline({
       stage: item.stage,
       reasons: item.reasons
     })),
+    conviction: publicConvictionSummary(conviction, { policy, openPositions: Array.isArray(positions) ? positions.length : 0 }),
     signals: [topSignal],
     topSignal,
     decisions

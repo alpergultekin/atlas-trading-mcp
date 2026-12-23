@@ -46,6 +46,20 @@ test("tracks whether a veto avoided a loss or missed a gain", () => {
   assert.ok(report.highlights.some(item => /zarar önlenmiş/.test(item)));
 });
 
+test("counts conviction low-score and position-cap blocks", () => {
+  const report = reviewDecisions({
+    decisions: [
+      { time: "2026-12-23T15:00:00.000Z", mode: "swing", symbol: "NVDA", action: "buy", quantity: 0, price: 80, reason: "Skor eşiği altında (50 < 65)", checks: [{ name: "minConvictionScore", passed: false }] },
+      { time: "2026-12-23T15:01:00.000Z", mode: "swing", symbol: "AAPL", action: "buy", quantity: 0, price: 70, reason: "Eşzamanlı pozisyon limiti dolu (1/1)", checks: [{ name: "maxConcurrentPositions", passed: false }] },
+      { time: "2026-12-23T15:02:00.000Z", mode: "breakout", symbol: "AMD", action: "hold", quantity: 0, reason: "Conviction filtresi yeni girişi durdurdu", conviction: { passed: false, rejectedReasons: ["AMD · Skor eşiği altında (40 < 65)"] }, checks: [] }
+    ]
+  });
+  assert.equal(report.counts.convictionLowScore, 1);
+  assert.equal(report.counts.convictionPositionCap, 1);
+  assert.equal(report.convictionBlocks.filterReject, 1);
+  assert.ok(report.highlights.some(item => /Conviction filtresi/.test(item)));
+});
+
 test("empty logs produce a Turkish summary without throwing", () => {
   const report = reviewDecisions({});
   assert.equal(report.counts.decisions, 0);

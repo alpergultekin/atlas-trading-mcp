@@ -35,6 +35,22 @@ export function normalizeDecisionEntry(entry = {}) {
         passed: Boolean(check?.passed),
         detail: String(check?.detail || "")
       })) : []
+    } : null,
+    conviction: entry.conviction && typeof entry.conviction === "object" ? {
+      minConvictionScore: Number.isFinite(entry.conviction.minConvictionScore) ? entry.conviction.minConvictionScore : null,
+      passedFilters: Number.isFinite(entry.conviction.passedFilters) ? entry.conviction.passedFilters : null,
+      passedCount: Number.isFinite(entry.conviction.passedCount) ? entry.conviction.passedCount : null,
+      openPositions: Number.isFinite(entry.conviction.openPositions) ? entry.conviction.openPositions : null,
+      maxConcurrentPositions: Number.isFinite(entry.conviction.maxConcurrentPositions) ? entry.conviction.maxConcurrentPositions : null,
+      selectedSymbol: typeof entry.conviction.selectedSymbol === "string" ? entry.conviction.selectedSymbol : null,
+      passed: Boolean(entry.conviction.passed),
+      rejectedReasons: Array.isArray(entry.conviction.rejectedReasons) ? entry.conviction.rejectedReasons.map(item => String(item).slice(0, 180)) : [],
+      checks: Array.isArray(entry.conviction.checks) ? entry.conviction.checks.map(check => ({
+        id: String(check?.id || check?.name || "unknown"),
+        label: String(check?.label || check?.name || "kontrol"),
+        passed: Boolean(check?.passed),
+        detail: String(check?.detail || "")
+      })) : []
     } : null
   };
 }
