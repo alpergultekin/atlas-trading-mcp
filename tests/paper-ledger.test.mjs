@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { applyLedgerOrder, createPaperLedger, ledgerEquity, PAPER_LEDGER_FILE } from "../packages/core/paper-ledger.mjs";
+import { applyCapitalDelta, applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquity, PAPER_LEDGER_FILE } from "../packages/core/paper-ledger.mjs";
 import { appendDecision, readDecisions } from "../packages/core/decision-log.mjs";
 import { preserveLegacyPaperFiles } from "../packages/core/legacy-paper.mjs";
 import { DEFAULT_RISK_POLICY } from "../packages/core/risk-policy.mjs";
@@ -21,6 +21,39 @@ test("single paper ledger persists cash, positions, and realized profit across r
   assert.equal(ledgerEquity(reloaded), 120);
   assert.equal(reloaded.trades[0].realizedPnl, 20);
   await fs.rm(directory, { recursive: true, force: true });
+});
+
+test("applyCapitalDelta preserves an open position and avoids a false drawdown", () => {
+  let ledger = createPaperLedger(DEFAULT_RISK_POLICY);
+  ledger = applyLedgerOrder({
+    ledger, side: "buy", symbol: "AAPL", quantity: 0.5, price: 100,
+    stop: 97, target: 106, reason: "test buy", time: "2026-12-21T15:00:00.000Z"
+  });
+  const cashBefore = ledger.cash;
+  const peakBefore = ledger.equityPeak;
+  const dayStartBefore = ledger.dayStartEquity;
+  const drawdownBefore = ledgerDrawdownPercent(ledger);
+  const next = applyCapitalDelta(ledger, 10_000);
+  assert.equal(next.positions.length, 1);
+  assert.equal(next.positions[0].symbol, "AAPL");
+  assert.equal(next.trades.length, 1);
+  assert.equal(next.capital, 10_000);
+  assert.equal(next.cash, cashBefore + 9_900);
+  assert.equal(ledgerEquity(next), ledgerEquity(ledger) + 9_900);
+  assert.equal(next.equityPeak, peakBefore + 9_900);
+  assert.equal(next.dayStartEquity, dayStartBefore + 9_900);
+  assert.equal(ledgerDrawdownPercent(next) <= drawdownBefore + 0.01, true);
+});
+
+test("applyCapitalDelta rejects a capital cut that would make cash negative", () => {
+  let ledger = createPaperLedger(DEFAULT_RISK_POLICY);
+  ledger = applyLedgerOrder({
+    ledger, side: "buy", symbol: "AAPL", quantity: 0.8, price: 100,
+    reason: "test buy", time: "2026-12-21T15:00:00.000Z"
+  });
+  assert.equal(ledger.cash, 20);
+  assert.throws(() => applyCapitalDelta(ledger, 10), /nakit yetersiz|Paper bakiyesini sıfırla/);
+  assert.equal(ledger.cash, 20);
 });
 
 test("ledger cash never goes negative and sell cannot exceed the position", () => {

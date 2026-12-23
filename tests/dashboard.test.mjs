@@ -111,6 +111,8 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /id="backtest-card"/);
   assert.match(html, /id="backtest-run"/);
   assert.match(html, /id="backtest-summary"/);
+  assert.match(html, /id="reset-paper"/);
+  assert.match(html, /Paper bakiyesini sıfırla/);
 });
 
 test("dashboard removes dead controls and keeps readable empty states", async () => {
@@ -153,6 +155,7 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
     "/api/bot/decisions",
     "/api/bot/mode",
     "/api/bot/cycle",
+    "/api/bot/reset-paper",
     "/api/paper/ledger",
     "/api/bot/ledger",
     "/api/atlas/snapshot",
@@ -187,6 +190,8 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.match(app, /portfolio-badge/);
   assert.match(app, /atlas-start-guide-dismissed/);
   assert.match(app, /status !== 404/);
+  assert.match(app, /reset-paper/);
+  assert.match(app, /Açık paper pozisyonları ve işlem geçmişi temizlenip bakiye mevcut sermaye ile sıfırlansın mı\?/);
   const performance = await readDashboard("daily-swing-ui.js");
   assert.equal(performance.includes("/api/research/candidates"), true);
   assert.equal(performance.includes("/api/bot/postmortem"), true);

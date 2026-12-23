@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sermaye artırıldığında paper defteri açık pozisyon ve işlem geçmişini koruyarak nakit farkını ekler; yetersiz nakitte sermaye düşürme reddedilir. Ayarlar çekmecesine tek tık **Paper bakiyesini sıfırla** eklendi. Atlas Connect, taze kotasyon varken boş ikinci sekmenin `no-table` durumunu 30 saniye yok sayar.
 - Paper tarama artık ABD ile sınırlı iki aşamalı bir huni kullanır: moda özel geniş günlük tarama önbelleğe alınır, sıcak 12–15 aday canlı paper döngüsünde izlenir. Atlas portföy/takip ABD sembolleri önceliklidir; bağlantı yoksa tarama geniş ABD evreninde sürer. Karar Akışı huni özetini, `Portföy` rozetini ve Türkçe nedenleri gösterir.
 - Atlas Connect `content.js`, eklenti yeniden yüklenince `Extension context invalidated` hatasını yakalar ve gözlemciyi temiz kapatır.
 - Atlas Connect keeps pushing visible quotes from any open `atlas.getmidas.com` tab after the user switches to the dashboard, using a background poll plus `chrome.alarms`. Atlas freshness is 90 seconds so background-tab scheduling does not flip `Atlas Canlı` back to `Yahoo 24/5` while the Atlas tab is still open. The dashboard status line reports quote age when Atlas falls back.

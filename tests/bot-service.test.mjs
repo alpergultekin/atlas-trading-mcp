@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createBotService } from "../packages/core/bot-service.mjs";
+import { applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquity, PAPER_LEDGER_FILE } from "../packages/core/paper-ledger.mjs";
 import { DEFAULT_RISK_POLICY } from "../packages/core/risk-policy.mjs";
 
 function store(directory) {
@@ -133,5 +134,110 @@ test("momentum mode can open a paper position when risk checks pass", async () =
   const reloaded = createBotService({ directory, ...files, loadQuotes: async () => quotesAt(samples.at(-1)[0], samples.at(-1)[1]), loadIntraday: async () => null, loadBars: async () => [] });
   await reloaded.ready();
   assert.equal((await reloaded.getLedger()).positions[0].symbol, "AAPL");
+  await fs.rm(directory, { recursive: true, force: true });
+});
+
+test("putPolicy capital increase with an open paper position preserves history and cash delta", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-capital-"));
+  const files = store(directory);
+  let ledger = createPaperLedger(DEFAULT_RISK_POLICY);
+  ledger = applyLedgerOrder({
+    ledger, side: "buy", symbol: "NVDA", quantity: 0.4, price: 150,
+    stop: 145, target: 160, reason: "seed buy", time: "2026-12-21T15:00:00.000Z"
+  });
+  await files.writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...DEFAULT_RISK_POLICY });
+  await files.writer(PAPER_LEDGER_FILE, ledger);
+  const bot = createBotService({
+    directory,
+    ...files,
+    loadQuotes: async () => quotesAt("2026-12-21T15:00:00.000Z", { NVDA: 150 }),
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  const before = await bot.getLedger();
+  const cashBefore = before.cash;
+  const equityBefore = before.equity;
+  const peakBefore = before.equityPeak;
+  const dayStartBefore = before.dayStartEquity;
+  const drawdownBefore = before.drawdownPercent;
+  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, capital: 10_000, maxOrderValue: 100 });
+  const after = await bot.getLedger();
+  const status = await bot.status();
+  assert.equal(after.positions.length, 1);
+  assert.equal(after.positions[0].symbol, "NVDA");
+  assert.equal(after.trades.length, 1);
+  assert.equal(after.capital, 10_000);
+  assert.equal(after.cash, cashBefore + 9_900);
+  assert.equal(after.equity, equityBefore + 9_900);
+  assert.equal(after.equityPeak, peakBefore + 9_900);
+  assert.equal(after.dayStartEquity, dayStartBefore + 9_900);
+  assert.equal(after.drawdownPercent <= drawdownBefore + 0.01, true);
+  assert.equal(status.policy.capital, 10_000);
+  assert.equal(status.liveLocked, true);
+  assert.equal(status.execution, "paper");
+  await fs.rm(directory, { recursive: true, force: true });
+});
+
+test("startup reconciles policy.capital above a stale ledger.capital without dropping the open position", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-capital-boot-"));
+  const files = store(directory);
+  let ledger = createPaperLedger(DEFAULT_RISK_POLICY);
+  ledger = applyLedgerOrder({
+    ledger, side: "buy", symbol: "AAPL", quantity: 0.5, price: 100,
+    reason: "seed buy", time: "2026-12-21T15:00:00.000Z"
+  });
+  const legacy = { ...ledger };
+  delete legacy.capital;
+  await files.writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...DEFAULT_RISK_POLICY, capital: 10_000, maxOrderValue: 100 });
+  await files.writer(PAPER_LEDGER_FILE, legacy);
+  const bot = createBotService({
+    directory,
+    ...files,
+    loadQuotes: async () => quotesAt("2026-12-21T15:00:00.000Z", { AAPL: 100 }),
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  const after = await bot.getLedger();
+  assert.equal(after.positions[0].symbol, "AAPL");
+  assert.equal(after.capital, 10_000);
+  assert.equal(after.cash, ledger.cash + 9_900);
+  assert.equal(after.equity, ledgerEquity(ledger) + 9_900);
+  const disk = JSON.parse(await fs.readFile(path.join(directory, PAPER_LEDGER_FILE), "utf8"));
+  assert.equal(disk.capital, 10_000);
+  assert.equal(disk.positions[0].symbol, "AAPL");
+  await fs.rm(directory, { recursive: true, force: true });
+});
+
+test("putPolicy capital decrease does not produce negative cash", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-capital-cut-"));
+  const files = store(directory);
+  let ledger = createPaperLedger(DEFAULT_RISK_POLICY);
+  ledger = applyLedgerOrder({
+    ledger, side: "buy", symbol: "AAPL", quantity: 0.8, price: 100,
+    reason: "seed buy", time: "2026-12-21T15:00:00.000Z"
+  });
+  await files.writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...DEFAULT_RISK_POLICY });
+  await files.writer(PAPER_LEDGER_FILE, ledger);
+  const bot = createBotService({
+    directory,
+    ...files,
+    loadQuotes: async () => quotesAt("2026-12-21T15:00:00.000Z", { AAPL: 100 }),
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  await assert.rejects(
+    () => bot.putPolicy({ ...DEFAULT_RISK_POLICY, capital: 10, maxOrderValue: 10 }),
+    /nakit yetersiz|Paper bakiyesini sıfırla/
+  );
+  const after = await bot.getLedger();
+  const policy = await bot.getPolicy();
+  assert.equal(after.cash >= 0, true);
+  assert.equal(after.cash, 20);
+  assert.equal(after.positions[0].symbol, "AAPL");
+  assert.equal(policy.capital, 100);
+  assert.equal(ledgerDrawdownPercent(after) >= 0, true);
   await fs.rm(directory, { recursive: true, force: true });
 });

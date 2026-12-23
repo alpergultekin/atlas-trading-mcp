@@ -10,6 +10,7 @@ import { bypassedConvictionSummary, isEquityConvictionMode, publicConvictionSumm
 import { MODE_SIGNALS_FILE, runSignalPipeline, signalToDecision } from "./signal-pipeline.mjs";
 import { runRiskGate } from "./risk-gate.mjs";
 import {
+  applyCapitalDelta,
   closeLedgerPosition,
   createPaperLedger,
   ledgerDrawdownPercent,
@@ -158,6 +159,11 @@ export function createBotService({
     }
     if (!(await reader(PAPER_LEDGER_FILE, null))) await writer(PAPER_LEDGER_FILE, ledger);
     if (!(await reader("risk-policy.json", null))) await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy });
+    const emptyLedger = ledger.trades.length === 0 && ledger.positions.length === 0;
+    if (policy.capital !== ledger.capital && (emptyLedger || policy.capital > ledger.capital)) {
+      ledger = applyCapitalDelta(ledger, policy.capital);
+      await persist();
+    }
   })();
 
   async function log(entry) {
@@ -764,11 +770,10 @@ export function createBotService({
       await ready;
       const next = normalizeRiskPolicy(body, { partial: true, current: policy });
       if (policy.killSwitch && next.killSwitch === false && body.killSwitch !== false) next.killSwitch = true;
-      const capitalChanged = next.capital !== policy.capital;
-      policy = next;
-      if (capitalChanged && ledger.trades.length === 0 && ledger.positions.length === 0) {
-        ledger = createPaperLedger(policy);
+      if (next.capital !== ledger.capital) {
+        ledger = applyCapitalDelta(ledger, next.capital);
       }
+      policy = next;
       await persist();
       return publicRiskPolicy(policy);
     },
@@ -842,6 +847,24 @@ export function createBotService({
     async getLedger() {
       await ready;
       return publicLedger(ledger, policy);
+    },
+    async resetPaper() {
+      await ready;
+      ledger = createPaperLedger(policy);
+      const time = new Date(nowFn()).toISOString();
+      state.lastReason = "Paper defteri mevcut sermaye ile sıfırlandı";
+      await log({
+        time,
+        mode: state.mode,
+        symbol: null,
+        action: "hold",
+        reason: "Paper defteri mevcut sermaye ile sıfırlandı",
+        price: null,
+        quantity: 0,
+        checks: [{ name: "paperReset", passed: true }]
+      });
+      await persist();
+      return statusSync();
     },
     async backtest({ mode, symbol } = {}) {
       await ready;

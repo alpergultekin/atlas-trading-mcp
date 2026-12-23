@@ -4,8 +4,18 @@ const ATLAS_TAB_URL = "https://atlas.getmidas.com/*";
 const MAX_ROWS = 300;
 const CAPTURE_ALARM = "atlas-visible-quote-refresh";
 const CAPTURE_POLL_MS = 10_000;
+const NO_TABLE_GRACE_MS = 30_000;
 let nativePort = null;
 let capturePollTimer = null;
+let lastValidSnapshotAt = 0;
+
+function rememberValidSnapshot() {
+  lastValidSnapshotAt = Date.now();
+}
+
+function recentValidSnapshot() {
+  return lastValidSnapshotAt > 0 && (Date.now() - lastValidSnapshotAt) < NO_TABLE_GRACE_MS;
+}
 
 function setStatus(status, detail = "") {
   chrome.storage.local.set({ bridgeStatus: { status, detail, updatedAt: new Date().toISOString() } });
@@ -205,6 +215,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     try {
       getNativePort().postMessage(message.payload);
+      rememberValidSnapshot();
       sendResponse({ ok: true });
     } catch (error) {
       setStatus("error", error?.message || "Local host unavailable");
@@ -217,7 +228,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let senderOrigin = "";
     try { senderOrigin = new URL(sender.url || "").origin; } catch {}
     if (senderOrigin === ATLAS_ORIGIN && message.status === "no-table") {
-      setStatus("no-table", "Open visible Atlas positions or add instruments to its watchlist module");
+      if (!recentValidSnapshot()) {
+        setStatus("no-table", "Open visible Atlas positions or add instruments to its watchlist module");
+      }
     }
     return false;
   }

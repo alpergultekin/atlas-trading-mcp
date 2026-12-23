@@ -439,6 +439,13 @@ input, select {
 
 .button.danger { background: #8d2d35; border: 1px solid #8d2d35; color: #fff; }
 
+.button.danger-outline {
+  background: transparent;
+  border: 1px solid #8d3d42;
+  color: #f0b4b6;
+  font-size: 15px;
+}
+
 .button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .table-wrap { overflow: auto; max-width: 100%; }
