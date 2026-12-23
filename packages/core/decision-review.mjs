@@ -25,7 +25,8 @@ const RULE_LABELS = {
   riskOff: "risk-off rejim filtresi",
   staleFeed: "eski veri filtresi",
   minConvictionScore: "skor eşiği",
-  maxConcurrentPositions: "eşzamanlı pozisyon limiti"
+  maxConcurrentPositions: "eşzamanlı pozisyon limiti",
+  skepticalVeto: "şüpheci veto"
 };
 
 function money(value) {

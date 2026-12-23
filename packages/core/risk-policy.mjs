@@ -40,7 +40,8 @@ export const DEFAULT_RISK_POLICY = Object.freeze({
   convictionStopLossPct: 14,
   maxConcurrentPositions: 1,
   riskPerTradePct: 1,
-  convictionWeights: DEFAULT_CONVICTION_WEIGHTS
+  convictionWeights: DEFAULT_CONVICTION_WEIGHTS,
+  nightlyResearchEnabled: false
 });
 
 const PERCENT_FIELDS = [
@@ -133,7 +134,8 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
     convictionWeights: normalizeConvictionWeights(
       source.convictionWeights === undefined ? (base.convictionWeights || DEFAULT_CONVICTION_WEIGHTS) : source.convictionWeights,
       base.convictionWeights || DEFAULT_CONVICTION_WEIGHTS
-    )
+    ),
+    nightlyResearchEnabled: source.nightlyResearchEnabled === undefined ? Boolean(base.nightlyResearchEnabled) : source.nightlyResearchEnabled
   };
 
   requirePositive("capital", policy.capital, "Sermaye");
@@ -152,6 +154,7 @@ export function normalizeRiskPolicy(value = {}, { partial = false, current = DEF
   requirePercent(policy.convictionStopLossPct, "Conviction stop-loss");
   requirePercent(policy.riskPerTradePct, "İşlem başı risk");
   policy.convictionWeights = normalizeConvictionWeights(policy.convictionWeights);
+  if (typeof policy.nightlyResearchEnabled !== "boolean") throw new Error("Sabah özeti yalnızca açık veya kapalı olabilir");
   policy.allowedSymbols = normalizeAllowedSymbols(policy.allowedSymbols);
   return policy;
 }

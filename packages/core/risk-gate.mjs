@@ -7,7 +7,41 @@ function detailFor(check, reasons) {
   return reasons[0] || "Kontrol başarısız";
 }
 
-function withEntryDiscipline({ decision, ledger, policy, verdict, checks }) {
+function metricOf(decision, key) {
+  if (Number.isFinite(decision?.[key])) return decision[key];
+  if (Number.isFinite(decision?.metrics?.[key])) return decision.metrics[key];
+  return null;
+}
+
+function skepticalVetoReason(decision, policy, quotes) {
+  const price = Number.isFinite(decision.price) ? decision.price : metricOf(decision, "price");
+  const sma20 = metricOf(decision, "sma20");
+  const breakoutDistancePct = metricOf(decision, "breakoutDistancePct");
+  const relativeStrength = metricOf(decision, "relativeStrength");
+  const rvol = metricOf(decision, "rvol");
+  const score = Number(decision.score);
+  const minScore = Number.isFinite(policy?.minConvictionScore) ? policy.minConvictionScore : 65;
+  const nearThreshold = Number.isFinite(score) && score < minScore + 5;
+  const stale = quotes?.stale === true || quotes?.connected === false || decision.dataFresh === false;
+
+  if (Number.isFinite(price) && Number.isFinite(sma20) && sma20 > 0 && price > sma20 * 1.08) {
+    return `Şüpheci veto: fiyat SMA20'nin %8 üzerine uzamış (${price.toFixed(2)} > ${(sma20 * 1.08).toFixed(2)})`;
+  }
+  if (Number.isFinite(breakoutDistancePct) && breakoutDistancePct < -3) {
+    return `Şüpheci veto: kırılım tabanından uzaklaşmış, kovalama riski (mesafe %${breakoutDistancePct})`;
+  }
+  if (nearThreshold && Number.isFinite(relativeStrength) && relativeStrength < 0) {
+    return `Şüpheci veto: skor eşiğe yakın (${score}) ve göreli güç negatif (${relativeStrength})`;
+  }
+  if (nearThreshold && (rvol == null || stale)) {
+    return stale
+      ? "Şüpheci veto: sınırdaki kurulumda veri tazeliği teyidi yok"
+      : "Şüpheci veto: sınırdaki kurulumda hacim/RVOL teyidi yok";
+  }
+  return null;
+}
+
+function withEntryDiscipline({ decision, ledger, policy, quotes, verdict, checks }) {
   const action = decision.action || "hold";
   if (action !== "buy") return { verdict, checks, extraReasons: [] };
 
@@ -42,12 +76,32 @@ function withEntryDiscipline({ decision, ledger, policy, verdict, checks }) {
     if (!scoreOk) extraReasons.push(scoreDetail);
   }
 
+  const skeptical = skepticalVetoReason(decision, risk, quotes);
+  nextChecks.push({
+    name: "skepticalVeto",
+    passed: !skeptical,
+    detail: skeptical || "Şüpheci kontrol geçti"
+  });
+  if (skeptical) extraReasons.push(skeptical);
+
   if (!extraReasons.length) return { verdict, checks: nextChecks, extraReasons };
   return {
     verdict: { ...verdict, allowed: false, quantity: 0 },
     checks: nextChecks,
     extraReasons
   };
+}
+
+function nedenFor({ action, decision, allowed, reasons, holdReason }) {
+  if (action === "hold" || decision === "hold") {
+    return holdReason || "Bekle: yeni paper giriş yok.";
+  }
+  if (!allowed || decision === "veto") {
+    return reasons[0] || "Veto: risk kapısı paper girişi durdurdu.";
+  }
+  return action === "sell"
+    ? "İzin: paper çıkış risk kapısından geçti."
+    : "İzin: risk kapısı paper girişi onayladı.";
 }
 
 export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regime } = {}) {
@@ -58,11 +112,12 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
     passed: Boolean(check.passed),
     detail: detailFor(check, verdict.reasons || [])
   }));
-  const disciplined = withEntryDiscipline({ decision, ledger, policy, verdict, checks });
+  const disciplined = withEntryDiscipline({ decision, ledger, policy, quotes, verdict, checks });
   const reasons = [...(verdict.reasons || []), ...disciplined.extraReasons];
   const allowed = Boolean(disciplined.verdict.allowed) && disciplined.extraReasons.length === 0;
 
   if (action === "hold") {
+    const neden = nedenFor({ action, decision: "hold", allowed: true, reasons: [], holdReason: decision.reason });
     return {
       allowed: true,
       decision: "hold",
@@ -72,11 +127,13 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
       price: verdict.price ?? null,
       stop: verdict.stop ?? null,
       dataAgeMs: verdict.dataAgeMs ?? null,
-      reasons: []
+      reasons: [],
+      neden
     };
   }
 
   if (!allowed) {
+    const neden = nedenFor({ action, decision: "veto", allowed: false, reasons });
     return {
       allowed: false,
       decision: "veto",
@@ -86,10 +143,12 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
       price: verdict.price ?? null,
       stop: verdict.stop ?? null,
       dataAgeMs: verdict.dataAgeMs ?? null,
-      reasons
+      reasons,
+      neden
     };
   }
 
+  const neden = nedenFor({ action, decision: "allow", allowed: true, reasons: [] });
   return {
     allowed: true,
     decision: "allow",
@@ -99,7 +158,8 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
     price: verdict.price ?? null,
     stop: verdict.stop ?? null,
     dataAgeMs: verdict.dataAgeMs ?? null,
-    reasons: []
+    reasons: [],
+    neden
   };
 }
 

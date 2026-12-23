@@ -35,6 +35,7 @@ const DEFAULT_POLICY = Object.freeze({
   maxConcurrentPositions: 1,
   riskPerTradePct: 1,
   convictionWeights: { ...DEFAULT_CONVICTION_WEIGHTS },
+  nightlyResearchEnabled: false,
   mode: "day"
 });
 
@@ -160,6 +161,7 @@ function readPolicyForm() {
     maxConcurrentPositions: Number($("#risk-max-concurrent")?.value || state.policy.maxConcurrentPositions || 1),
     riskPerTradePct: Number($("#risk-per-trade")?.value || state.policy.riskPerTradePct || 1),
     convictionWeights: readConvictionWeights(),
+    nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
     mode
   };
   normalizeRiskSettings(policy);
@@ -191,6 +193,7 @@ function fillPolicyForm(policy) {
   $("#risk-trades").value = policy.maxTradesPerDay;
   if ($("#risk-consecutive")) $("#risk-consecutive").value = policy.maxConsecutiveLosses ?? 3;
   if ($("#risk-riskoff")) $("#risk-riskoff").checked = Boolean(policy.blockEntriesInRiskOff);
+  if ($("#risk-nightly")) $("#risk-nightly").checked = Boolean(policy.nightlyResearchEnabled);
   if ($("#risk-min-score")) $("#risk-min-score").value = policy.minConvictionScore ?? 65;
   if ($("#risk-max-concurrent")) $("#risk-max-concurrent").value = policy.maxConcurrentPositions ?? 1;
   if ($("#risk-conviction-stop")) $("#risk-conviction-stop").value = policy.convictionStopLossPct ?? 14;
@@ -373,6 +376,7 @@ function renderPipeline() {
     rationale.textContent = "Seçilen paper sinyal burada görünür.";
     gateEl.textContent = "Bekleniyor";
     gateReason.textContent = "İzin veya veto gerekçesi Türkçe yazılır.";
+    if ($("#pipeline-neden")) $("#pipeline-neden").textContent = "Neden: karar gerekçesi bot döngüsünden sonra görünür.";
     return;
   }
   screened.textContent = `${pipeline.screenedCount || 0} aday tarandı`;
@@ -385,10 +389,13 @@ function renderPipeline() {
   if (!gate) {
     gateEl.textContent = "Bekleniyor";
     gateReason.textContent = "Risk kapısı henüz çalışmadı.";
+    if ($("#pipeline-neden")) $("#pipeline-neden").textContent = "Neden: risk kapısı henüz çalışmadı.";
     return;
   }
   gateEl.textContent = gate.decision === "allow" ? "İzin" : gate.decision === "hold" ? "Bekle" : "Veto";
-  gateReason.textContent = (gate.vetoReasons && gate.vetoReasons[0]) || (gate.decision === "allow" ? "Risk kapısı paper girişi onayladı." : "Risk kapısı beklemeyi kaydetti.");
+  const neden = gate.neden || (gate.vetoReasons && gate.vetoReasons[0]) || (gate.decision === "allow" ? "İzin: risk kapısı paper girişi onayladı." : "Bekle: risk kapısı beklemeyi kaydetti.");
+  gateReason.textContent = neden;
+  if ($("#pipeline-neden")) $("#pipeline-neden").textContent = `Neden: ${neden}`;
 }
 
 function renderDecisions() {
@@ -747,6 +754,7 @@ $("#save-layered-risk")?.addEventListener("click", async () => {
       maxConcurrentPositions: Number($("#risk-max-concurrent").value),
       riskPerTradePct: Number($("#risk-per-trade").value),
       convictionWeights: readConvictionWeights(),
+      nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
       killSwitch: state.killSwitch
     };
     const message = await savePolicy(policy);

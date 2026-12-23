@@ -141,6 +141,7 @@
             <span>Açık Pozisyon: <strong id="pipeline-slots">— / —</strong></span>
           </div>
           <p class="hint" id="pipeline-conviction-verdict">Conviction filtresi bot döngüsünden sonra görünür.</p>
+          <p class="hint" id="pipeline-neden">Neden: karar gerekçesi bot döngüsünden sonra görünür.</p>
           <div class="card-actions">
             <button type="button" class="button secondary" id="bot-cycle">Tek paper döngüsü çalıştır</button>
           </div>
@@ -192,6 +193,17 @@
           <p id="pm-filter" class="hint">Koruyucu filtre özeti bekleniyor.</p>
           <ul class="highlight-list" id="pm-highlights">
             <li>Henüz gün sonu incelemesi yok.</li>
+          </ul>
+        </article>
+
+        <article class="card" id="morning-brief-card">
+          <div class="card-head">
+            <h2>Sabah Özeti</h2>
+            <p>Yerel paper kayıtlardan kısa eğitim özeti. İsteğe bağlıdır, varsayılan kapalıdır.</p>
+          </div>
+          <p id="morning-brief-status" class="hint">Sabah özeti bekleniyor.</p>
+          <ul class="highlight-list" id="morning-brief-list">
+            <li>Henüz sabah özeti yok.</li>
           </ul>
         </article>
 
@@ -290,6 +302,10 @@
         <label class="toggle-row">
           <input id="risk-riskoff" type="checkbox">
           Risk-off rejiminde yeni girişi durdur
+        </label>
+        <label class="toggle-row">
+          <input id="risk-nightly" type="checkbox">
+          Sabah özetini aç
         </label>
         <label>Minimum Skor Eşiği
           <input id="risk-min-score" type="number" min="0" max="100" step="1" inputmode="numeric">

@@ -34,7 +34,8 @@ export function normalizeDecisionEntry(entry = {}) {
         name: String(check?.name || "unknown"),
         passed: Boolean(check?.passed),
         detail: String(check?.detail || "")
-      })) : []
+      })) : [],
+      neden: typeof entry.riskGate.neden === "string" ? entry.riskGate.neden.slice(0, 220) : null
     } : null,
     conviction: entry.conviction && typeof entry.conviction === "object" ? {
       minConvictionScore: Number.isFinite(entry.conviction.minConvictionScore) ? entry.conviction.minConvictionScore : null,

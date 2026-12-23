@@ -74,6 +74,7 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal(policy.convictionStopLossPct, 14);
     assert.equal(policy.maxConcurrentPositions, 1);
     assert.equal(policy.riskPerTradePct, 1);
+    assert.equal(policy.nightlyResearchEnabled, false);
     assert.deepEqual(policy.convictionWeights, {
       trend: 20,
       relativeStrength: 20,

@@ -29,6 +29,7 @@ test("default risk policy matches the single v0.3.0 source of truth", () => {
     fundamentals: 10,
     newsSocial: 10
   });
+  assert.equal(policy.nightlyResearchEnabled, false);
 });
 
 test("rejects invalid risk policy values in Turkish", () => {

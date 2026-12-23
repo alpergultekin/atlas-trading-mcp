@@ -178,7 +178,8 @@ export function createBotService({
           allowed: false,
           decision: "veto",
           vetoReasons: ["Veri eski veya yok · yeni giriş yok"],
-          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas kotasyonu taze değil" }]
+          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas kotasyonu taze değil" }],
+          neden: "Veto: veri eski veya yok · yeni giriş yok"
         };
         const staleConviction = publicConvictionSummary({
           passed: false,
@@ -251,7 +252,8 @@ export function createBotService({
           allowed: false,
           decision: "veto",
           vetoReasons: ["Kill Switch açık · yeni giriş yok"],
-          checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }]
+          checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }],
+          neden: "Veto: Kill Switch açık · yeni giriş yok"
         };
         const killConviction = publicConvictionSummary({
           passed: false,
@@ -340,6 +342,11 @@ export function createBotService({
         if (decision.action === "buy" && isEquityConvictionMode(state.mode) && Number.isFinite(pipeline.topSignal?.score)) {
           decision.score = pipeline.topSignal.score;
           if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
+        }
+        if (decision.action === "buy") {
+          decision.metrics = { ...(pipeline.topSignal?.metrics || {}), ...(decision.metrics || {}) };
+          decision.price = Number.isFinite(decision.price) ? decision.price : pipeline.topSignal?.entryPrice;
+          decision.dataFresh = true;
         }
         const verdict = runRiskGate({ decision, ledger, policy, quotes, clock, regime: pipeline.regime });
         lastGate = verdict;

@@ -228,6 +228,17 @@ function renderCandidates(report) {
   }).join("");
 }
 
+function renderMorningBrief(brief) {
+  if (!$("#morning-brief-status")) return;
+  $("#morning-brief-status").textContent = brief?.enabled
+    ? "Sabah özeti açık. Özet yalnızca yerel paper kayıtlardan üretilir."
+    : "Sabah özeti kapalı. Ayarlar’dan açılabilir; yine de son yerel özet gösterilir.";
+  const highlights = Array.isArray(brief?.highlights) ? brief.highlights : [];
+  $("#morning-brief-list").innerHTML = highlights.length
+    ? highlights.map(item => `<li>${escapeHtml(item)}</li>`).join("")
+    : "<li>Henüz sabah özeti yok.</li>";
+}
+
 function renderPostmortem(report) {
   if (!$("#pm-executed")) return;
   $("#pm-executed").textContent = Number.isFinite(report?.counts?.executed) ? String(report.counts.executed) : "—";
@@ -249,12 +260,14 @@ async function refreshResearch(force = false) {
   researchLoading = true;
   try {
     const symbols = getWatchlist().map(item => item.symbol).join(",");
-    const [candidates, postmortem] = await Promise.all([
+    const [candidates, postmortem, brief] = await Promise.all([
       fetch(`/api/research/candidates?symbols=${encodeURIComponent(symbols)}`, { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null),
-      fetch("/api/bot/postmortem", { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null)
+      fetch("/api/bot/postmortem", { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null),
+      fetch("/api/research/morning-brief", { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null)
     ]);
     if (candidates) renderCandidates(candidates);
     if (postmortem) renderPostmortem(postmortem);
+    if (brief) renderMorningBrief(brief);
     researchLoadedAt = Date.now();
   } finally {
     researchLoading = false;
