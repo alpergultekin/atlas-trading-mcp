@@ -6,17 +6,19 @@ const MODE_LABELS = {
   day: "Gün İçi",
   breakout: "Breakout",
   momentum: "Momentum",
+  aggressive_momentum: "Agresif Trend & Momentum",
   swing: "Swing",
   trend_following: "Trend takibi",
   sector: "Endeks / ETF"
 };
-const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector", "trend_following"]);
+const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "aggressive_momentum", "sector", "trend_following"]);
 const MODE_DESCRIPTIONS = Object.freeze({
   swing: "Çok günlük (1d) trend ve geri çekilme fırsatlarını takip eder; birkaç gün–hafta tutmaya uygundur.",
   breakout: "Fiyat sıkışması sonrası 20/50 günlük zirveyi yüksek hacimle kıran hisseleri arar.",
   sector: "SPY, QQQ, SMH gibi geniş piyasa ve sektör ETF'lerinde görece güçlü olanı seçer.",
   day: "5 dakikalık mumlarda açılış kırılımı (ORB) ve gün içi ortalama dönüş fırsatlarını tarar.",
   momentum: "5 dakikalık güçlü fiyat ivmesi ve hacim artışıyla kısa vadeli hareketleri yakalar.",
+  aggressive_momentum: "5 dakikalık kısa ivme ve yükselen trendle birden fazla pozisyonu sık çevirir.",
   trend_following: "Çok haftalık EMA50/EMA200 trendini ve 20 günlük kırılımı izler; kazananları daha uzun tutar."
 });
 const CONVICTION_OFF_NOTE = "Conviction kapalı — modlar kendi orijinal kurallarıyla bağımsız çalışıyor.";
@@ -378,6 +380,7 @@ function renderSleeves() {
   if (add) add.disabled = sleeves.length >= 4;
   const sleeve = selectedSleeve();
   if ($("#sleeve-name") && sleeve) $("#sleeve-name").value = sleeve.name || "";
+  if ($("#sleeve-mode") && sleeve && ACTIVE_MODES.has(sleeve.mode)) $("#sleeve-mode").value = sleeve.mode;
   if ($("#sleeve-capital") && sleeve) $("#sleeve-capital").value = sleeve.capital;
   if ($("#sleeve-order") && sleeve) $("#sleeve-order").value = sleeve.maxOrderValue;
   if ($("#sleeve-delete")) $("#sleeve-delete").hidden = sleeves.length <= 1;
@@ -1072,7 +1075,7 @@ $("#sleeve-save")?.addEventListener("click", async () => {
       name: $("#sleeve-name")?.value,
       capital: Number($("#sleeve-capital")?.value),
       maxOrderValue: Number($("#sleeve-order")?.value),
-      mode: state.policy.mode
+      mode: $("#sleeve-mode")?.value || state.policy.mode
     }));
     if (!result.ok) throw new Error(result.data?.error || "Kova kaydedilemedi.");
     if ($("#sleeve-settings-message")) $("#sleeve-settings-message").textContent = "Seçili kova kaydedildi.";

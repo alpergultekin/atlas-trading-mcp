@@ -117,6 +117,22 @@ test("paper backtest runs the shared engine for trend_following", async () => {
   assert.match(report.summary, /trend_following|Eğitim|Canlı defter/);
 });
 
+test("paper backtest runs the shared engine for aggressive_momentum", async () => {
+  const closes = Array.from({ length: 90 }, (_, index) => 50 + index * 0.18);
+  const nvda = dailyBars(closes, { range: 0.3, volume: 2_500_000 });
+  const spy = dailyBars(Array.from({ length: nvda.length }, (_, index) => 100 + index * 0.1));
+  const report = await runPaperBacktest({
+    mode: "aggressive_momentum",
+    symbol: "NVDA",
+    dailyBars: { NVDA: nvda, SPY: spy, QQQ: spy },
+    policy: { ...DEFAULT_RISK_POLICY, convictionEnabled: false, maxOpenPositions: 3 }
+  });
+  assert.equal(report.available, true);
+  assert.equal(report.mode, "aggressive_momentum");
+  assert.equal(report.sameEngine, true);
+  assert.equal(report.liveLocked, true);
+});
+
 test("paper backtest respects convictionEnabled without writing a live ledger file", async () => {
   const nvda = swingSeries();
   const spy = dailyBars(Array.from({ length: nvda.length }, (_, index) => 100 + index * 0.2));

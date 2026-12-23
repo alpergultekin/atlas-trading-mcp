@@ -127,6 +127,10 @@ test("dashboard removes dead controls and keeps readable empty states", async ()
   assert.match(html, /Atlas bağlantısı kapalı/);
   assert.equal(html.includes("Yakında"), false);
   assert.match(html, /Trend takibi/);
+  assert.match(html, /Agresif Trend & Momentum/);
+  assert.match(html, /Yüksek risk · sık işlem/);
+  assert.match(html, /id="sleeve-mode"/);
+  assert.match(html, /value="aggressive_momentum"/);
   assert.match(html, /Paralel Kovalar/);
   assert.match(html, /id="sleeve-add"/);
   assert.match(html, /\+ Kova Ekle/);
@@ -187,6 +191,8 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.match(app, /5 dakikalık mumlarda açılış kırılımı \(ORB\) ve gün içi ortalama dönüş fırsatlarını tarar/);
   assert.match(app, /5 dakikalık güçlü fiyat ivmesi ve hacim artışıyla kısa vadeli hareketleri yakalar/);
   assert.match(app, /Çok haftalık EMA50\/EMA200 trendini ve 20 günlük kırılımı izler/);
+  assert.match(app, /5 dakikalık kısa ivme ve yükselen trendle birden fazla pozisyonu sık çevirir/);
+  assert.match(app, /aggressive_momentum/);
   assert.match(app, /\/api\/bot\/sleeves/);
   assert.match(app, /sleeve-1|activeSleeveId/);
   assert.match(app, /Atlas kotasyonu \$\{ageSec\} sn önce güncellendi/);

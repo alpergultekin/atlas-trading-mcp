@@ -388,6 +388,18 @@ main { padding: 16px 24px 28px; }
   line-height: 1.35;
 }
 
+.risk-pill {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #8a5a2b;
+  color: var(--amber);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
 #mode-explanation { margin: -4px 0 14px; font-size: 14px; }
 
 .mode-option.soon { opacity: 0.78; cursor: not-allowed; }
@@ -503,6 +515,10 @@ input, select {
   border-radius: 8px;
   background: #0e151e;
   font-size: 15px;
+}
+
+select {
+  padding-right: 32px;
 }
 
 .card-actions, .inline-form {

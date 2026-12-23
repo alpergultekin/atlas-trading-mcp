@@ -1,5 +1,5 @@
-export const MODE_IDS = Object.freeze(["day", "swing", "momentum", "breakout", "sector", "trend_following"]);
-export const ACTIVE_MODE_IDS = Object.freeze(["day", "swing", "momentum", "breakout", "sector", "trend_following"]);
+export const MODE_IDS = Object.freeze(["day", "swing", "momentum", "aggressive_momentum", "breakout", "sector", "trend_following"]);
+export const ACTIVE_MODE_IDS = Object.freeze(["day", "swing", "momentum", "aggressive_momentum", "breakout", "sector", "trend_following"]);
 export const COMING_SOON_MODE_IDS = Object.freeze([]);
 export const PRIORITY_MODE_IDS = Object.freeze(["swing", "breakout", "sector", "day", "momentum"]);
 

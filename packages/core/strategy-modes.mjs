@@ -10,6 +10,7 @@ export {
   dayMode,
   breakoutMode,
   momentumMode,
+  aggressiveMomentumMode,
   swingMode,
   trendFollowingMode,
   sectorMode

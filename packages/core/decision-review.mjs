@@ -2,6 +2,7 @@ const MODE_LABELS = {
   day: "Gün İçi",
   breakout: "Breakout",
   momentum: "Momentum",
+  aggressive_momentum: "Agresif Trend & Momentum",
   swing: "Swing",
   trend_following: "Trend",
   sector: "Endeks / ETF"

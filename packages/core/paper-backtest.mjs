@@ -71,15 +71,24 @@ function barDate(bar) {
   return marketClock(new Date(stamp)).date;
 }
 
-function enrichDecision({ raw, pipeline, policy, mode, dataFresh }) {
+function quotePrice(quotes, symbol) {
+  const list = Array.isArray(quotes?.snapshot?.quotes) ? quotes.snapshot.quotes : [];
+  const quote = list.find(item => item?.symbol === symbol && Number.isFinite(item.price) && item.price > 0);
+  return quote?.price ?? null;
+}
+
+function enrichDecision({ raw, pipeline, policy, mode, dataFresh, quotes }) {
   const decision = raw.action ? { ...raw } : signalToDecision(pipeline.topSignal);
   if (isConvictionEnabled(policy) && decision.action === "buy" && isEquityConvictionMode(mode) && Number.isFinite(pipeline.topSignal?.score)) {
     decision.score = pipeline.topSignal.score;
     if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
   }
   if (decision.action === "buy") {
-    decision.metrics = { ...(pipeline.topSignal?.metrics || {}), ...(decision.metrics || {}) };
-    decision.price = Number.isFinite(decision.price) ? decision.price : pipeline.topSignal?.entryPrice;
+    const sameTop = decision.symbol && decision.symbol === pipeline.topSignal?.symbol;
+    decision.metrics = { ...(sameTop ? (pipeline.topSignal?.metrics || {}) : {}), ...(decision.metrics || {}) };
+    decision.price = Number.isFinite(decision.price)
+      ? decision.price
+      : (quotePrice(quotes, decision.symbol) ?? (sameTop ? pipeline.topSignal?.entryPrice : null));
     decision.dataFresh = dataFresh;
   }
   return decision;
@@ -211,7 +220,7 @@ export async function runPaperBacktest({
     });
     const decisions = pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
     for (const raw of decisions) {
-      const decision = enrichDecision({ raw, pipeline, policy: risk, mode, dataFresh: true });
+      const decision = enrichDecision({ raw, pipeline, policy: risk, mode, dataFresh: true, quotes });
       engineCalls.gate += 1;
       const verdict = await gateFn({ decision, ledger, policy: risk, quotes, clock, regime: pipeline.regime });
       if (decision.action === "hold" || !verdict.allowed) {
