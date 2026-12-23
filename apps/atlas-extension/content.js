@@ -11,12 +11,16 @@
   const lastCapturedAtByType = new Map();
 
   const normalize = text => (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  const cellText = cell => (cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim().slice(0, 128);
   const isVisible = element => {
     const style = getComputedStyle(element);
     const rect = element.getBoundingClientRect();
-    return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+    const laidOut = rect.width > 0 && rect.height > 0;
+    // Background Atlas tabs can report empty layout boxes while the DOM is still
+    // populated. Keep reading the last rendered visible nodes instead of dropping capture.
+    const backgroundLaidOut = document.hidden && (element.offsetWidth > 0 || element.offsetHeight > 0 || Boolean(cellText(element)));
+    return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0 && (laidOut || backgroundLaidOut);
   };
-  const cellText = cell => (cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim().slice(0, 128);
 
   function extractSemanticTable() {
     const candidates = [...document.querySelectorAll("table, [role='grid'], [role='table']")].filter(isVisible);
@@ -344,12 +348,12 @@
     return extractSplitWatchlist() || extractSemanticVisibleQuoteTable() || extractAccessibleWatchlistRows();
   }
 
-  function sendTable(table, schema) {
+  function sendTable(table, schema, { force = false } = {}) {
     const now = Date.now();
     const fingerprint = JSON.stringify(table);
     const lastPayload = lastPayloadByType.get(schema) || "";
     const lastCapturedAt = lastCapturedAtByType.get(schema) || 0;
-    if (fingerprint === lastPayload && now - lastCapturedAt < 15000) return;
+    if (!force && fingerprint === lastPayload && now - lastCapturedAt < 15000) return;
     lastPayloadByType.set(schema, fingerprint);
     lastCapturedAtByType.set(schema, now);
     const payload = {
@@ -363,9 +367,9 @@
   }
 
   let lastChartCapture=0;
-  function sendVisibleCharts() {
+  function sendVisibleCharts({ force = false } = {}) {
     const now=Date.now();
-    if(now-lastChartCapture<9000)return false;
+    if(!force && now-lastChartCapture<9000)return false;
     let sent=false;
     for(const chart of document.querySelectorAll(".chart-v2")){
       if(!isVisible(chart)||chart.querySelector("canvas:hover"))continue;
@@ -390,17 +394,17 @@
     return sent;
   }
 
-  function sendSnapshot() {
+  function sendSnapshot({ force = false } = {}) {
     if (!active) return;
-    const chartSent = sendVisibleCharts();
+    const chartSent = sendVisibleCharts({ force });
     const positions = extractVisibleTable();
     const quotes = extractVisibleQuoteTable();
     if (!positions && !quotes && !chartSent) {
       chrome.runtime.sendMessage({ type: "atlas:bridge-status", status: "no-table" }).catch(() => {});
       return;
     }
-    if (positions?.rows?.length) sendTable(positions, "atlas.visible-table.v1");
-    if (quotes?.rows?.length) sendTable(quotes, "atlas.visible-quotes.v1");
+    if (positions?.rows?.length) sendTable(positions, "atlas.visible-table.v1", { force });
+    if (quotes?.rows?.length) sendTable(quotes, "atlas.visible-quotes.v1", { force });
   }
 
   function scheduleCapture() {
@@ -419,6 +423,17 @@
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
       captureInterval = setInterval(sendSnapshot, 10000);
       sendSnapshot();
+    }
+    if (message?.type === "atlas:request-snapshot") {
+      if (!active) {
+        active = true;
+        if (observer) observer.disconnect();
+        if (captureInterval) clearInterval(captureInterval);
+        observer = new MutationObserver(scheduleCapture);
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        captureInterval = setInterval(sendSnapshot, 10000);
+      }
+      sendSnapshot({ force: true });
     }
     if (message?.type === "atlas:end-capture") {
       active = false;

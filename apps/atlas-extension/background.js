@@ -1,7 +1,11 @@
 const NATIVE_HOST = "com.alpergultekin.atlas_trading";
 const ATLAS_ORIGIN = "https://atlas.getmidas.com";
+const ATLAS_TAB_URL = "https://atlas.getmidas.com/*";
 const MAX_ROWS = 300;
+const CAPTURE_ALARM = "atlas-visible-quote-refresh";
+const CAPTURE_POLL_MS = 10_000;
 let nativePort = null;
+let capturePollTimer = null;
 
 function setStatus(status, detail = "") {
   chrome.storage.local.set({ bridgeStatus: { status, detail, updatedAt: new Date().toISOString() } });
@@ -55,16 +59,118 @@ function getNativePort() {
   return nativePort;
 }
 
+function isAtlasTab(tab) {
+  try { return new URL(tab?.url || "").origin === ATLAS_ORIGIN; } catch { return false; }
+}
+
+async function readCaptureState() {
+  const stored = await chrome.storage.local.get(["captureActive", "captureTabIds"]);
+  return {
+    active: stored.captureActive === true,
+    tabIds: Array.isArray(stored.captureTabIds) ? stored.captureTabIds.filter(id => Number.isInteger(id)) : []
+  };
+}
+
+async function writeCaptureState({ active, tabIds }) {
+  await chrome.storage.local.set({
+    captureActive: active === true,
+    captureTabIds: [...new Set((tabIds || []).filter(id => Number.isInteger(id)))]
+  });
+}
+
+async function listAtlasTabs() {
+  const tabs = await chrome.tabs.query({ url: ATLAS_TAB_URL });
+  return tabs.filter(tab => Number.isInteger(tab.id) && isAtlasTab(tab));
+}
+
+async function ensureCaptureOnTab(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!isAtlasTab(tab)) throw new Error("Open an Atlas dashboard tab first");
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+  await chrome.tabs.sendMessage(tabId, { type: "atlas:begin-capture" });
+}
+
+async function requestSnapshot(tabId, { force = false } = {}) {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: force ? "atlas:request-snapshot" : "atlas:begin-capture" });
+    return true;
+  } catch {
+    try {
+      await ensureCaptureOnTab(tabId);
+      if (force) await chrome.tabs.sendMessage(tabId, { type: "atlas:request-snapshot" });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function refreshOpenAtlasTabs({ force = true } = {}) {
+  const state = await readCaptureState();
+  if (!state.active) return;
+  getNativePort();
+  const openTabs = await listAtlasTabs();
+  const openIds = openTabs.map(tab => tab.id);
+  if (!openIds.length) {
+    await writeCaptureState({ active: true, tabIds: [] });
+    setStatus("no-table", "Atlas sekmesi kapandı veya görünür kotasyon durdu");
+    return;
+  }
+  await writeCaptureState({ active: true, tabIds: openIds });
+  await Promise.all(openIds.map(tabId => requestSnapshot(tabId, { force })));
+}
+
+function startCapturePolling() {
+  if (capturePollTimer) return;
+  capturePollTimer = setInterval(() => {
+    refreshOpenAtlasTabs({ force: true }).catch(() => {});
+  }, CAPTURE_POLL_MS);
+}
+
+function stopCapturePolling() {
+  if (!capturePollTimer) return;
+  clearInterval(capturePollTimer);
+  capturePollTimer = null;
+}
+
+async function armCaptureLoop() {
+  startCapturePolling();
+  await chrome.alarms.create(CAPTURE_ALARM, { periodInMinutes: 0.5 });
+}
+
+async function disarmCaptureLoop() {
+  stopCapturePolling();
+  await chrome.alarms.clear(CAPTURE_ALARM);
+}
+
+async function startCapture(preferredTabId) {
+  const tabs = await listAtlasTabs();
+  const preferred = tabs.find(tab => tab.id === preferredTabId) || tabs[0];
+  if (!preferred?.id) throw new Error("Open an Atlas dashboard tab first");
+  setStatus("connecting", "Waiting for a visible Atlas positions table or watchlist module");
+  getNativePort();
+  await writeCaptureState({ active: true, tabIds: tabs.map(tab => tab.id) });
+  await armCaptureLoop();
+  for (const tab of tabs) {
+    await ensureCaptureOnTab(tab.id);
+  }
+}
+
+async function stopCapture() {
+  const tabs = await listAtlasTabs().catch(() => []);
+  const state = await readCaptureState();
+  const tabIds = [...new Set([...state.tabIds, ...tabs.map(tab => tab.id)])];
+  await Promise.all(tabIds.map(tabId => chrome.tabs.sendMessage(tabId, { type: "atlas:end-capture" }).catch(() => {})));
+  await writeCaptureState({ active: false, tabIds: [] });
+  await disarmCaptureLoop();
+  disconnectNative();
+  setStatus("stopped", "Capture stopped by user");
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "atlas:start") {
     (async () => {
-      const tab = await chrome.tabs.get(message.tabId);
-      const url = new URL(tab.url || "");
-      if (url.origin !== ATLAS_ORIGIN) throw new Error("Open an Atlas dashboard tab first");
-      setStatus("connecting", "Waiting for a visible Atlas positions table or watchlist module");
-      getNativePort();
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-      await chrome.tabs.sendMessage(tab.id, { type: "atlas:begin-capture" });
+      await startCapture(message.tabId);
       sendResponse({ ok: true });
     })().catch(error => {
       disconnectNative();
@@ -76,12 +182,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "atlas:stop") {
     (async () => {
-      const tab = await chrome.tabs.get(message.tabId).catch(() => null);
-      if (tab) await chrome.tabs.sendMessage(tab.id, { type: "atlas:end-capture" }).catch(() => {});
-      disconnectNative();
-      setStatus("stopped", "Capture stopped by user");
+      await stopCapture();
       sendResponse({ ok: true });
-    })();
+    })().catch(error => {
+      sendResponse({ ok: false, error: error?.message || "Could not stop Atlas connection" });
+    });
     return true;
   }
 
@@ -119,4 +224,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm?.name !== CAPTURE_ALARM) return;
+  refreshOpenAtlasTabs({ force: true }).catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener(() => {
+  refreshOpenAtlasTabs({ force: true }).catch(() => {});
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== "complete" || !isAtlasTab(tab)) return;
+  readCaptureState().then(state => {
+    if (!state.active) return;
+    return ensureCaptureOnTab(tabId).then(() => refreshOpenAtlasTabs({ force: true }));
+  }).catch(() => {});
+});
+
 chrome.runtime.onInstalled.addListener(() => setStatus("idle", "Capture starts only after your action"));
+
+chrome.runtime.onStartup.addListener(() => {
+  readCaptureState().then(state => {
+    if (!state.active) return;
+    return armCaptureLoop().then(() => refreshOpenAtlasTabs({ force: true }));
+  }).catch(() => {});
+});
+
+readCaptureState().then(state => {
+  if (!state.active) return;
+  return armCaptureLoop().then(() => refreshOpenAtlasTabs({ force: true }));
+}).catch(() => {});

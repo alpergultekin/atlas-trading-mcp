@@ -3,7 +3,8 @@
   "name": "Atlas Connect — Atlas Trading MCP",
   "version": "0.6.0",
   "description": "User-initiated local bridge for visible Midas Atlas portfolio and watchlist data.",
-  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
+  "permissions": ["activeTab", "scripting", "nativeMessaging", "storage", "alarms"],
+  "host_permissions": ["https://atlas.getmidas.com/*"],
   "background": { "service_worker": "background.js" },
   "action": {
     "default_title": "Atlas Connect",

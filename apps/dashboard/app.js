@@ -11,6 +11,27 @@ const MODE_LABELS = {
   sector: "Endeks / ETF"
 };
 const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector"]);
+const MODE_DESCRIPTIONS = Object.freeze({
+  swing: "Çok günlük (1d) trend ve geri çekilme fırsatlarını takip eder; birkaç gün–hafta tutmaya uygundur.",
+  breakout: "Fiyat sıkışması sonrası 20/50 günlük zirveyi yüksek hacimle kıran hisseleri arar.",
+  sector: "SPY, QQQ, SMH gibi geniş piyasa ve sektör ETF'lerinde görece güçlü olanı seçer.",
+  day: "5 dakikalık mumlarda açılış kırılımı (ORB) ve gün içi ortalama dönüş fırsatlarını tarar.",
+  momentum: "5 dakikalık güçlü fiyat ivmesi ve hacim artışıyla kısa vadeli hareketleri yakalar."
+});
+const CONVICTION_OFF_NOTE = "Conviction kapalı — modlar kendi orijinal kurallarıyla bağımsız çalışıyor.";
+const CONVICTION_INPUT_IDS = [
+  "risk-min-score",
+  "risk-max-concurrent",
+  "risk-conviction-stop",
+  "risk-per-trade",
+  "weight-trend",
+  "weight-rs",
+  "weight-rvol",
+  "weight-consolidation",
+  "weight-liquidity",
+  "weight-fundamentals",
+  "weight-news"
+];
 const START_GUIDE_KEY = "atlas-start-guide-dismissed";
 const DEFAULT_CONVICTION_WEIGHTS = Object.freeze({
   trend: 20,
@@ -60,6 +81,8 @@ const state = {
   sessionPhase: "closed",
   sessionPhaseLabel: "Kapalı",
   conviction: null,
+  atlasAgeMs: null,
+  fallbackReason: null,
   health: null,
   toastTimer: 0,
   lastFocus: null
@@ -213,6 +236,26 @@ function fillPolicyForm(policy) {
   const mode = ACTIVE_MODES.has(policy.mode) ? policy.mode : "day";
   const input = document.querySelector(`input[name="mode"][value="${mode}"]`);
   if (input) input.checked = true;
+  syncConvictionSettings(policy.convictionEnabled !== false);
+  renderModeExplanation(mode);
+}
+
+function syncConvictionSettings(enabled) {
+  const on = enabled !== false;
+  const group = $("#conviction-settings");
+  if (group) group.classList.toggle("is-disabled", !on);
+  for (const id of CONVICTION_INPUT_IDS) {
+    const input = document.getElementById(id);
+    if (input) input.disabled = !on;
+  }
+}
+
+function renderModeExplanation(mode = state.policy.mode) {
+  const explanation = $("#mode-explanation");
+  if (!explanation) return;
+  const label = MODE_LABELS[mode] || "Gün İçi";
+  const text = MODE_DESCRIPTIONS[mode] || MODE_DESCRIPTIONS.day;
+  explanation.textContent = `${label}: ${text}`;
 }
 
 function connectionLabel(snapshot, quotes) {
@@ -299,6 +342,11 @@ function renderStatus() {
   $("#status-mode").textContent = MODE_LABELS[state.policy.mode] || "Gün İçi";
   const modeInput = document.querySelector(`input[name="mode"][value="${state.policy.mode}"]`);
   if (modeInput && ACTIVE_MODES.has(state.policy.mode)) modeInput.checked = true;
+  renderModeExplanation(state.policy.mode);
+  const convictionChecked = $("#risk-conviction-enabled")
+    ? Boolean($("#risk-conviction-enabled").checked)
+    : state.policy.convictionEnabled !== false;
+  syncConvictionSettings(convictionChecked);
   const limit = state.policy.capital * state.policy.maxDailyLossPercent / 100;
   const used = Math.max(0, state.ledger.dailyLoss || 0);
   const pct = limit > 0 ? Math.min(100, used / limit * 100) : 0;
@@ -310,6 +358,29 @@ function renderStatus() {
   kill.textContent = state.killSwitch ? "Kill Switch açık" : "Kill Switch";
 }
 
+function atlasAgeSeconds() {
+  const age = Number.isFinite(state.quotes?.ageMs) ? state.quotes.ageMs : state.atlasAgeMs;
+  return Number.isFinite(age) ? Math.max(0, Math.round(age / 1000)) : null;
+}
+
+function atlasFallbackBanner() {
+  const ageSec = atlasAgeSeconds();
+  const stale = state.quotes?.stale === true || state.connection === "Eski veri";
+  if (state.dataSource === "yahoo-extended") {
+    if (stale && ageSec != null) {
+      return `Atlas kotasyonu ${ageSec} sn önce güncellendi ve taze değil. Atlas sekmesi veri göndermeyi durdurmuş olabilir. Tarama Yahoo 24/5 fiyatlarıyla sürüyor.`;
+    }
+    if (state.fallbackReason) return `${state.fallbackReason}. Tarama Yahoo 24/5 fiyatlarıyla sürüyor.`;
+    return "Atlas bağlı değil. Tarama Yahoo 24/5 fiyatlarıyla sürüyor.";
+  }
+  if (stale) {
+    return ageSec != null
+      ? `Atlas verisi ${ageSec} sn önce kaldı. Yahoo 24/5 yedek kaynağı denenir; iki kaynak da eskiyse yeni giriş yok.`
+      : "Atlas verisi eski. Yahoo 24/5 yedek kaynağı denenir; iki kaynak da eskiyse yeni giriş yok.";
+  }
+  return "Atlas bağlantısı kapalı. Yahoo 24/5 ile tarama yapılabilir; Atlas açılırsa canlı kotasyon tercih edilir.";
+}
+
 function renderBotState() {
   const banner = $("#bot-state");
   if (state.killSwitch) {
@@ -317,11 +388,7 @@ function renderBotState() {
     return;
   }
   if (state.connection === "Kapalı" || state.connection === "Eski veri") {
-    banner.textContent = state.dataSource === "yahoo-extended"
-      ? "Atlas bağlı değil. Tarama Yahoo 24/5 fiyatlarıyla sürüyor."
-      : (state.connection === "Eski veri"
-        ? "Atlas verisi eski. Yahoo 24/5 yedek kaynağı denenir; iki kaynak da eskiyse yeni giriş yok."
-        : "Atlas bağlantısı kapalı. Yahoo 24/5 ile tarama yapılabilir; Atlas açılırsa canlı kotasyon tercih edilir.");
+    banner.textContent = atlasFallbackBanner();
     return;
   }
   if (state.botRunning) {
@@ -390,20 +457,26 @@ function renderPipeline() {
   const gateEl = $("#pipeline-gate");
   const gateReason = $("#pipeline-gate-reason");
   const conviction = pipeline?.conviction || state.conviction;
-  const convictionOn = conviction?.enabled !== undefined
-    ? conviction.enabled !== false
-    : state.policy.convictionEnabled !== false;
+  const convictionOn = state.policy.convictionEnabled !== false && conviction?.enabled !== false;
+  const convictionLine = $("#pipeline-conviction");
+  if (convictionLine) convictionLine.classList.toggle("is-disabled", !convictionOn);
   if ($("#pipeline-min-score")) {
     if ($("#pipeline-conviction-state")) $("#pipeline-conviction-state").textContent = convictionOn ? "Açık" : "Kapalı";
-    $("#pipeline-min-score").textContent = Number.isFinite(conviction?.minConvictionScore) ? String(conviction.minConvictionScore) : String(state.policy.minConvictionScore ?? 65);
+    $("#pipeline-min-score").textContent = convictionOn
+      ? (Number.isFinite(conviction?.minConvictionScore) ? String(conviction.minConvictionScore) : String(state.policy.minConvictionScore ?? 65))
+      : "—";
     $("#pipeline-passed-filters").textContent = convictionOn
       ? (Number.isFinite(conviction?.passedFilters) ? `${conviction.passedFilters}/${conviction.totalFilters || 7}` : "—")
-      : "Atlandı";
+      : "Kapalı";
     const open = Number.isFinite(conviction?.openPositions) ? conviction.openPositions : (state.ledger.positions || []).length;
     const cap = Number.isFinite(conviction?.maxConcurrentPositions) ? conviction.maxConcurrentPositions : (state.policy.maxConcurrentPositions ?? 1);
-    $("#pipeline-slots").textContent = `${open} / ${cap}`;
+    $("#pipeline-slots").textContent = convictionOn ? `${open} / ${cap}` : "Kapalı";
+    for (const id of ["pipeline-score-wrap", "pipeline-filters-wrap", "pipeline-slots-wrap"]) {
+      const wrap = document.getElementById(id);
+      if (wrap) wrap.hidden = !convictionOn;
+    }
     $("#pipeline-conviction-verdict").textContent = !convictionOn
-      ? (conviction?.verdict || "Conviction katmanı kapalı · modlar bağımsız çalışıyor")
+      ? CONVICTION_OFF_NOTE
       : (conviction?.verdict
         || (conviction?.rejectedReasons && conviction.rejectedReasons[0])
         || (conviction?.selectedSymbol ? `Conviction geçti · ${conviction.selectedSymbol}` : "Conviction filtresi bot döngüsünden sonra görünür."));
@@ -575,6 +648,8 @@ async function refresh() {
     state.conviction = botStatus.data.conviction || botStatus.data.pipeline?.conviction || state.conviction;
     state.dataSource = botStatus.data.dataSource || botStatus.data.pipeline?.dataSource || state.dataSource;
     state.dataSourceLabel = botStatus.data.dataSourceLabel || botStatus.data.pipeline?.dataSourceLabel || state.dataSourceLabel;
+    state.atlasAgeMs = botStatus.data.atlasAgeMs ?? botStatus.data.pipeline?.atlasAgeMs ?? state.atlasAgeMs;
+    state.fallbackReason = botStatus.data.fallbackReason || botStatus.data.pipeline?.fallbackReason || null;
     state.sessionPhase = botStatus.data.sessionPhase || botStatus.data.pipeline?.sessionPhase || state.sessionPhase;
     state.sessionPhaseLabel = botStatus.data.sessionPhaseLabel || botStatus.data.pipeline?.sessionPhaseLabel || state.sessionPhaseLabel;
     if (typeof botStatus.data.policy?.extendedHoursEnabled === "boolean") {
@@ -759,6 +834,7 @@ document.querySelectorAll('input[name="mode"]').forEach(input => input.addEventL
   if (!ACTIVE_MODES.has(input.value)) return;
   state.policy.mode = input.value;
   renderStatus();
+  renderModeExplanation(input.value);
   if (state.botApi) {
     await request("/api/bot/mode", jsonPost({ mode: input.value }));
   }
@@ -851,6 +927,12 @@ window.AtlasApp = { getState: getPublicState, refresh, money, escapeHtml };
 
 initTradeAlerts();
 fillPolicyForm(state.policy);
+$("#risk-conviction-enabled")?.addEventListener("change", () => {
+  const enabled = Boolean($("#risk-conviction-enabled").checked);
+  state.policy.convictionEnabled = enabled;
+  syncConvictionSettings(enabled);
+  renderPipeline();
+});
 setTab(location.hash === "#performance" ? "performance" : "bot");
 loadPolicy().then(refresh);
 setInterval(refresh, 2500);

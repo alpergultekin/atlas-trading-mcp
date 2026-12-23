@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Atlas Connect keeps pushing visible quotes from any open `atlas.getmidas.com` tab after the user switches to the dashboard, using a background poll plus `chrome.alarms`. Atlas freshness is 90 seconds so background-tab scheduling does not flip `Atlas Canlı` back to `Yahoo 24/5` while the Atlas tab is still open. The dashboard status line reports quote age when Atlas falls back.
+- Turning off `Conviction katmanı` now disables Conviction-only settings in Ayarlar, hides the active threshold badges on Karar Akışı, and keeps Swing/Breakout/Endeks modes on their original rules. Defaults stay unchanged when Conviction is on.
+- Mod Seçici shows a short Turkish explanation for Swing, Breakout, Endeks/ETF, Gün İçi, and Momentum.
 - Added a lightweight educational layer on the existing paper engine: skeptical reward/risk and stop-sanity checks, deterministic edge/Kelly sizing capped by `riskPerTradePct`, and a shared-engine paper backtest (`GET /api/bot/backtest`) that reuses `runSignalPipeline` → `runRiskGate` → `PaperExecutor` without writing the live ledger.
 - Karar Akışı keeps a Turkish `neden` on allow, veto, and hold, now including the one-line sizing rationale. Performans has one compact **Paper Backtest (Aynı Motor)** card. MCP gained read-only `get_paper_backtest_summary`. Defaults stay `minConvictionScore: 65`, `-14%` conviction stop, `maxConcurrentPositions: 1`, `riskPerTradePct: 1`, and `convictionEnabled: true`. Live execution remains locked.
 - Added 24/5 paper scanning with a two-tier quote source: fresh Midas Atlas watchlist quotes stay primary, and Yahoo Finance extended-hours 5-minute data is the fallback when Atlas is disconnected or stale. Frozen or missing prices still block new entries.

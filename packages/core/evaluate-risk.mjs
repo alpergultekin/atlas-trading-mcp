@@ -1,8 +1,9 @@
 import { consecutiveLosingTrades, ledgerDrawdownPercent, ledgerEquity, ledgerExposure } from "./paper-ledger.mjs";
 import { planBuySize } from "./quant-math.mjs";
 import { normalizeRiskPolicy, SYMBOL_PATTERN } from "./risk-policy.mjs";
+import { ATLAS_QUOTE_MAX_AGE_MS } from "./snapshot-status.mjs";
 
-const MAX_QUOTE_AGE_MS = 30_000;
+const MAX_QUOTE_AGE_MS = ATLAS_QUOTE_MAX_AGE_MS;
 const MAX_YAHOO_QUOTE_AGE_MS = 12 * 60_000;
 
 function check(checks, reasons, name, passed, reason) {

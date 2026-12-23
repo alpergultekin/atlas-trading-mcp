@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateSnapshotFreshness } from "../packages/core/snapshot-status.mjs";
+import { ATLAS_QUOTE_MAX_AGE_MS, evaluateSnapshotFreshness } from "../packages/core/snapshot-status.mjs";
 
 const snapshot = {
   capturedAt: "2026-12-18T13:00:00.000Z",
@@ -14,8 +14,16 @@ test("freshness is based on local capture time and returns no upstream timestamp
   assert.equal(status.sourceTimestamp, null);
 });
 
+test("keeps Atlas quotes fresh across background-tab delays inside the 90s window", () => {
+  const status = evaluateSnapshotFreshness(snapshot, Date.parse("2026-12-18T13:00:45.000Z"));
+  assert.equal(ATLAS_QUOTE_MAX_AGE_MS, 90_000);
+  assert.equal(status.connected, true);
+  assert.equal(status.stale, false);
+  assert.equal(status.ageMs, 45_000);
+});
+
 test("marks an old capture stale even when the file was received recently", () => {
-  const status = evaluateSnapshotFreshness({ ...snapshot, receivedAt: "2026-12-18T13:00:40.000Z" }, Date.parse("2026-12-18T13:00:45.000Z"));
+  const status = evaluateSnapshotFreshness({ ...snapshot, receivedAt: "2026-12-18T13:01:40.000Z" }, Date.parse("2026-12-18T13:02:00.000Z"));
   assert.equal(status.connected, false);
   assert.equal(status.stale, true);
 });

@@ -7,6 +7,10 @@ import { DEFAULT_RISK_POLICY } from "../packages/core/risk-policy.mjs";
 import { swingMode } from "../packages/core/modes/swing.mjs";
 import { breakoutMode } from "../packages/core/modes/breakout.mjs";
 import { sectorMode } from "../packages/core/modes/sector.mjs";
+import { createBotService } from "../packages/core/bot-service.mjs";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 function dailyBars(closes, { volume = 1_000_000, range = 0.3 } = {}) {
   return closes.map((close, index) => ({
@@ -123,7 +127,7 @@ test("conviction off leaves swing, breakout, and sector buys ungated with origin
     dataFresh: true
   });
   assert.equal(swingPipeline.conviction.enabled, false);
-  assert.match(swingPipeline.conviction.verdict, /Conviction katmanı kapalı/);
+  assert.match(swingPipeline.conviction.verdict, /Conviction kapalı/);
   assert.equal(swingPipeline.topSignal.side, "buy");
   assert.equal(swingPipeline.topSignal.symbol, "NVDA");
   assert.equal(swingPipeline.topSignal.stopLoss, rawSwing.stop);
@@ -331,4 +335,49 @@ test("conviction on still vetoes low score, full slots, and skeptical setups", (
   });
   assert.equal(skeptical.allowed, false);
   assert.match(skeptical.neden, /Şüpheci veto/);
+});
+
+test("bot service deactivates conviction gates when the layer is off and keeps kill switch", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-conviction-off-"));
+  const files = {
+    reader: async (name, fallback) => {
+      try { return JSON.parse(await fs.readFile(path.join(directory, name), "utf8")); } catch { return fallback; }
+    },
+    writer: async (name, value) => {
+      await fs.mkdir(directory, { recursive: true });
+      await fs.writeFile(path.join(directory, name), JSON.stringify(value, null, 2));
+    }
+  };
+  const fixture = swingFixture();
+  await files.writer("daily-history.json", { NVDA: fixture.series, SPY: fixture.spy, QQQ: fixture.spy });
+  const bot = createBotService({
+    directory,
+    ...files,
+    nowFn: () => clock.now,
+    loadQuotes: async () => fixture.quotes,
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  await bot.putPolicy({
+    ...DEFAULT_RISK_POLICY,
+    convictionEnabled: false,
+    minConvictionScore: 99,
+    maxConcurrentPositions: 1,
+    maxOpenPositions: 2
+  });
+  await bot.setMode("swing");
+  const started = await bot.start();
+  assert.equal(started.policy.convictionEnabled, false);
+  assert.equal(started.conviction.enabled, false);
+  assert.match(started.conviction.verdict, /Conviction kapalı/);
+  assert.equal(started.pipeline.conviction.enabled, false);
+  const decisions = await bot.decisions();
+  assert.equal(decisions.decisions.some(entry => /Skor eşiği altında|Eşzamanlı pozisyon limiti|Şüpheci veto/.test(entry.reason)), false);
+
+  await bot.setKillSwitch({ enabled: true });
+  const killed = await bot.cycle({ force: true });
+  assert.match(killed.pipeline.scanReason, /Kill Switch/);
+  assert.equal(killed.conviction.enabled, false);
+  await fs.rm(directory, { recursive: true, force: true });
 });

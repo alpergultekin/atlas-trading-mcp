@@ -369,7 +369,7 @@ export function applyConvictionFilter({
   };
 }
 
-export const CONVICTION_BYPASSED_VERDICT = "Conviction katmanı kapalı · modlar bağımsız çalışıyor";
+export const CONVICTION_BYPASSED_VERDICT = "Conviction kapalı — modlar kendi orijinal kurallarıyla bağımsız çalışıyor.";
 
 export function bypassedConvictionSummary({ policy, openPositions } = {}) {
   return publicConvictionSummary({
@@ -395,7 +395,7 @@ export function bypassedConvictionSummary({ policy, openPositions } = {}) {
 
 export function publicConvictionSummary(conviction, { policy, openPositions } = {}) {
   const source = conviction && typeof conviction === "object" ? conviction : {};
-  const enabled = source.enabled === undefined ? isConvictionEnabled(policy) : Boolean(source.enabled);
+  const enabled = isConvictionEnabled(policy) && (source.enabled === undefined || source.enabled !== false);
   return {
     enabled,
     minConvictionScore: Number.isFinite(source.minConvictionScore) ? source.minConvictionScore : finiteScore(policy?.minConvictionScore, 65),

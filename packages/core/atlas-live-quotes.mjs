@@ -1,7 +1,7 @@
-import {evaluateSnapshotFreshness} from "./snapshot-status.mjs";
+import {ATLAS_QUOTE_MAX_AGE_MS, evaluateSnapshotFreshness} from "./snapshot-status.mjs";
 
 // Only merge fresh visible observations. Never refresh the age of a different quote.
-export function mergeAtlasLiveQuotes(watchlist,archive,now=Date.now(),maxAgeMs=30000){
+export function mergeAtlasLiveQuotes(watchlist,archive,now=Date.now(),maxAgeMs=ATLAS_QUOTE_MAX_AGE_MS){
   const quotes=new Map();
   if(watchlist?.connected&&!watchlist.stale){
     for(const q of watchlist.snapshot?.quotes||[]){
