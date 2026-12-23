@@ -91,8 +91,16 @@ const state = {
   lastFocus: null,
   sleeves: [],
   activeSleeveId: "sleeve-1",
-  combined: null
+  combined: null,
+  orderPanel: null,
+  browserOrders: []
 };
+
+const EXECUTION_LABELS = Object.freeze({
+  paper: "Paper",
+  browser_dry_run: "Dry-Run",
+  browser_live: "Canlı"
+});
 
 function emptyLedger() {
   return { cash: DEFAULT_POLICY.capital, equity: DEFAULT_POLICY.capital, dailyLoss: 0, maxDrawdownPct: 0, positions: [], trades: [], source: "empty" };
@@ -363,8 +371,10 @@ function renderSleeves() {
   pills.innerHTML = sleeves.map(sleeve => {
     const active = sleeve.id === state.activeSleeveId ? " active" : "";
     const running = sleeve.running ? " running" : "";
+    const exec = EXECUTION_LABELS[sleeve.executionMode] || "Paper";
+    const execClass = sleeve.executionMode === "browser_live" ? "live-browser" : sleeve.executionMode === "browser_dry_run" ? "dry-run" : "paper";
     return `<button type="button" class="sleeve-pill${active}" data-sleeve-id="${escapeHtml(sleeve.id)}">
-      <span class="sleeve-pill-top"><span class="sleeve-dot${running}" aria-hidden="true"></span>${escapeHtml(sleeve.name || sleeve.id)}</span>
+      <span class="sleeve-pill-top"><span class="sleeve-dot${running}" aria-hidden="true"></span>${escapeHtml(sleeve.name || sleeve.id)}<span class="badge ${execClass} sleeve-exec-badge">${escapeHtml(exec)}</span></span>
       <span class="sleeve-pill-meta">${escapeHtml(MODE_LABELS[sleeve.mode] || sleeve.modeLabel || sleeve.mode)} · ${money(sleeve.equity)} / ${money(sleeve.capital)}</span>
     </button>`;
   }).join("");
@@ -383,6 +393,7 @@ function renderSleeves() {
   if ($("#sleeve-mode") && sleeve && ACTIVE_MODES.has(sleeve.mode)) $("#sleeve-mode").value = sleeve.mode;
   if ($("#sleeve-capital") && sleeve) $("#sleeve-capital").value = sleeve.capital;
   if ($("#sleeve-order") && sleeve) $("#sleeve-order").value = sleeve.maxOrderValue;
+  if ($("#sleeve-execution-mode") && sleeve) $("#sleeve-execution-mode").value = sleeve.executionMode || "paper";
   if ($("#sleeve-delete")) $("#sleeve-delete").hidden = sleeves.length <= 1;
 }
 
@@ -592,9 +603,22 @@ function renderDecisions() {
     list.innerHTML = '<li class="empty-state">Henüz karar yok. Bot başlayınca gerekçeler burada görünür.</li>';
     return;
   }
-  list.innerHTML = state.decisions.slice(0, 20).map(item => {
+  const receipts = (state.browserOrders || []).slice(0, 8).map(order => ({
+    time: order.completedAt || order.createdAt,
+    symbol: order.symbol,
+    mode: state.policy.mode,
+    action: order.side,
+    reason: `${EXECUTION_LABELS[order.mode] || order.mode} · ${order.status} · ${order.neden || order.reason || "Tarayıcı emri"}`,
+    checks: [],
+    trace: order.trace || []
+  }));
+  const rows = [...receipts, ...state.decisions].slice(0, 20);
+  list.innerHTML = rows.map(item => {
     const failed = (item.checks || []).filter(check => check && check.passed === false);
     const time = item.time ? new Date(item.time).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+    const trace = Array.isArray(item.trace) && item.trace.length
+      ? `<p class="decision-trace">${item.trace.map(step => `${escapeHtml(step.step || "adım")}: ${escapeHtml(step.detail || (step.ok ? "tamam" : "durdu"))}`).join(" · ")}</p>`
+      : "";
     return `<li class="decision">
       <div class="decision-top">
         <span>${escapeHtml(time)}</span>
@@ -603,6 +627,7 @@ function renderDecisions() {
         <span class="decision-action">${escapeHtml(actionLabel(item.action))}</span>
       </div>
       <p>${escapeHtml(item.reason || "Gerekçe yok.")}</p>
+      ${trace}
       ${failed.length ? `<div class="check-fail">Risk kontrolü kaldı: ${failed.map(check => escapeHtml(check.name || "kontrol")).join(", ")}</div>` : '<div class="check-pass">Risk kontrolleri geçti veya bekleniyor.</div>'}
     </li>`;
   }).join("");
@@ -624,8 +649,21 @@ function renderSettings() {
       : "Atlas bağlantısı kapalı.";
   const health = state.health;
   $("#settings-health").textContent = health?.ok
-    ? "Yerel sunucu çalışıyor. Canlı emir yürütme kapalı."
+    ? "Yerel sunucu çalışıyor. Broker API canlı yolu kapalı; tarayıcı yürütme opt-in."
     : "Yerel sunucuya ulaşılamadı. Uygulamayı yeniden başlat.";
+  const rails = state.policy.liveGuardrails || {};
+  if ($("#live-max-order") && document.activeElement !== $("#live-max-order")) $("#live-max-order").value = rails.maxLiveOrderValue ?? 10;
+  if ($("#live-max-daily") && document.activeElement !== $("#live-max-daily")) $("#live-max-daily").value = rails.maxLiveOrdersPerDay ?? 3;
+  if ($("#live-max-slippage") && document.activeElement !== $("#live-max-slippage")) $("#live-max-slippage").value = rails.maxSlippagePercent ?? 0.5;
+  const panel = state.orderPanel;
+  if ($("#dom-calibration-status")) {
+    $("#dom-calibration-status").textContent = panel?.calibrated
+      ? "Kalibrasyon kayıtlı. Dry-Run ile paneli doğrulayabilirsin."
+      : "Kalibrasyon yok. Atlas sekmesinde Al/Sat Panelini Tara.";
+  }
+  if ($("#dom-calibration-count")) {
+    $("#dom-calibration-count").textContent = `Tespit edilen seçici: ${panel?.detectedCount ?? 0}`;
+  }
 }
 
 function renderAll() {
@@ -694,14 +732,16 @@ async function savePolicy(policy) {
 }
 
 async function refresh() {
-  const [health, snapshot, quotes, botStatus, ledgerNew, decisionsNew, multi] = await Promise.all([
+  const [health, snapshot, quotes, botStatus, ledgerNew, decisionsNew, multi, schemaNew, ordersNew] = await Promise.all([
     request("/api/health"),
     request("/api/atlas/snapshot"),
     request("/api/atlas/quotes"),
     firstAvailable(["/api/bot/status"]),
     firstAvailable(["/api/paper/ledger", "/api/bot/ledger"]),
     firstAvailable(["/api/bot/decisions"]),
-    request("/api/multi-asset-paper/status")
+    request("/api/multi-asset-paper/status"),
+    request("/api/atlas/order-panel-schema"),
+    request("/api/atlas/orders")
   ]);
 
   state.health = health.data;
@@ -733,6 +773,9 @@ async function refresh() {
     if (typeof botStatus.data.policy?.extendedHoursEnabled === "boolean") {
       state.policy.extendedHoursEnabled = botStatus.data.policy.extendedHoursEnabled;
     }
+    if (botStatus.data.policy?.liveGuardrails) state.policy.liveGuardrails = botStatus.data.policy.liveGuardrails;
+    if (botStatus.data.orderPanel) state.orderPanel = botStatus.data.orderPanel;
+    if (Array.isArray(botStatus.data.browserOrders)) state.browserOrders = botStatus.data.browserOrders;
   } else {
     state.botRunning = Boolean(multi.data?.config?.enabled);
   }
@@ -761,6 +804,8 @@ async function refresh() {
   } else {
     state.decisions = fallbackDecisions(multi.data, quotes.data);
   }
+  if (schemaNew.ok && schemaNew.data) state.orderPanel = schemaNew.data;
+  if (ordersNew.ok && Array.isArray(ordersNew.data?.orders)) state.browserOrders = ordersNew.data.orders;
 
   renderAll();
 }
@@ -1075,7 +1120,8 @@ $("#sleeve-save")?.addEventListener("click", async () => {
       name: $("#sleeve-name")?.value,
       capital: Number($("#sleeve-capital")?.value),
       maxOrderValue: Number($("#sleeve-order")?.value),
-      mode: $("#sleeve-mode")?.value || state.policy.mode
+      mode: $("#sleeve-mode")?.value || state.policy.mode,
+      executionMode: $("#sleeve-execution-mode")?.value || "paper"
     }));
     if (!result.ok) throw new Error(result.data?.error || "Kova kaydedilemedi.");
     if ($("#sleeve-settings-message")) $("#sleeve-settings-message").textContent = "Seçili kova kaydedildi.";
@@ -1098,6 +1144,57 @@ $("#sleeve-delete")?.addEventListener("click", async () => {
     showToast("Kova silindi.");
     await refresh();
   } catch (error) {
+    showToast(error.message);
+  }
+});
+
+$("#save-live-guardrails")?.addEventListener("click", async () => {
+  try {
+    const result = await request("/api/risk-policy", jsonPut({
+      liveGuardrails: {
+        maxLiveOrderValue: Number($("#live-max-order")?.value),
+        maxLiveOrdersPerDay: Number($("#live-max-daily")?.value),
+        maxSlippagePercent: Number($("#live-max-slippage")?.value),
+        requireDomCalibration: true
+      }
+    }));
+    if (!result.ok) throw new Error(result.data?.error || "Canlı limitler kaydedilemedi.");
+    if ($("#live-guardrails-message")) $("#live-guardrails-message").textContent = "Canlı tarayıcı limitleri kaydedildi.";
+    showToast("Canlı tarayıcı limitleri kaydedildi.");
+    await refresh();
+  } catch (error) {
+    if ($("#live-guardrails-message")) $("#live-guardrails-message").textContent = error.message;
+    showToast(error.message);
+  }
+});
+
+$("#dom-probe-request")?.addEventListener("click", async () => {
+  try {
+    const result = await request("/api/atlas/order-panel-schema", jsonPost({ requestProbe: true }));
+    if (!result.ok) throw new Error(result.data?.error || "Panel taraması istenemedi.");
+    if ($("#dom-calibration-message")) $("#dom-calibration-message").textContent = "Tarama istendi. Atlas bağlantısı açıksa panel okunur; hiçbir düğmeye basılmaz.";
+    await refresh();
+  } catch (error) {
+    if ($("#dom-calibration-message")) $("#dom-calibration-message").textContent = error.message;
+  }
+});
+
+$("#dry-run-test-order")?.addEventListener("click", async () => {
+  const quote = state.quotes?.snapshot?.quotes?.[0];
+  try {
+    const result = await request("/api/atlas/orders/test-dry-run", jsonPost({
+      sleeveId: state.activeSleeveId,
+      symbol: quote?.symbol || "SPY",
+      side: "buy",
+      notionalUsd: 5,
+      expectedPrice: quote?.price
+    }));
+    if (!result.ok) throw new Error(result.data?.error || "Dry-Run test emri kuyruğa alınamadı.");
+    if ($("#dom-calibration-message")) $("#dom-calibration-message").textContent = "Dry-Run test emri kuyruğa alındı. Gönder tuşuna basılmaz.";
+    showToast("Dry-Run test emri kuyruğa alındı.");
+    await refresh();
+  } catch (error) {
+    if ($("#dom-calibration-message")) $("#dom-calibration-message").textContent = error.message;
     showToast(error.message);
   }
 });

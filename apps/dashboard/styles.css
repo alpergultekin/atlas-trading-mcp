@@ -153,6 +153,9 @@ h3 { font-size: 16px; line-height: 1.35; font-weight: 650; }
 .badge.paper { background: #16352c; color: #8ee0c4; }
 
 .badge.locked { background: #3a2f1c; color: #f0d19a; }
+.badge.dry-run { background: #1b3148; color: #d5e8ff; }
+.badge.live-browser { background: #3a1d22; color: #f0b4b4; }
+.sleeve-exec-badge { margin-left: 6px; font-size: 13px; }
 
 .loss-track {
   width: min(240px, 100%);
@@ -690,6 +693,16 @@ td { font-size: 15px; }
   gap: 8px;
   padding: 14px 0;
   border-top: 1px solid var(--line);
+}
+
+#dom-calibration-card, #live-guardrails-settings {
+  font-size: 15px;
+}
+
+.decision-trace {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .setup-steps { margin: 0; padding-left: 20px; color: var(--muted); font-size: 15px; }

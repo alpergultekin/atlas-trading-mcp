@@ -98,6 +98,17 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /id="pipeline-gate-hint"/);
   assert.match(html, /id="risk-extended-hours"/);
   assert.match(html, /Uzatılmış saatler \(24\/5\)/);
+  assert.match(html, /Yürütme Modu/);
+  assert.match(html, /Tarayıcı Dry-Run/);
+  assert.match(html, /Tarayıcı Canlı \(Otomatik\)/);
+  assert.match(html, /Canlı Tarayıcı Güvenlik Limitleri/);
+  assert.match(html, /Maks\. Canlı Emir \(\$\)/);
+  assert.match(html, /Günlük Maks\. Canlı Emir/);
+  assert.match(html, /Maks\. Fiyat Sapması \(\%\)/);
+  assert.match(html, /Midas Atlas DOM Kalibrasyonu/);
+  assert.match(html, /Dry-Run Test Emri Gönder/);
+  assert.match(html, /id="sleeve-execution-mode"/);
+  assert.match(html, /id="dom-calibration-card"/);
   assert.match(html, /id="extended-hours-hint"/);
   assert.match(html, /id="pipeline-data-source"/);
   assert.match(html, /id="pipeline-session-phase"/);
@@ -173,7 +184,10 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
     "/api/atlas/quotes",
     "/api/multi-asset-paper/status",
     "/api/multi-asset-paper/start",
-    "/api/multi-asset-paper/stop"
+    "/api/multi-asset-paper/stop",
+    "/api/atlas/order-panel-schema",
+    "/api/atlas/orders",
+    "/api/atlas/orders/test-dry-run"
   ]) {
     assert.equal(app.includes(endpoint), true, endpoint);
   }

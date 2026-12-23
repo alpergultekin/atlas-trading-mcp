@@ -1,7 +1,13 @@
 import { atlasObservations, extendedAtlasBars, regularAtlasBars } from "./atlas-observations.mjs";
 import { appendDecision, readDecisions } from "./decision-log.mjs";
 import { evaluateProtectiveExits } from "./evaluate-risk.mjs";
-import { describeExecutors, resolveExecutor } from "./executors.mjs";
+import { createBrowserOrderQueue } from "./browser-order-queue.mjs";
+import { describeExecutors, liveGuardrailBlock, resolveExecutor } from "./executors.mjs";
+import {
+  loadOrderPanelSchema,
+  publicOrderPanelSchema,
+  saveOrderPanelSchema
+} from "./order-panel-schema.mjs";
 import { preserveLegacyPaperFiles } from "./legacy-paper.mjs";
 import { getStrategyMode, listPriorityModes, listStrategyModes, resolveActiveMode } from "./strategy-modes.mjs";
 import { mergeBars, quotesToSampleBars } from "./modes/samples.mjs";
@@ -22,7 +28,7 @@ import {
 } from "./paper-ledger.mjs";
 import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-qualification.mjs";
 import { marketClock, marketPhase, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
-import { DEFAULT_RISK_POLICY, isConvictionEnabled, isExtendedHoursEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
+import { DEFAULT_RISK_POLICY, isConvictionEnabled, isExtendedHoursEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy, normalizeExecutionMode } from "./risk-policy.mjs";
 import { loadDailyBars, loadExtendedHoursMarket } from "./market-history.mjs";
 import { backtestUniverse, PAPER_BACKTEST_FILE, runPaperBacktest } from "./paper-backtest.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
@@ -162,6 +168,8 @@ export function createBotService({
     };
   let lastAtlasQuotes = null;
   let lastFallbackReason = null;
+  const orderQueue = createBrowserOrderQueue({ reader, writer, nowFn });
+  let orderPanelSchema = null;
 
   function activeSleeve() {
     return sleeves.find(item => item.id === activeSleeveId) || sleeves[0];
@@ -236,6 +244,8 @@ export function createBotService({
     if (savedThresholds) {
       try { qualificationThresholds = { ...DEFAULT_QUALIFICATION, ...savedThresholds }; } catch { /* keep defaults */ }
     }
+    await orderQueue.ready();
+    orderPanelSchema = await loadOrderPanelSchema(reader);
     if (!(await reader(PAPER_LEDGER_FILE, null))) await writer(PAPER_LEDGER_FILE, activeSleeve().ledger);
     if (!(await reader("risk-policy.json", null))) await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy });
     for (const sleeve of sleeves) {
@@ -258,6 +268,53 @@ export function createBotService({
       regime: entry.regime || lastRegime.regime || "neutral",
       execution: "paper"
     }, { directory });
+  }
+
+  async function enqueueBrowserOrder(sleeve, order) {
+    const mode = sleeve?.executionMode || "paper";
+    if (mode === "paper") return null;
+    if (policy.killSwitch) {
+      const reason = "Kill Switch açık · tarayıcı emri kuyruğa alınmadı";
+      sleeve.lastReason = reason;
+      return { blocked: true, neden: reason };
+    }
+    const notionalUsd = Number(order.notionalUsd ?? (Number(order.quantity) * Number(order.price)));
+    if (mode === "browser_live") {
+      const blocked = liveGuardrailBlock({
+        mode,
+        notionalUsd,
+        killSwitch: policy.killSwitch,
+        liveGuardrails: policy.liveGuardrails,
+        schema: orderPanelSchema,
+        liveOrdersToday: orderQueue.liveOrdersToday(new Date(nowFn()).toISOString().slice(0, 10))
+      });
+      if (blocked) {
+        sleeve.lastReason = blocked;
+        return { blocked: true, neden: blocked };
+      }
+    }
+    const executor = resolveExecutor(mode, {
+      queue: orderQueue,
+      getPolicy: async () => policy,
+      getSchema: async () => orderPanelSchema,
+      nowFn
+    });
+    try {
+      return await executor.execute({
+        ledger: sleeve.ledger,
+        order: {
+          ...order,
+          sleeveId: sleeve.id,
+          notionalUsd,
+          expectedPrice: order.price,
+          maxSlippagePercent: policy.liveGuardrails?.maxSlippagePercent
+        }
+      });
+    } catch (error) {
+      const neden = String(error.message || "Tarayıcı emri kuyruğa alınamadı").slice(0, 180);
+      sleeve.lastReason = neden;
+      return { blocked: true, neden };
+    }
   }
 
   async function persistPipeline(pipeline, sleeve = activeSleeve()) {
@@ -495,9 +552,17 @@ export function createBotService({
         order: { side: exit.reason === "stop" ? "stop" : "sell", symbol: exit.symbol, quantity: verdict.quantity, price: verdict.price, reason: exit.reason, time }
       });
       ledger = executed.ledger;
+      const browserExit = await enqueueBrowserOrder(sleeve, {
+        side: "sell",
+        symbol: exit.symbol,
+        quantity: verdict.quantity,
+        price: verdict.price
+      });
       await log({
         time, mode: sleeve.mode, symbol: exit.symbol, action: "sell",
-        reason: exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı",
+        reason: browserExit?.blocked
+          ? browserExit.neden
+          : (exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı"),
         price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs,
         dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
       }, sleeve);
@@ -693,10 +758,16 @@ export function createBotService({
         }
       });
       ledger = executed.ledger;
-      sleeve.lastReason = decision.reason;
+      const browserFill = await enqueueBrowserOrder(sleeve, {
+        side: decision.action,
+        symbol: decision.symbol,
+        quantity: verdict.quantity,
+        price: verdict.price
+      });
+      sleeve.lastReason = browserFill?.blocked ? browserFill.neden : decision.reason;
       await log({
         time, mode: sleeve.mode, symbol: decision.symbol, action: decision.action,
-        reason: decision.reason, price: verdict.price, quantity: verdict.quantity,
+        reason: browserFill?.blocked ? browserFill.neden : decision.reason, price: verdict.price, quantity: verdict.quantity,
         checks: verdict.checks, dataAgeMs,
         dataSource, sessionPhase: phaseInfo.phase,
         regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
@@ -884,6 +955,10 @@ export function createBotService({
       liveLocked: true,
       badge: "CANLI · kilitli",
       executor: describeExecutors(),
+      executionMode: sleeve.executionMode || "paper",
+      liveGuardrails: { ...(policy.liveGuardrails || {}) },
+      orderPanel: publicOrderPanelSchema(orderPanelSchema),
+      browserOrders: orderQueue.snapshot().slice(-12).reverse(),
       policy: publicRiskPolicy(risk),
       regime: lastRegime.regime || "neutral",
       dataSource: lastPipeline?.dataSource || lastDataSource,
@@ -1047,6 +1122,17 @@ export function createBotService({
         if (next > sleeve.capital) throw new Error("Emir üst sınırı sermayeden büyük olamaz");
         sleeve.maxOrderValue = next;
       }
+      if (body.executionMode !== undefined) {
+        const nextMode = normalizeExecutionMode(body.executionMode, sleeve.executionMode || "paper");
+        if (nextMode === "browser_live") {
+          const otherLive = sleeves.find(item => item.id !== sleeve.id && item.executionMode === "browser_live");
+          if (otherLive) throw new Error("Aynı anda yalnızca 1 kova Tarayıcı Canlı olabilir");
+          if (policy.liveGuardrails?.requireDomCalibration !== false && !orderPanelSchema?.calibrated) {
+            throw new Error("DOM kalibrasyonu yok · Tarayıcı Canlı açılamaz");
+          }
+        }
+        sleeve.executionMode = nextMode;
+      }
       if (sleeve.id === activeSleeveId) syncPolicyFromSleeve(sleeve);
       await persist();
       return statusSync();
@@ -1077,6 +1163,7 @@ export function createBotService({
       if (typeof enabled !== "boolean") throw new Error("Kill Switch yalnızca açık veya kapalı olabilir");
       policy = { ...policy, killSwitch: enabled };
       if (enabled) {
+        await orderQueue.cancelOpen("Kill Switch açık · bekleyen tarayıcı emirleri iptal edildi");
         for (const sleeve of sleeves) {
           sleeve.running = false;
           sleeve.lastReason = "Kill Switch açık · yeni giriş yok";
@@ -1178,6 +1265,65 @@ export function createBotService({
       executorId = "paper";
       await persist();
       return describeExecutors();
+    },
+    async getOrderPanelSchema() {
+      await ready;
+      orderPanelSchema = await loadOrderPanelSchema(reader);
+      return publicOrderPanelSchema(orderPanelSchema);
+    },
+    async saveOrderPanelSchema(body = {}) {
+      await ready;
+      if (body.requestProbe === true && !Array.isArray(body.candidates) && body.selectors === undefined && body.confirmed === undefined) {
+        orderPanelSchema = await saveOrderPanelSchema({ probeRequested: true }, writer, reader);
+        return publicOrderPanelSchema(orderPanelSchema);
+      }
+      orderPanelSchema = await saveOrderPanelSchema({ ...body, probeRequested: body.probeRequested === true }, writer, reader);
+      return publicOrderPanelSchema(orderPanelSchema);
+    },
+    async listBrowserOrders(limit = 40) {
+      await ready;
+      const orders = await orderQueue.list({ limit });
+      return {
+        killSwitch: policy.killSwitch,
+        pending: orders.filter(item => item.status === "pending").length,
+        claimed: orders.filter(item => item.status === "claimed").length,
+        orders
+      };
+    },
+    async claimBrowserOrder() {
+      await ready;
+      if (policy.killSwitch) throw new Error("Kill Switch açık · tarayıcı emri alınamaz");
+      const order = await orderQueue.claim();
+      if (!order) return { order: null, schema: publicOrderPanelSchema(orderPanelSchema) };
+      return { order, schema: publicOrderPanelSchema(orderPanelSchema) };
+    },
+    async reportBrowserOrder(clientOrderId, body = {}) {
+      await ready;
+      return orderQueue.report(clientOrderId, body);
+    },
+    async testDryRun(body = {}) {
+      await ready;
+      if (policy.killSwitch) throw new Error("Kill Switch açık · Dry-Run test emri gönderilemez");
+      const sleeve = resolveSleeve(body.sleeveId);
+      const symbol = String(body.symbol || "SPY").trim().toUpperCase();
+      const side = body.side === "sell" ? "sell" : "buy";
+      const notionalUsd = Number(body.notionalUsd ?? body.amount ?? 5);
+      if (!Number.isFinite(notionalUsd) || notionalUsd <= 0) throw new Error("Dry-Run tutarı pozitif olmalıdır");
+      const quotes = await loadQuotes();
+      const quote = (quotes?.snapshot?.quotes || []).find(item => item.symbol === symbol);
+      const expectedPrice = Number(body.expectedPrice ?? quote?.price);
+      if (!(expectedPrice > 0)) throw new Error("Dry-Run için görünür veya beklenen fiyat gerekli");
+      const queued = await orderQueue.enqueue({
+        sleeveId: sleeve.id,
+        mode: "browser_dry_run",
+        symbol,
+        side,
+        notionalUsd,
+        quantity: notionalUsd / expectedPrice,
+        expectedPrice,
+        maxSlippagePercent: policy.liveGuardrails?.maxSlippagePercent ?? 0.5
+      });
+      return queued.order;
     },
     stopTimer() { if (timer) clearInterval(timer); }
   };

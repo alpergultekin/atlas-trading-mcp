@@ -1,13 +1,17 @@
 const NATIVE_HOST = "com.alpergultekin.atlas_trading";
 const ATLAS_ORIGIN = "https://atlas.getmidas.com";
 const ATLAS_TAB_URL = "https://atlas.getmidas.com/*";
+const LOCAL_API = "http://127.0.0.1:4173";
+const ORDER_POLL_MS = 1500;
 const MAX_ROWS = 300;
 const CAPTURE_ALARM = "atlas-visible-quote-refresh";
 const CAPTURE_POLL_MS = 10_000;
 const NO_TABLE_GRACE_MS = 30_000;
 let nativePort = null;
 let capturePollTimer = null;
+let orderPollTimer = null;
 let lastValidSnapshotAt = 0;
+let orderBusy = false;
 
 function rememberValidSnapshot() {
   lastValidSnapshotAt = Date.now();
@@ -143,13 +147,78 @@ function stopCapturePolling() {
   capturePollTimer = null;
 }
 
+async function localApi(pathname, { method = "GET", body } = {}) {
+  const response = await fetch(`${LOCAL_API}${pathname}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || `Yerel API ${response.status}`);
+  return data;
+}
+
+async function atlasTabForOrders() {
+  const tabs = await listAtlasTabs();
+  return tabs[0] || null;
+}
+
+async function probeOrderPanel(tabId) {
+  const tab = tabId ? await chrome.tabs.get(tabId) : await atlasTabForOrders();
+  if (!tab?.id || !isAtlasTab(tab)) throw new Error("Al/Sat paneli için Atlas sekmesi açık olmalı");
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+  await chrome.tabs.sendMessage(tab.id, { type: "atlas:probe-order-panel" });
+  return { ok: true };
+}
+
+async function pollBrowserOrders() {
+  const state = await readCaptureState();
+  if (!state.active || orderBusy) return;
+  const tab = await atlasTabForOrders();
+  if (!tab?.id) return;
+  orderBusy = true;
+  try {
+    const schema = await localApi("/api/atlas/order-panel-schema");
+    if (schema?.probeRequested) await probeOrderPanel(tab.id);
+    const listed = await localApi("/api/atlas/orders");
+    if (listed?.claimed > 0) return;
+    const claimed = await localApi("/api/atlas/orders/claim", { method: "POST", body: {} });
+    if (!claimed?.order) return;
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+    await chrome.tabs.sendMessage(tab.id, {
+      type: "atlas:execute-order",
+      order: claimed.order,
+      schema: claimed.schema || schema
+    });
+  } catch {
+    // Fail closed: a missed poll never submits an order by itself.
+  } finally {
+    orderBusy = false;
+  }
+}
+
+function startOrderPolling() {
+  if (orderPollTimer) return;
+  orderPollTimer = setInterval(() => {
+    pollBrowserOrders().catch(() => {});
+  }, ORDER_POLL_MS);
+}
+
+function stopOrderPolling() {
+  if (!orderPollTimer) return;
+  clearInterval(orderPollTimer);
+  orderPollTimer = null;
+}
+
 async function armCaptureLoop() {
   startCapturePolling();
+  startOrderPolling();
   await chrome.alarms.create(CAPTURE_ALARM, { periodInMinutes: 0.5 });
 }
 
 async function disarmCaptureLoop() {
   stopCapturePolling();
+  stopOrderPolling();
   await chrome.alarms.clear(CAPTURE_ALARM);
 }
 
@@ -186,6 +255,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       disconnectNative();
       setStatus("error", error?.message || "Could not start Atlas connection");
       sendResponse({ ok: false, error: error?.message || "Could not start Atlas connection" });
+    });
+    return true;
+  }
+
+  if (message?.type === "atlas:probe-order-panel") {
+    (async () => {
+      await probeOrderPanel(message.tabId);
+      sendResponse({ ok: true });
+    })().catch(error => {
+      sendResponse({ ok: false, error: error?.message || "Al/Sat paneli taranamadı" });
+    });
+    return true;
+  }
+
+  if (message?.type === "atlas:order-panel-probe") {
+    let senderOrigin = "";
+    try { senderOrigin = new URL(sender.url || "").origin; } catch {}
+    if (senderOrigin !== ATLAS_ORIGIN) {
+      sendResponse({ ok: false, error: "Untrusted message sender" });
+      return false;
+    }
+    (async () => {
+      await localApi("/api/atlas/order-panel-schema", { method: "POST", body: { ...message.payload, probeRequested: false } });
+      sendResponse({ ok: true });
+    })().catch(error => {
+      sendResponse({ ok: false, error: error?.message || "Kalibrasyon kaydedilemedi" });
+    });
+    return true;
+  }
+
+  if (message?.type === "atlas:order-result") {
+    let senderOrigin = "";
+    try { senderOrigin = new URL(sender.url || "").origin; } catch {}
+    if (senderOrigin !== ATLAS_ORIGIN) {
+      sendResponse({ ok: false, error: "Untrusted message sender" });
+      return false;
+    }
+    (async () => {
+      await localApi(`/api/atlas/orders/${encodeURIComponent(message.clientOrderId)}/result`, {
+        method: "POST",
+        body: message.result || {}
+      });
+      sendResponse({ ok: true });
+    })().catch(error => {
+      sendResponse({ ok: false, error: error?.message || "Emir sonucu yazılamadı" });
     });
     return true;
   }
