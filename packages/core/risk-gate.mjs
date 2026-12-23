@@ -1,5 +1,5 @@
 import { evaluateRisk } from "./evaluate-risk.mjs";
-import { normalizeRiskPolicy } from "./risk-policy.mjs";
+import { isConvictionEnabled, normalizeRiskPolicy } from "./risk-policy.mjs";
 
 function detailFor(check, reasons) {
   if (check?.detail) return String(check.detail);
@@ -56,6 +56,10 @@ function withEntryDiscipline({ decision, ledger, policy, quotes, verdict, checks
     };
   }
 
+  if (!isConvictionEnabled(risk)) {
+    return { verdict, checks, extraReasons: [] };
+  }
+
   const extraReasons = [];
   const nextChecks = [...checks];
   const openCount = Array.isArray(ledger?.positions) ? ledger.positions.length : 0;
@@ -92,16 +96,18 @@ function withEntryDiscipline({ decision, ledger, policy, quotes, verdict, checks
   };
 }
 
-function nedenFor({ action, decision, allowed, reasons, holdReason }) {
+function nedenFor({ action, decision, allowed, reasons, holdReason, convictionEnabled = true }) {
+  const suffix = convictionEnabled === false ? " · Conviction katmanı kapalı, modlar bağımsız çalışıyor" : "";
   if (action === "hold" || decision === "hold") {
-    return holdReason || "Bekle: yeni paper giriş yok.";
+    return `${holdReason || "Bekle: yeni paper giriş yok."}${suffix}`;
   }
   if (!allowed || decision === "veto") {
-    return reasons[0] || "Veto: risk kapısı paper girişi durdurdu.";
+    return `${reasons[0] || "Veto: risk kapısı paper girişi durdurdu."}${suffix}`;
   }
-  return action === "sell"
+  const allowedText = action === "sell"
     ? "İzin: paper çıkış risk kapısından geçti."
     : "İzin: risk kapısı paper girişi onayladı.";
+  return `${allowedText}${suffix}`;
 }
 
 export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regime } = {}) {
@@ -112,12 +118,13 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
     passed: Boolean(check.passed),
     detail: detailFor(check, verdict.reasons || [])
   }));
+  const convictionOn = isConvictionEnabled(policy);
   const disciplined = withEntryDiscipline({ decision, ledger, policy, quotes, verdict, checks });
   const reasons = [...(verdict.reasons || []), ...disciplined.extraReasons];
   const allowed = Boolean(disciplined.verdict.allowed) && disciplined.extraReasons.length === 0;
 
   if (action === "hold") {
-    const neden = nedenFor({ action, decision: "hold", allowed: true, reasons: [], holdReason: decision.reason });
+    const neden = nedenFor({ action, decision: "hold", allowed: true, reasons: [], holdReason: decision.reason, convictionEnabled: convictionOn });
     return {
       allowed: true,
       decision: "hold",
@@ -133,7 +140,7 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
   }
 
   if (!allowed) {
-    const neden = nedenFor({ action, decision: "veto", allowed: false, reasons });
+    const neden = nedenFor({ action, decision: "veto", allowed: false, reasons, convictionEnabled: convictionOn });
     return {
       allowed: false,
       decision: "veto",
@@ -148,7 +155,7 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
     };
   }
 
-  const neden = nedenFor({ action, decision: "allow", allowed: true, reasons: [] });
+  const neden = nedenFor({ action, decision: "allow", allowed: true, reasons: [], convictionEnabled: convictionOn });
   return {
     allowed: true,
     decision: "allow",

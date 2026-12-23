@@ -3,6 +3,7 @@ import {
   CONVICTION_WEIGHT_KEYS,
   DEFAULT_CONVICTION_WEIGHTS,
   convictionWeightShares,
+  isConvictionEnabled,
   normalizeConvictionWeights
 } from "./risk-policy.mjs";
 
@@ -334,6 +335,7 @@ export function applyConvictionFilter({
     : uniqueReasons[0] || "Conviction filtresi aday seçmedi";
 
   return {
+    enabled: true,
     passed: selectedSymbols.length > 0,
     passedCount: passing.length,
     passedFilters,
@@ -367,9 +369,35 @@ export function applyConvictionFilter({
   };
 }
 
+export const CONVICTION_BYPASSED_VERDICT = "Conviction katmanı kapalı · modlar bağımsız çalışıyor";
+
+export function bypassedConvictionSummary({ policy, openPositions } = {}) {
+  return publicConvictionSummary({
+    enabled: false,
+    passed: true,
+    passedFilters: 0,
+    passedCount: 0,
+    totalFilters: 7,
+    selectedSymbol: null,
+    selectedScore: null,
+    stopLoss: null,
+    checks: [{
+      id: "convictionEnabled",
+      label: "Conviction katmanı",
+      passed: true,
+      detail: CONVICTION_BYPASSED_VERDICT
+    }],
+    warnings: [],
+    rejectedReasons: [],
+    verdict: CONVICTION_BYPASSED_VERDICT
+  }, { policy, openPositions });
+}
+
 export function publicConvictionSummary(conviction, { policy, openPositions } = {}) {
   const source = conviction && typeof conviction === "object" ? conviction : {};
+  const enabled = source.enabled === undefined ? isConvictionEnabled(policy) : Boolean(source.enabled);
   return {
+    enabled,
     minConvictionScore: Number.isFinite(source.minConvictionScore) ? source.minConvictionScore : finiteScore(policy?.minConvictionScore, 65),
     convictionStopLossPct: Number.isFinite(source.convictionStopLossPct) ? source.convictionStopLossPct : (Number.isFinite(policy?.convictionStopLossPct) ? policy.convictionStopLossPct : 14),
     riskPerTradePct: Number.isFinite(source.riskPerTradePct) ? source.riskPerTradePct : (Number.isFinite(policy?.riskPerTradePct) ? policy.riskPerTradePct : 1),
@@ -392,6 +420,8 @@ export function publicConvictionSummary(conviction, { policy, openPositions } = 
     availability: source.availability && typeof source.availability === "object" ? source.availability : null,
     passed: Boolean(source.passed),
     rejectedReasons: Array.isArray(source.rejectedReasons) ? source.rejectedReasons : [],
-    verdict: typeof source.verdict === "string" ? source.verdict : null
+    verdict: typeof source.verdict === "string"
+      ? source.verdict
+      : (enabled ? null : CONVICTION_BYPASSED_VERDICT)
   };
 }

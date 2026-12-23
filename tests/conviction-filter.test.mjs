@@ -284,6 +284,7 @@ test("legacy risk policy without conviction fields keeps defaults", () => {
   assert.equal(policy.maxConcurrentPositions, 1);
   assert.equal(policy.riskPerTradePct, 1);
   assert.equal(policy.convictionWeights.trend, 20);
+  assert.equal(policy.convictionEnabled, true);
   assert.throws(() => normalizeRiskPolicy({ minConvictionScore: 140 }), /skor eşiği/);
   assert.throws(() => normalizeRiskPolicy({ maxConcurrentPositions: 0 }), /Maksimum açık pozisyon|açık pozisyon/);
 });

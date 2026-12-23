@@ -11,6 +11,7 @@ const MODE_LABELS = {
   sector: "Endeks / ETF"
 };
 const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector"]);
+const START_GUIDE_KEY = "atlas-start-guide-dismissed";
 const DEFAULT_CONVICTION_WEIGHTS = Object.freeze({
   trend: 20,
   relativeStrength: 20,
@@ -36,6 +37,7 @@ const DEFAULT_POLICY = Object.freeze({
   riskPerTradePct: 1,
   convictionWeights: { ...DEFAULT_CONVICTION_WEIGHTS },
   nightlyResearchEnabled: false,
+  convictionEnabled: true,
   mode: "day"
 });
 
@@ -162,6 +164,7 @@ function readPolicyForm() {
     riskPerTradePct: Number($("#risk-per-trade")?.value || state.policy.riskPerTradePct || 1),
     convictionWeights: readConvictionWeights(),
     nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
+    convictionEnabled: $("#risk-conviction-enabled") ? Boolean($("#risk-conviction-enabled").checked) : state.policy.convictionEnabled !== false,
     mode
   };
   normalizeRiskSettings(policy);
@@ -194,6 +197,7 @@ function fillPolicyForm(policy) {
   if ($("#risk-consecutive")) $("#risk-consecutive").value = policy.maxConsecutiveLosses ?? 3;
   if ($("#risk-riskoff")) $("#risk-riskoff").checked = Boolean(policy.blockEntriesInRiskOff);
   if ($("#risk-nightly")) $("#risk-nightly").checked = Boolean(policy.nightlyResearchEnabled);
+  if ($("#risk-conviction-enabled")) $("#risk-conviction-enabled").checked = policy.convictionEnabled !== false;
   if ($("#risk-min-score")) $("#risk-min-score").value = policy.minConvictionScore ?? 65;
   if ($("#risk-max-concurrent")) $("#risk-max-concurrent").value = policy.maxConcurrentPositions ?? 1;
   if ($("#risk-conviction-stop")) $("#risk-conviction-stop").value = policy.convictionStopLossPct ?? 14;
@@ -347,6 +351,29 @@ function renderPositions() {
   }).join("");
 }
 
+function scanEmptyReason(pipeline) {
+  if (pipeline?.scanReason) return pipeline.scanReason;
+  const text = [
+    pipeline?.topSignal?.rationale,
+    ...(pipeline?.riskGate?.vetoReasons || []),
+    pipeline?.riskGate?.neden
+  ].filter(Boolean).join(" ");
+  if (/Kill Switch/.test(text)) return "Kill Switch açık · tarama yapılmadı";
+  if (/eski|bağlı değil|Veri eski/.test(text)) return "Midas Atlas eklentisi bağlı değil veya veri eski · tarama yapılmadı";
+  if (/Günlük zarar/.test(text)) return "Günlük zarar limiti · tarama yapılmadı";
+  if (/Azami düşüş|düşüş limiti/.test(text)) return "Azami düşüş limiti · tarama yapılmadı";
+  return "Görünür USD hisse yok · tarama yapılmadı";
+}
+
+function renderStartGuide() {
+  const guide = $("#start-guide");
+  if (!guide) return;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem(START_GUIDE_KEY) === "1"; } catch { dismissed = false; }
+  guide.hidden = dismissed;
+  guide.classList.toggle("hidden", dismissed);
+}
+
 function renderPipeline() {
   const pipeline = state.pipeline;
   const screened = $("#pipeline-screened");
@@ -356,17 +383,23 @@ function renderPipeline() {
   const gateEl = $("#pipeline-gate");
   const gateReason = $("#pipeline-gate-reason");
   const conviction = pipeline?.conviction || state.conviction;
+  const convictionOn = conviction?.enabled !== undefined
+    ? conviction.enabled !== false
+    : state.policy.convictionEnabled !== false;
   if ($("#pipeline-min-score")) {
+    if ($("#pipeline-conviction-state")) $("#pipeline-conviction-state").textContent = convictionOn ? "Açık" : "Kapalı";
     $("#pipeline-min-score").textContent = Number.isFinite(conviction?.minConvictionScore) ? String(conviction.minConvictionScore) : String(state.policy.minConvictionScore ?? 65);
-    $("#pipeline-passed-filters").textContent = Number.isFinite(conviction?.passedFilters)
-      ? `${conviction.passedFilters}/${conviction.totalFilters || 7}`
-      : "—";
+    $("#pipeline-passed-filters").textContent = convictionOn
+      ? (Number.isFinite(conviction?.passedFilters) ? `${conviction.passedFilters}/${conviction.totalFilters || 7}` : "—")
+      : "Atlandı";
     const open = Number.isFinite(conviction?.openPositions) ? conviction.openPositions : (state.ledger.positions || []).length;
     const cap = Number.isFinite(conviction?.maxConcurrentPositions) ? conviction.maxConcurrentPositions : (state.policy.maxConcurrentPositions ?? 1);
     $("#pipeline-slots").textContent = `${open} / ${cap}`;
-    $("#pipeline-conviction-verdict").textContent = conviction?.verdict
-      || (conviction?.rejectedReasons && conviction.rejectedReasons[0])
-      || (conviction?.selectedSymbol ? `Conviction geçti · ${conviction.selectedSymbol}` : "Conviction filtresi bot döngüsünden sonra görünür.");
+    $("#pipeline-conviction-verdict").textContent = !convictionOn
+      ? (conviction?.verdict || "Conviction katmanı kapalı · modlar bağımsız çalışıyor")
+      : (conviction?.verdict
+        || (conviction?.rejectedReasons && conviction.rejectedReasons[0])
+        || (conviction?.selectedSymbol ? `Conviction geçti · ${conviction.selectedSymbol}` : "Conviction filtresi bot döngüsünden sonra görünür."));
   }
   if (!screened) return;
   if (!pipeline) {
@@ -379,9 +412,12 @@ function renderPipeline() {
     if ($("#pipeline-neden")) $("#pipeline-neden").textContent = "Neden: karar gerekçesi bot döngüsünden sonra görünür.";
     return;
   }
-  screened.textContent = `${pipeline.screenedCount || 0} aday tarandı`;
+  const screenedCount = pipeline.screenedCount || 0;
+  screened.textContent = `${screenedCount} aday tarandı`;
   const names = (pipeline.candidates || []).slice(0, 4).map(item => `${item.symbol} ${item.score ?? "—"}`).join(" · ");
-  candidates.textContent = names || "Bu döngüde sıralanan aday yok.";
+  candidates.textContent = screenedCount === 0
+    ? scanEmptyReason(pipeline)
+    : (names || "Bu döngüde sıralanan aday yok.");
   const signal = pipeline.topSignal;
   signalEl.textContent = signal?.symbol ? `${signal.symbol} · ${signal.side === "buy" ? "Al" : signal.side === "sell" ? "Sat" : "Bekle"}` : "Bekle";
   rationale.textContent = signal?.rationale || "Sinyal gerekçesi yok.";
@@ -443,6 +479,7 @@ function renderSettings() {
 function renderAll() {
   renderStatus();
   renderBotState();
+  renderStartGuide();
   renderPositions();
   renderPipeline();
   renderDecisions();
@@ -672,6 +709,11 @@ document.querySelectorAll("[data-tab-link]").forEach(link => link.addEventListen
   setTab(link.dataset.tabLink);
 }));
 
+$("#start-guide-dismiss")?.addEventListener("click", () => {
+  try { localStorage.setItem(START_GUIDE_KEY, "1"); } catch { /* private mode */ }
+  renderStartGuide();
+});
+
 $("#settings-open").addEventListener("click", openSettings);
 $("#settings-close").addEventListener("click", closeSettings);
 $("#settings-backdrop").addEventListener("click", closeSettings);
@@ -755,6 +797,7 @@ $("#save-layered-risk")?.addEventListener("click", async () => {
       riskPerTradePct: Number($("#risk-per-trade").value),
       convictionWeights: readConvictionWeights(),
       nightlyResearchEnabled: Boolean($("#risk-nightly")?.checked),
+      convictionEnabled: $("#risk-conviction-enabled") ? Boolean($("#risk-conviction-enabled").checked) : state.policy.convictionEnabled !== false,
       killSwitch: state.killSwitch
     };
     const message = await savePolicy(policy);

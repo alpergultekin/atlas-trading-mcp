@@ -75,6 +75,7 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal(policy.maxConcurrentPositions, 1);
     assert.equal(policy.riskPerTradePct, 1);
     assert.equal(policy.nightlyResearchEnabled, false);
+    assert.equal(policy.convictionEnabled, true);
     assert.deepEqual(policy.convictionWeights, {
       trend: 20,
       relativeStrength: 20,
@@ -107,6 +108,27 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
       body: JSON.stringify({ capital: -5 })
     });
     assert.equal(invalid.status, 400);
+    const invalidConviction = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ convictionEnabled: "yes" })
+    });
+    assert.equal(invalidConviction.status, 400);
+    assert.match((await invalidConviction.json()).error, /Conviction katmanı/);
+    const disabled = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ convictionEnabled: false })
+    });
+    assert.equal(disabled.status, 200);
+    assert.equal((await disabled.json()).convictionEnabled, false);
+    const restored = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ convictionEnabled: true })
+    });
+    assert.equal(restored.status, 200);
+    assert.equal((await restored.json()).convictionEnabled, true);
     const status = await (await fetch(`${url}/api/bot/status`)).json();
     assert.equal(status.liveLocked, true);
     assert.equal(status.execution, "paper");
@@ -133,6 +155,10 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.ok(statusAfter.conviction);
     assert.equal(statusAfter.conviction.minConvictionScore, 65);
     assert.equal(statusAfter.conviction.maxConcurrentPositions, 1);
+    assert.equal(statusAfter.conviction.enabled, true);
+    assert.equal(statusAfter.policy.convictionEnabled, true);
+    assert.equal(statusAfter.pipeline.screenedCount, 0);
+    assert.match(statusAfter.pipeline.scanReason, /bağlı değil|veri eski/);
     assert.equal(typeof statusAfter.conviction.openPositions, "number");
     const killed = await fetch(`${url}/api/bot/kill-switch`, { method: "POST", headers, body: JSON.stringify({ enabled: true }) });
     assert.equal(killed.status, 200);

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added `convictionEnabled` (default `true`) so the Conviction layer can be turned off from the Ayarlar drawer. When off, Swing, Breakout, and Index/ETF modes keep their pre-Conviction paper rules; base risk guards stay in place. Turkish status text reports whether Conviction is active or bypassed.
+- Karar Akışı now explains why a cycle scanned 0 candidates (Atlas disconnected/stale, Kill Switch, daily loss/drawdown halt, or no visible USD symbols) and adds a compact dismissible Buradan başla strip on the Bot tab.
+
 ## 0.6.0 — 2026-12-23
 
 - Added a native equity conviction layer (`conviction-filter.mjs`) between candidate screening and the risk gate: data/history, score threshold, trend/setup, RVOL, and market-regime checks with Turkish audit details.

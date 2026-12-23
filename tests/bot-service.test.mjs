@@ -46,6 +46,8 @@ test("bot loop writes decision-log entries and refuses entries when quotes are s
   const started = await bot.start();
   assert.equal(started.running, true);
   assert.equal(started.execution, "paper");
+  assert.equal(started.pipeline.screenedCount, 0);
+  assert.match(started.pipeline.scanReason, /bağlı değil|veri eski/);
   const decisions = await bot.decisions();
   assert.ok(decisions.decisions.length >= 1);
   assert.equal(decisions.decisions[0].action, "hold");
@@ -84,7 +86,9 @@ test("kill switch blocks autonomous entries for every active mode", async () => 
     await bot.ready();
     await bot.setKillSwitch({ enabled: true });
     await bot.setMode(mode);
-    await bot.start();
+    const started = await bot.start();
+    assert.equal(started.pipeline.screenedCount, 0);
+    assert.match(started.pipeline.scanReason, /Kill Switch/);
     for (index = 0; index < samples.length; index += 1) await bot.cycle({ force: true });
     const ledger = await bot.getLedger();
     assert.equal(ledger.positions.length, 0, `${mode} opened a position under kill switch`);
