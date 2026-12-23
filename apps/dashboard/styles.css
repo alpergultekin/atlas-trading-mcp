@@ -281,6 +281,18 @@ main { padding: 16px 24px 28px; }
   background: #1b2b40;
 }
 
+.pipeline-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin: 0 0 12px;
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.pipeline-source strong { color: var(--text); font-size: 15px; }
+
 .pipeline-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

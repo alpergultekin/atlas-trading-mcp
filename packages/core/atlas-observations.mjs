@@ -46,6 +46,31 @@ export function regularAtlasBars(observations,interval=5,now=Date.now()){
   }
   return out;
 }
+export function extendedAtlasBars(observations,interval=5,now=Date.now()){
+  if(![5,15,60].includes(interval))throw Error("Geçersiz mum aralığı");
+  const days=new Map(),today=marketClock(new Date(now)).date;
+  for(const b of observations){
+    const s=marketSession(b.date),end=s.early?1020:1200;
+    if(!s.open||b.minute<240||b.minute>=end)continue;
+    if(!days.has(b.date))days.set(b.date,[]);
+    days.get(b.date).push(b);
+  }
+  const out=[];
+  for(const [date,day] of days){
+    const s=marketSession(date),end=s.early?1020:1200;
+    const continuous=day.length>0&&day.every((b,i)=>i===0||b.minute===day[i-1].minute+5);
+    if(!continuous)continue;
+    if(date!==today&&day.at(-1).minute+5<end&&day[0].minute>240)continue;
+    for(let i=0;i+interval/5<=day.length;i+=interval/5){
+      const a=day.slice(i,i+interval/5),first=a[0],last=a.at(-1);
+      if(first.minute+interval>end)continue;
+      out.push({date,time:first.time,end:last.end,open:first.open,high:Math.max(...a.map(x=>x.high)),
+        low:Math.min(...a.map(x=>x.low)),close:last.close,volume:a.reduce((n,x)=>n+x.volume,0),
+        sessionEnd:last.minute+5===end,minute:first.minute});
+    }
+  }
+  return out;
+}
 export async function loadAtlasRegularBars(symbol,interval,{now=Date.now(),reader=readResearchFile}={}){
   const obs=await loadAtlasObservations(symbol,{now,reader}),bars=regularAtlasBars(obs,interval,now);
   if(!bars.length)throw Error("Atlas normal seans mumları yetersiz. 5 dk grafiğini bağlı tut.");

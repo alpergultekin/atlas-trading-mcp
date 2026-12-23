@@ -1,4 +1,4 @@
-import { atlasObservations, regularAtlasBars } from "./atlas-observations.mjs";
+import { atlasObservations, extendedAtlasBars, regularAtlasBars } from "./atlas-observations.mjs";
 import { appendDecision, readDecisions } from "./decision-log.mjs";
 import { evaluateProtectiveExits } from "./evaluate-risk.mjs";
 import { describeExecutors, resolveExecutor } from "./executors.mjs";
@@ -21,9 +21,9 @@ import {
   rollLedgerDay
 } from "./paper-ledger.mjs";
 import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-qualification.mjs";
-import { marketClock, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
-import { DEFAULT_RISK_POLICY, isConvictionEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
-import { loadDailyBars } from "./market-history.mjs";
+import { marketClock, marketPhase, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
+import { DEFAULT_RISK_POLICY, isConvictionEnabled, isExtendedHoursEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
+import { loadDailyBars, loadExtendedHoursMarket, resolveScanUniverse } from "./market-history.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
 import { buildPostmortem } from "./postmortem-service.mjs";
@@ -45,16 +45,16 @@ function defaultState() {
   };
 }
 
-function loadChartBars(archive, symbols, now) {
+function loadChartBars(archive, symbols, now, { extendedHours = false } = {}) {
   const bars = {};
   for (const symbol of symbols) {
     try {
       const observations = atlasObservations(archive, symbol, now);
-      const regular = regularAtlasBars(observations, 5, now);
-      if (regular.length) {
-        bars[symbol] = regular.map(bar => ({
+      const selected = extendedHours ? extendedAtlasBars(observations, 5, now) : regularAtlasBars(observations, 5, now);
+      if (selected.length) {
+        bars[symbol] = selected.map(bar => ({
           ...bar,
-          minute: marketClock(new Date(bar.time)).minute
+          minute: Number.isFinite(bar.minute) ? bar.minute : marketClock(new Date(bar.time)).minute
         }));
       }
     } catch {
@@ -62,6 +62,22 @@ function loadChartBars(archive, symbols, now) {
     }
   }
   return bars;
+}
+
+function atlasQuotesFresh(quotes) {
+  if (!quotes || quotes.connected !== true || quotes.stale === true) return false;
+  if (Number.isFinite(quotes.ageMs) && quotes.ageMs > 30_000) return false;
+  return usdQuotes(quotes).length > 0;
+}
+
+function dataSourceLabel(source) {
+  if (source === "atlas-live") return "Atlas Canlı";
+  if (source === "yahoo-extended") return "Yahoo 24/5";
+  return "Veri yok";
+}
+
+function emptyQuotes() {
+  return { connected: false, stale: true, ageMs: null, snapshot: null, dataSource: "none" };
 }
 
 export function createBotService({
@@ -72,7 +88,8 @@ export function createBotService({
   directory = getDataDirectory(),
   intervalMs = 10_000,
   nowFn = () => Date.now(),
-  loadBars = loadDailyBars
+  loadBars = loadDailyBars,
+  loadIntraday
 } = {}) {
   let policy = { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
   let ledger = createPaperLedger(policy);
@@ -82,6 +99,8 @@ export function createBotService({
   let ready = null;
   let lastRegime = { regime: "neutral", at: 0 };
   let lastPipeline = null;
+  let lastDataSource = "none";
+  let lastSessionPhase = "closed";
 
   const persist = async () => {
     await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy, updatedAt: new Date(nowFn()).toISOString() });
@@ -160,16 +179,60 @@ export function createBotService({
     const now = nowFn();
     const time = new Date(now).toISOString();
     try {
-      const quotes = await loadQuotes();
+      const atlasQuotes = await loadQuotes();
+      const phaseInfo = marketPhase(new Date(now));
       const clockNow = marketClock(new Date(now));
       const session = marketSession(clockNow.date);
-      const clock = { ...clockNow, early: session.early, now, sessionOpen: session.open };
+      const extendedHours = isExtendedHoursEnabled(policy);
+      const clock = {
+        ...clockNow,
+        early: session.early,
+        now,
+        sessionOpen: session.open,
+        phase: phaseInfo.phase,
+        phaseLabel: phaseInfo.phaseLabel,
+        tradable: phaseInfo.tradable,
+        weekday: phaseInfo.weekday,
+        extendedHoursEnabled: extendedHours
+      };
+      lastSessionPhase = phaseInfo.phase;
       ledger = rollLedgerDay(ledger, clockNow);
       if (session.open && clockNow.minute >= 570) ledger = recordLedgerSession(ledger, clockNow.date);
 
-      const fresh = Boolean(quotes?.connected) && quotes?.stale !== true;
+      let quotes = atlasQuotes;
+      let dataSource = "none";
+      let dataFresh = atlasQuotesFresh(atlasQuotes);
+      let sessionBarsFromYahoo = {};
+      if (dataFresh) {
+        dataSource = "atlas-live";
+        quotes = { ...atlasQuotes, dataSource, maxAgeMs: 30_000 };
+      } else {
+        const universe = resolveScanUniverse(policy);
+        const yahoo = await loadExtendedHoursMarket(universe, {
+          now,
+          ...(typeof loadIntraday === "function" ? { loadIntraday } : {})
+        });
+        if (yahoo?.connected && Array.isArray(yahoo.quotes) && yahoo.quotes.length) {
+          dataSource = "yahoo-extended";
+          dataFresh = yahoo.stale !== true;
+          sessionBarsFromYahoo = yahoo.bars || {};
+          quotes = {
+            connected: true,
+            stale: yahoo.stale === true,
+            ageMs: yahoo.ageMs,
+            dataSource,
+            maxAgeMs: yahoo.maxAgeMs,
+            snapshot: yahoo.snapshot
+          };
+        } else {
+          quotes = emptyQuotes();
+          dataSource = "none";
+          dataFresh = false;
+        }
+      }
+      lastDataSource = dataSource;
       const dataAgeMs = Number.isFinite(quotes?.ageMs) ? quotes.ageMs : null;
-      if (!fresh) {
+      if (dataSource === "none") {
         ledger.dataGaps += 1;
         ledger.blockedEntriesOnStaleData += 1;
         state.lastReason = "Veri eski · yeni giriş yok";
@@ -178,7 +241,7 @@ export function createBotService({
           allowed: false,
           decision: "veto",
           vetoReasons: ["Veri eski veya yok · yeni giriş yok"],
-          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas kotasyonu taze değil" }],
+          checks: [{ name: "dataFreshness", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
           neden: "Veto: veri eski veya yok · yeni giriş yok"
         };
         const staleConviction = publicConvictionSummary({
@@ -189,7 +252,7 @@ export function createBotService({
           maxConcurrentPositions: policy.maxConcurrentPositions,
           openPositions: ledger.positions.length,
           selectedSymbol: null,
-          checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas kotasyonu taze değil" }],
+          checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
           rejectedReasons: ["Veri eski veya yok · yeni giriş yok"],
           verdict: isConvictionEnabled(policy)
             ? "Veri eski veya yok · yeni giriş yok"
@@ -202,11 +265,16 @@ export function createBotService({
           mode: state.mode,
           regime: lastRegime.regime || "neutral",
           screenedCount: 0,
-          scanReason: "Midas Atlas eklentisi bağlı değil veya veri eski · tarama yapılmadı",
+          scanReason: "Atlas ve Yahoo verisi yok veya eski · tarama yapılmadı",
           candidates: [],
           conviction: staleConviction,
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Veri eski veya yok · yeni giriş yok", regime: lastRegime.regime || "neutral" },
-          riskGate: staleGate
+          riskGate: staleGate,
+          dataSource,
+          dataSourceLabel: dataSourceLabel(dataSource),
+          sessionPhase: phaseInfo.phase,
+          sessionPhaseLabel: phaseInfo.phaseLabel,
+          dataFresh: false
         });
         await log({
           time, mode: state.mode, symbol: null, action: "hold",
@@ -214,11 +282,18 @@ export function createBotService({
           price: null, quantity: 0,
           checks: [{ name: "dataFreshness", passed: false }],
           dataAgeMs,
+          dataSource,
+          sessionPhase: phaseInfo.phase,
           riskGate: staleGate,
           conviction: staleConviction
         });
         await persist();
         return statusSync();
+      }
+
+      if (!dataFresh) {
+        ledger.dataGaps += 1;
+        ledger.blockedEntriesOnStaleData += 1;
       }
 
       const capturedAt = quotes.snapshot?.capturedAt || time;
@@ -227,14 +302,14 @@ export function createBotService({
       ledger = markLedgerToMarket(ledger, markedQuotes);
 
       const executor = resolveExecutor("paper");
-      const exits = evaluateProtectiveExits({ ledger, policy, quotes });
+      const exits = dataSource === "none" ? [] : evaluateProtectiveExits({ ledger, policy, quotes });
       for (const exit of exits) {
         const verdict = runRiskGate({ decision: exit, ledger, policy, quotes, clock, regime: lastRegime.regime });
         if (!verdict.allowed) {
           await log({
             time, mode: state.mode, symbol: exit.symbol, action: "hold",
             reason: verdict.vetoReasons[0] || "Koruyucu çıkış veto edildi",
-            price: exit.price, quantity: 0, checks: verdict.checks, dataAgeMs, riskGate: verdict
+            price: exit.price, quantity: 0, checks: verdict.checks, dataAgeMs, dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
           });
           continue;
         }
@@ -246,7 +321,8 @@ export function createBotService({
         await log({
           time, mode: state.mode, symbol: exit.symbol, action: "sell",
           reason: exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı",
-          price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs, riskGate: verdict
+          price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs,
+          dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
         });
       }
 
@@ -284,7 +360,11 @@ export function createBotService({
           candidates: [],
           conviction: killConviction,
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Kill Switch açık · yeni giriş yok", regime: lastRegime.regime || "neutral" },
-          riskGate: killGate
+          riskGate: killGate,
+          dataSource,
+          dataSourceLabel: dataSourceLabel(dataSource),
+          sessionPhase: phaseInfo.phase,
+          sessionPhaseLabel: phaseInfo.phaseLabel
         });
         await log({
           time, mode: state.mode, symbol: null, action: "hold",
@@ -292,6 +372,8 @@ export function createBotService({
           price: null, quantity: 0,
           checks: [{ name: "killSwitch", passed: false }],
           dataAgeMs,
+          dataSource,
+          sessionPhase: phaseInfo.phase,
           riskGate: killGate,
           conviction: killConviction
         });
@@ -339,7 +421,11 @@ export function createBotService({
             verdict: isConvictionEnabled(policy) ? reason : `${reason} · Conviction katmanı kapalı`
           }, { policy, openPositions: ledger.positions.length }),
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: reason, regime: lastRegime.regime || "neutral" },
-          riskGate: haltGate
+          riskGate: haltGate,
+          dataSource,
+          dataSourceLabel: dataSourceLabel(dataSource),
+          sessionPhase: phaseInfo.phase,
+          sessionPhaseLabel: phaseInfo.phaseLabel
         });
         await log({
           time, mode: state.mode, symbol: null, action: "hold", reason,
@@ -349,6 +435,8 @@ export function createBotService({
             { name: "maxDrawdown", passed: ledgerDrawdownPercent(ledger) < policy.maxDrawdownPercent }
           ],
           dataAgeMs,
+          dataSource,
+          sessionPhase: phaseInfo.phase,
           riskGate: haltGate
         });
         state.lastCycleAt = time;
@@ -359,7 +447,8 @@ export function createBotService({
       resolveActiveMode(state.mode);
       const symbols = markedQuotes.map(quote => quote.symbol);
       const archive = await reader("atlas-chart-history.json", []);
-      const bars = mergeBars(loadChartBars(archive, symbols, now), quotesToSampleBars(state.samples));
+      const chartBars = loadChartBars(archive, symbols, now, { extendedHours });
+      const bars = mergeBars(mergeBars(chartBars, sessionBarsFromYahoo), quotesToSampleBars(state.samples));
       const dailyBars = await loadDailyHistories(symbols);
       if (now - lastRegime.at > 60_000) {
         try {
@@ -376,8 +465,9 @@ export function createBotService({
         positions: ledger.positions,
         policy,
         clock,
-        dataFresh: true,
-        regime: lastRegime.regime
+        dataFresh,
+        regime: lastRegime.regime,
+        dataSource
       });
       lastRegime = { regime: pipeline.regime || lastRegime.regime || "neutral", at: lastRegime.at || now };
       const decisions = pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
@@ -392,7 +482,7 @@ export function createBotService({
         if (decision.action === "buy") {
           decision.metrics = { ...(pipeline.topSignal?.metrics || {}), ...(decision.metrics || {}) };
           decision.price = Number.isFinite(decision.price) ? decision.price : pipeline.topSignal?.entryPrice;
-          decision.dataFresh = true;
+          decision.dataFresh = dataFresh;
         }
         const verdict = runRiskGate({ decision, ledger, policy, quotes, clock, regime: pipeline.regime });
         lastGate = verdict;
@@ -401,6 +491,7 @@ export function createBotService({
             time, mode: state.mode, symbol: decision.symbol, action: !verdict.allowed && decision.action === "buy" ? "buy" : (decision.action === "hold" || !verdict.allowed ? "hold" : decision.action),
             reason: verdict.allowed ? (decision.reason || "Bekle") : (verdict.vetoReasons[0] || decision.reason || "Risk kapısı veto etti"),
             price: verdict.price, quantity: 0, checks: verdict.checks, dataAgeMs,
+            dataSource, sessionPhase: phaseInfo.phase,
             regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
             conviction: pipeline.conviction
           });
@@ -427,6 +518,7 @@ export function createBotService({
           time, mode: state.mode, symbol: decision.symbol, action: decision.action,
           reason: decision.reason, price: verdict.price, quantity: verdict.quantity,
           checks: verdict.checks, dataAgeMs,
+          dataSource, sessionPhase: phaseInfo.phase,
           regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
           conviction: pipeline.conviction
         });
@@ -436,7 +528,12 @@ export function createBotService({
         ...pipeline,
         conviction: publicConvictionSummary(pipeline.conviction, { policy, openPositions: ledger.positions.length }),
         riskGate: lastGate,
-        topSignal: pipeline.topSignal
+        topSignal: pipeline.topSignal,
+        dataSource,
+        dataSourceLabel: dataSourceLabel(dataSource),
+        sessionPhase: phaseInfo.phase,
+        sessionPhaseLabel: phaseInfo.phaseLabel,
+        dataFresh
       });
 
       state.lastSnapshotAt = capturedAt;
@@ -473,7 +570,12 @@ export function createBotService({
         regime: lastPipeline.regime || lastRegime.regime || "neutral",
         candidates: lastPipeline.candidates || [],
         conviction: publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length }),
-        generatedAt: lastPipeline.generatedAt || null
+        generatedAt: lastPipeline.generatedAt || null,
+        dataSource: lastPipeline.dataSource || lastDataSource,
+        dataSourceLabel: lastPipeline.dataSourceLabel || dataSourceLabel(lastPipeline.dataSource || lastDataSource),
+        sessionPhase: lastPipeline.sessionPhase || lastSessionPhase,
+        sessionPhaseLabel: lastPipeline.sessionPhaseLabel || marketPhase(new Date(nowFn())).phaseLabel,
+        dataFresh: lastPipeline.dataFresh !== false
       } : null,
       conviction: lastPipeline?.conviction
         ? publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length })
@@ -489,6 +591,11 @@ export function createBotService({
       executor: describeExecutors(),
       policy: publicRiskPolicy(policy),
       regime: lastRegime.regime || "neutral",
+      dataSource: lastPipeline?.dataSource || lastDataSource,
+      dataSourceLabel: lastPipeline?.dataSourceLabel || dataSourceLabel(lastPipeline?.dataSource || lastDataSource),
+      sessionPhase: lastPipeline?.sessionPhase || lastSessionPhase || marketPhase(new Date(nowFn())).phase,
+      sessionPhaseLabel: lastPipeline?.sessionPhaseLabel || marketPhase(new Date(nowFn())).phaseLabel,
+      extendedHoursEnabled: isExtendedHoursEnabled(policy),
       ledger: publicLedger(ledger, policy),
       qualification: evaluatePaperQualification({ ledger, policy, thresholds: qualificationThresholds })
     };
@@ -554,7 +661,17 @@ export function createBotService({
       if (typeof enabled !== "boolean") throw new Error("Kill Switch yalnızca açık veya kapalı olabilir");
       policy = { ...policy, killSwitch: enabled };
       if (enabled && closePositions) {
-        const quotes = await loadQuotes();
+        const atlasQuotes = await loadQuotes();
+        let quotes = atlasQuotes;
+        if (!atlasQuotesFresh(atlasQuotes)) {
+          const yahoo = await loadExtendedHoursMarket(resolveScanUniverse(policy), {
+            now: nowFn(),
+            ...(typeof loadIntraday === "function" ? { loadIntraday } : {})
+          });
+          if (yahoo?.connected && yahoo.quotes?.length) {
+            quotes = { connected: true, stale: yahoo.stale === true, ageMs: yahoo.ageMs, dataSource: "yahoo-extended", snapshot: yahoo.snapshot };
+          }
+        }
         const time = new Date(nowFn()).toISOString();
         for (const position of [...ledger.positions]) {
           const quote = usdQuotes(quotes).find(item => item.symbol === position.symbol);

@@ -270,6 +270,8 @@ def get_mode_signals() -> str:
             "topSignal": saved.get("topSignal"),
             "riskGate": saved.get("riskGate"),
             "conviction": conviction_slot_info(saved),
+            "dataSource": saved.get("dataSource"),
+            "sessionPhase": saved.get("sessionPhase"),
             "generatedAt": saved.get("generatedAt")
         }, ensure_ascii=False)
     pipeline = state.get("lastPipeline") if isinstance(state.get("lastPipeline"), dict) else None
@@ -284,7 +286,9 @@ def get_mode_signals() -> str:
             "scanReason": pipeline.get("scanReason"),
             "topSignal": pipeline.get("topSignal"),
             "riskGate": pipeline.get("riskGate"),
-            "conviction": conviction_slot_info(pipeline)
+            "conviction": conviction_slot_info(pipeline),
+            "dataSource": pipeline.get("dataSource"),
+            "sessionPhase": pipeline.get("sessionPhase")
         }, ensure_ascii=False)
     return json.dumps({
         "available": False,

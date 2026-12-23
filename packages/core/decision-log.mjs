@@ -23,6 +23,8 @@ export function normalizeDecisionEntry(entry = {}) {
     quantity: Number.isFinite(entry.quantity) ? entry.quantity : 0,
     checks,
     dataAgeMs: Number.isFinite(entry.dataAgeMs) ? entry.dataAgeMs : null,
+    dataSource: ["atlas-live", "yahoo-extended", "none"].includes(entry.dataSource) ? entry.dataSource : null,
+    sessionPhase: typeof entry.sessionPhase === "string" ? entry.sessionPhase : null,
     execution: "paper",
     regime: typeof entry.regime === "string" ? entry.regime : null,
     signal: entry.signal && typeof entry.signal === "object" ? entry.signal : null,

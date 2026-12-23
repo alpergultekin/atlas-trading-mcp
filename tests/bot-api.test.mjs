@@ -76,6 +76,7 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal(policy.riskPerTradePct, 1);
     assert.equal(policy.nightlyResearchEnabled, false);
     assert.equal(policy.convictionEnabled, true);
+    assert.equal(policy.extendedHoursEnabled, true);
     assert.deepEqual(policy.convictionWeights, {
       trend: 20,
       relativeStrength: 20,
@@ -129,6 +130,27 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     });
     assert.equal(restored.status, 200);
     assert.equal((await restored.json()).convictionEnabled, true);
+    const invalidExtended = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ extendedHoursEnabled: "yes" })
+    });
+    assert.equal(invalidExtended.status, 400);
+    assert.match((await invalidExtended.json()).error, /Uzatılmış saatler/);
+    const disabledExtended = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ extendedHoursEnabled: false })
+    });
+    assert.equal(disabledExtended.status, 200);
+    assert.equal((await disabledExtended.json()).extendedHoursEnabled, false);
+    const restoredExtended = await fetch(`${url}/api/risk-policy`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ extendedHoursEnabled: true })
+    });
+    assert.equal(restoredExtended.status, 200);
+    assert.equal((await restoredExtended.json()).extendedHoursEnabled, true);
     const status = await (await fetch(`${url}/api/bot/status`)).json();
     assert.equal(status.liveLocked, true);
     assert.equal(status.execution, "paper");
@@ -157,8 +179,17 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     assert.equal(statusAfter.conviction.maxConcurrentPositions, 1);
     assert.equal(statusAfter.conviction.enabled, true);
     assert.equal(statusAfter.policy.convictionEnabled, true);
-    assert.equal(statusAfter.pipeline.screenedCount, 0);
-    assert.match(statusAfter.pipeline.scanReason, /bağlı değil|veri eski/);
+    assert.equal(statusAfter.policy.extendedHoursEnabled, true);
+    assert.ok(["atlas-live", "yahoo-extended", "none"].includes(statusAfter.dataSource));
+    assert.ok(statusAfter.sessionPhase);
+    assert.equal(typeof statusAfter.pipeline.screenedCount, "number");
+    if (statusAfter.dataSource === "none") {
+      assert.equal(statusAfter.pipeline.screenedCount, 0);
+      assert.match(statusAfter.pipeline.scanReason, /bağlı değil|veri eski|Yahoo|eski/);
+    } else {
+      assert.equal(statusAfter.dataSource, "yahoo-extended");
+      assert.ok(statusAfter.pipeline.screenedCount >= 1);
+    }
     assert.equal(typeof statusAfter.conviction.openPositions, "number");
     const killed = await fetch(`${url}/api/bot/kill-switch`, { method: "POST", headers, body: JSON.stringify({ enabled: true }) });
     assert.equal(killed.status, 200);

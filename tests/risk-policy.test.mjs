@@ -31,6 +31,7 @@ test("default risk policy matches the single v0.3.0 source of truth", () => {
   });
   assert.equal(policy.nightlyResearchEnabled, false);
   assert.equal(policy.convictionEnabled, true);
+  assert.equal(policy.extendedHoursEnabled, true);
 });
 
 test("rejects invalid risk policy values in Turkish", () => {
@@ -51,6 +52,8 @@ test("rejects invalid risk policy values in Turkish", () => {
   assert.throws(() => normalizeRiskPolicy({ convictionEnabled: "yes" }), /Conviction katmanı/);
   assert.throws(() => normalizeRiskPolicy({ convictionEnabled: 1 }), /Conviction katmanı/);
   assert.throws(() => normalizeRiskPolicy({ convictionEnabled: "false" }), /Conviction katmanı/);
+  assert.throws(() => normalizeRiskPolicy({ extendedHoursEnabled: "yes" }), /Uzatılmış saatler/);
+  assert.throws(() => normalizeRiskPolicy({ extendedHoursEnabled: 1 }), /Uzatılmış saatler/);
 });
 
 test("convictionEnabled persists and legacy policies default to on", async () => {

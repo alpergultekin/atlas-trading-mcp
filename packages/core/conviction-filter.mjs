@@ -236,7 +236,7 @@ export function evaluateCandidateConviction({
   const bars = historyLength(histories, candidate?.symbol);
   const dataOk = Boolean(dataFresh) && bars >= MIN_HISTORY_BARS && candidate?.stage !== "insufficient";
   const dataDetail = !dataFresh
-    ? "Atlas kotasyonu taze değil"
+    ? "Kotasyon taze değil"
     : bars < MIN_HISTORY_BARS || candidate?.stage === "insufficient"
       ? `Yetersiz geçmiş · ${bars} mum (en az ${MIN_HISTORY_BARS})`
       : `Veri taze · ${bars} mum yeterli`;
