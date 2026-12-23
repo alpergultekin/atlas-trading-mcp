@@ -73,13 +73,14 @@
             </div>
             <form id="risk-form">
               <div class="mode-list" id="mode-selector" role="radiogroup" aria-label="Mod Seçici">
-                <label class="mode-option priority"><input type="radio" name="mode" value="swing"> Swing</label>
-                <label class="mode-option priority"><input type="radio" name="mode" value="breakout"> Breakout</label>
-                <label class="mode-option priority"><input type="radio" name="mode" value="sector"> Endeks / ETF</label>
-                <label class="mode-option"><input type="radio" name="mode" value="day" checked> Gün İçi</label>
-                <label class="mode-option"><input type="radio" name="mode" value="momentum"> Momentum</label>
-                <label class="mode-option soon"><input type="radio" name="mode" value="trend_following" disabled> Trend <span class="soon-badge">Yakında</span></label>
+                <label class="mode-option priority"><input type="radio" name="mode" value="swing"><span class="mode-copy"><span class="mode-name">Swing</span><span class="mode-desc">Çok günlük trend ve geri çekilme</span></span></label>
+                <label class="mode-option priority"><input type="radio" name="mode" value="breakout"><span class="mode-copy"><span class="mode-name">Breakout</span><span class="mode-desc">Sıkışma sonrası zirve kırılımı</span></span></label>
+                <label class="mode-option priority"><input type="radio" name="mode" value="sector"><span class="mode-copy"><span class="mode-name">Endeks / ETF</span><span class="mode-desc">Görece güçlü piyasa ETF’si</span></span></label>
+                <label class="mode-option"><input type="radio" name="mode" value="day" checked><span class="mode-copy"><span class="mode-name">Gün İçi</span><span class="mode-desc">5 dk açılış kırılımı ve dönüş</span></span></label>
+                <label class="mode-option"><input type="radio" name="mode" value="momentum"><span class="mode-copy"><span class="mode-name">Momentum</span><span class="mode-desc">5 dk fiyat ivmesi ve hacim</span></span></label>
+                <label class="mode-option soon"><input type="radio" name="mode" value="trend_following" disabled><span class="mode-copy"><span class="mode-name">Trend</span><span class="soon-badge">Yakında</span></span></label>
               </div>
+              <p class="hint" id="mode-explanation">Gün İçi: 5 dakikalık mumlarda açılış kırılımı (ORB) ve gün içi ortalama dönüş fırsatlarını tarar.</p>
               <div class="risk-grid">
                 <label>Sermaye (USD)<input id="risk-capital" name="capital" type="number" min="1" step="1" inputmode="decimal" required></label>
                 <label>Emir üst sınırı (USD)<input id="risk-order" name="maxOrderValue" type="number" min="1" step="1" inputmode="decimal" required></label>
@@ -157,9 +158,9 @@
           </div>
           <div class="conviction-line" id="pipeline-conviction">
             <span>Conviction: <strong id="pipeline-conviction-state">Açık</strong></span>
-            <span>Skor Eşiği: <strong id="pipeline-min-score">—</strong></span>
-            <span>Geçen Filtreler: <strong id="pipeline-passed-filters">—</strong></span>
-            <span>Açık Pozisyon: <strong id="pipeline-slots">— / —</strong></span>
+            <span class="conviction-limit" id="pipeline-score-wrap">Skor Eşiği: <strong id="pipeline-min-score">—</strong></span>
+            <span class="conviction-limit" id="pipeline-filters-wrap">Geçen Filtreler: <strong id="pipeline-passed-filters">—</strong></span>
+            <span class="conviction-limit" id="pipeline-slots-wrap">Açık Pozisyon: <strong id="pipeline-slots">— / —</strong></span>
           </div>
           <p class="hint" id="pipeline-conviction-verdict">Conviction filtresi bot döngüsünden sonra görünür.</p>
           <p class="hint" id="pipeline-neden">Neden: karar gerekçesi bot döngüsünden sonra görünür.</p>
@@ -358,27 +359,29 @@
           Uzatılmış saatler (24/5)
         </label>
         <p class="hint" id="extended-hours-hint">Açıkken tarama ve paper işlemler seans öncesi, normal seans, seans sonrası ve hafta içi gece saatlerinde de çalışır. Atlas yoksa Yahoo 24/5 fiyatları kullanılır.</p>
-        <label>Minimum Skor Eşiği
+        <div class="conviction-settings" id="conviction-settings">
+        <label class="conviction-setting">Minimum Skor Eşiği
           <input id="risk-min-score" type="number" min="0" max="100" step="1" inputmode="numeric">
         </label>
-        <label>Maksimum Açık Pozisyon (1 = Tek Pozisyon)
+        <label class="conviction-setting">Maksimum Açık Pozisyon (1 = Tek Pozisyon)
           <input id="risk-max-concurrent" type="number" min="1" max="10" step="1" inputmode="numeric">
         </label>
-        <label>Conviction Stop-Loss (%)
+        <label class="conviction-setting">Conviction Stop-Loss (%)
           <input id="risk-conviction-stop" type="number" min="0.1" max="100" step="0.1" inputmode="decimal">
         </label>
-        <label>İşlem Başı Risk (%)
+        <label class="conviction-setting">İşlem Başı Risk (%)
           <input id="risk-per-trade" type="number" min="0.1" max="100" step="0.1" inputmode="decimal">
         </label>
-        <p class="hint">Ağırlıklar varsayılan 20/20/15/15/10/10/10’dur. Toplam 100 değilse skor hesabında normalize edilir. Temel ve haber verisi yoksa nötr kalır, uydurulmaz.</p>
+        <p class="hint conviction-setting">Ağırlıklar varsayılan 20/20/15/15/10/10/10’dur. Toplam 100 değilse skor hesabında normalize edilir. Temel ve haber verisi yoksa nötr kalır, uydurulmaz.</p>
         <div class="weight-grid" id="conviction-weights">
-          <label>Trend <input id="weight-trend" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
-          <label>Göreli güç <input id="weight-rs" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
-          <label>RVOL <input id="weight-rvol" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
-          <label>Konsolidasyon <input id="weight-consolidation" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
-          <label>Likidite / volatilite <input id="weight-liquidity" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
-          <label>Temel <input id="weight-fundamentals" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
-          <label>Haber / sosyal <input id="weight-news" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="conviction-setting">Trend <input id="weight-trend" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="conviction-setting">Göreli güç <input id="weight-rs" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="conviction-setting">RVOL <input id="weight-rvol" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="conviction-setting">Konsolidasyon <input id="weight-consolidation" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="conviction-setting">Likidite / volatilite <input id="weight-liquidity" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="conviction-setting">Temel <input id="weight-fundamentals" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+          <label class="conviction-setting">Haber / sosyal <input id="weight-news" type="number" min="0" max="100" step="1" inputmode="numeric"></label>
+        </div>
         </div>
         <button type="button" class="button secondary" id="save-layered-risk">Katmanlı riski kaydet</button>
         <p class="hint" id="layered-risk-message" role="status"></p>

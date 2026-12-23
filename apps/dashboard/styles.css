@@ -251,26 +251,55 @@ main { padding: 16px 24px 28px; }
 .card-head p, .drawer-section p { color: var(--muted); font-size: 15px; }
 
 .mode-list {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .mode-option {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
   min-height: 40px;
-  padding: 0 12px;
+  max-width: 100%;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel-2);
   font-size: 14px;
   font-weight: 650;
-  white-space: nowrap;
+  white-space: normal;
   cursor: pointer;
 }
+
+.mode-option input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 3px 0 0;
+  padding: 0;
+  flex: 0 0 16px;
+  accent-color: var(--blue);
+}
+
+.mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mode-name { font-size: 14px; font-weight: 700; }
+
+.mode-desc {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+#mode-explanation { margin: -4px 0 14px; font-size: 14px; }
 
 .mode-option.soon { opacity: 0.78; cursor: not-allowed; }
 
@@ -315,6 +344,16 @@ main { padding: 16px 24px 28px; }
 }
 
 .conviction-line strong { color: var(--text); font-size: 15px; }
+
+.conviction-line.is-disabled .conviction-limit,
+.conviction-settings.is-disabled,
+.conviction-setting:has(input:disabled) {
+  opacity: 0.55;
+}
+
+.conviction-settings.is-disabled input:disabled {
+  cursor: not-allowed;
+}
 
 .weight-grid {
   display: grid;
@@ -667,6 +706,7 @@ td { font-size: 15px; }
   .tabs { order: 3; width: 100%; }
   .tab { flex: 1; }
   .bot-grid, .metric-row, .risk-grid, .postmortem-metrics, .pipeline-grid, .review-grid, .backtest-metrics { grid-template-columns: 1fr; }
+  .mode-list { grid-template-columns: 1fr 1fr; }
   .kill-switch { margin-left: 0; width: 100%; }
   .status-bar { position: static; padding-top: 10px; padding-bottom: 10px; gap: 10px 14px; }
   .status-item { min-width: 0; }

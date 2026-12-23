@@ -50,5 +50,6 @@ test("fresh chart prices reach the shared Atlas quote API without refreshing sta
  const r=mergeAtlasLiveQuotes(stale,[chart],now);
  assert.equal(r.connected,true);assert.deepEqual(r.snapshot.quotes.map(q=>q.symbol),["SOXL"]);
  assert.equal(r.snapshot.quotes[0].capturedAt,chart.capturedAt);
- assert.equal(mergeAtlasLiveQuotes(stale,[chart],now+31000),stale);
+ assert.equal(mergeAtlasLiveQuotes(stale,[chart],now+31000).connected,true);
+ assert.equal(mergeAtlasLiveQuotes(stale,[chart],now+91000),stale);
 });

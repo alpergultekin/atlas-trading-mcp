@@ -44,7 +44,6 @@ connectButton.addEventListener("click", async () => {
 });
 
 stopButton.addEventListener("click", async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id) await chrome.runtime.sendMessage({ type: "atlas:stop", tabId: tab.id }).catch(() => {});
+  await chrome.runtime.sendMessage({ type: "atlas:stop" }).catch(() => {});
   renderStatus({ status: "stopped" });
 });

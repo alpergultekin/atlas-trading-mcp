@@ -17,13 +17,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getDataDirectory, getQuoteSnapshotPath, getSnapshotPath } from "../../packages/core/storage-path.mjs";
-import { evaluateSnapshotFreshness } from "../../packages/core/snapshot-status.mjs";
+import { ATLAS_QUOTE_MAX_AGE_MS, evaluateSnapshotFreshness } from "../../packages/core/snapshot-status.mjs";
 import { acquireServerLock, releaseServerLock } from "../../packages/core/server-lock.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dashboard");
 const port = Number(process.env.PORT || 4173);
 const bind = "127.0.0.1";
-const maxFreshMs = 30_000;
+const maxFreshMs = ATLAS_QUOTE_MAX_AGE_MS;
 const types = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8" };
 
 function headers(response, contentType = "application/json; charset=utf-8") {

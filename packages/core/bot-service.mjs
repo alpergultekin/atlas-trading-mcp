@@ -7,7 +7,7 @@ import { getStrategyMode, listPriorityModes, listStrategyModes, resolveActiveMod
 import { mergeBars, quotesToSampleBars } from "./modes/samples.mjs";
 import { usdQuotes } from "./modes/contract.mjs";
 import { INDEX_ETF_SYMBOLS } from "./modes/sector.mjs";
-import { isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
+import { bypassedConvictionSummary, isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
 import { MODE_SIGNALS_FILE, runSignalPipeline, signalToDecision } from "./signal-pipeline.mjs";
 import { runRiskGate } from "./risk-gate.mjs";
 import {
@@ -28,6 +28,7 @@ import { backtestUniverse, PAPER_BACKTEST_FILE, runPaperBacktest } from "./paper
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
 import { buildPostmortem } from "./postmortem-service.mjs";
+import { ATLAS_QUOTE_MAX_AGE_MS } from "./snapshot-status.mjs";
 
 const BOT_STATE_FILE = "bot-state.json";
 const MAX_SAMPLES = 80;
@@ -67,8 +68,23 @@ function loadChartBars(archive, symbols, now, { extendedHours = false } = {}) {
 
 function atlasQuotesFresh(quotes) {
   if (!quotes || quotes.connected !== true || quotes.stale === true) return false;
-  if (Number.isFinite(quotes.ageMs) && quotes.ageMs > 30_000) return false;
+  if (Number.isFinite(quotes.ageMs) && quotes.ageMs > ATLAS_QUOTE_MAX_AGE_MS) return false;
   return usdQuotes(quotes).length > 0;
+}
+
+function atlasFallbackReason(atlasQuotes, dataSource) {
+  if (dataSource === "atlas-live") return null;
+  const ageMs = Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null;
+  const ageSec = ageMs == null ? null : Math.max(0, Math.round(ageMs / 1000));
+  if (atlasQuotes?.stale === true || (ageMs != null && ageMs > ATLAS_QUOTE_MAX_AGE_MS)) {
+    return ageSec == null
+      ? "Atlas kotasyonu taze değil · Atlas sekmesi veri göndermeyi durdurmuş olabilir"
+      : `Atlas kotasyonu ${ageSec} sn önce güncellendi · Atlas sekmesi veri göndermeyi durdurmuş olabilir`;
+  }
+  if (!atlasQuotes || atlasQuotes.connected !== true) {
+    return "Atlas bağlı değil · görünür kotasyon gelmedi";
+  }
+  return "Atlas kotasyonu kullanılamadı";
 }
 
 function dataSourceLabel(source) {
@@ -102,6 +118,8 @@ export function createBotService({
   let lastPipeline = null;
   let lastDataSource = "none";
   let lastSessionPhase = "closed";
+  let lastAtlasQuotes = null;
+  let lastFallbackReason = null;
 
   const persist = async () => {
     await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy, updatedAt: new Date(nowFn()).toISOString() });
@@ -206,7 +224,7 @@ export function createBotService({
       let sessionBarsFromYahoo = {};
       if (dataFresh) {
         dataSource = "atlas-live";
-        quotes = { ...atlasQuotes, dataSource, maxAgeMs: 30_000 };
+        quotes = { ...atlasQuotes, dataSource, maxAgeMs: ATLAS_QUOTE_MAX_AGE_MS };
       } else {
         const universe = resolveScanUniverse(policy);
         const yahoo = await loadExtendedHoursMarket(universe, {
@@ -232,6 +250,8 @@ export function createBotService({
         }
       }
       lastDataSource = dataSource;
+      lastAtlasQuotes = atlasQuotes;
+      lastFallbackReason = atlasFallbackReason(atlasQuotes, dataSource);
       const dataAgeMs = Number.isFinite(quotes?.ageMs) ? quotes.ageMs : null;
       if (dataSource === "none") {
         ledger.dataGaps += 1;
@@ -245,20 +265,20 @@ export function createBotService({
           checks: [{ name: "dataFreshness", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
           neden: "Veto: veri eski veya yok · yeni giriş yok"
         };
-        const staleConviction = publicConvictionSummary({
-          enabled: isConvictionEnabled(policy),
-          passed: false,
-          passedFilters: 0,
-          minConvictionScore: policy.minConvictionScore,
-          maxConcurrentPositions: policy.maxConcurrentPositions,
-          openPositions: ledger.positions.length,
-          selectedSymbol: null,
-          checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
-          rejectedReasons: ["Veri eski veya yok · yeni giriş yok"],
-          verdict: isConvictionEnabled(policy)
-            ? "Veri eski veya yok · yeni giriş yok"
-            : "Veri eski veya yok · yeni giriş yok · Conviction katmanı kapalı"
-        }, { policy, openPositions: ledger.positions.length });
+        const staleConviction = isConvictionEnabled(policy)
+          ? publicConvictionSummary({
+            enabled: true,
+            passed: false,
+            passedFilters: 0,
+            minConvictionScore: policy.minConvictionScore,
+            maxConcurrentPositions: policy.maxConcurrentPositions,
+            openPositions: ledger.positions.length,
+            selectedSymbol: null,
+            checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas ve Yahoo kotasyonu taze değil" }],
+            rejectedReasons: ["Veri eski veya yok · yeni giriş yok"],
+            verdict: "Veri eski veya yok · yeni giriş yok"
+          }, { policy, openPositions: ledger.positions.length })
+          : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length });
         await persistPipeline({
           generatedAt: time,
           execution: "paper",
@@ -275,7 +295,9 @@ export function createBotService({
           dataSourceLabel: dataSourceLabel(dataSource),
           sessionPhase: phaseInfo.phase,
           sessionPhaseLabel: phaseInfo.phaseLabel,
-          dataFresh: false
+          dataFresh: false,
+          atlasAgeMs: Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null,
+          fallbackReason: lastFallbackReason
         });
         await log({
           time, mode: state.mode, symbol: null, action: "hold",
@@ -336,20 +358,20 @@ export function createBotService({
           checks: [{ name: "killSwitch", passed: false, detail: "Kill Switch açık" }],
           neden: "Veto: Kill Switch açık · yeni giriş yok"
         };
-        const killConviction = publicConvictionSummary({
-          enabled: isConvictionEnabled(policy),
-          passed: false,
-          passedFilters: 0,
-          minConvictionScore: policy.minConvictionScore,
-          maxConcurrentPositions: policy.maxConcurrentPositions,
-          openPositions: ledger.positions.length,
-          selectedSymbol: null,
-          checks: [],
-          rejectedReasons: ["Kill Switch açık · yeni giriş yok"],
-          verdict: isConvictionEnabled(policy)
-            ? "Kill Switch açık · yeni giriş yok"
-            : "Kill Switch açık · yeni giriş yok · Conviction katmanı kapalı"
-        }, { policy, openPositions: ledger.positions.length });
+        const killConviction = isConvictionEnabled(policy)
+          ? publicConvictionSummary({
+            enabled: true,
+            passed: false,
+            passedFilters: 0,
+            minConvictionScore: policy.minConvictionScore,
+            maxConcurrentPositions: policy.maxConcurrentPositions,
+            openPositions: ledger.positions.length,
+            selectedSymbol: null,
+            checks: [],
+            rejectedReasons: ["Kill Switch açık · yeni giriş yok"],
+            verdict: "Kill Switch açık · yeni giriş yok"
+          }, { policy, openPositions: ledger.positions.length })
+          : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length });
         await persistPipeline({
           generatedAt: time,
           execution: "paper",
@@ -409,18 +431,20 @@ export function createBotService({
           screenedCount: 0,
           scanReason,
           candidates: [],
-          conviction: publicConvictionSummary({
-            enabled: isConvictionEnabled(policy),
-            passed: false,
-            passedFilters: 0,
-            minConvictionScore: policy.minConvictionScore,
-            maxConcurrentPositions: policy.maxConcurrentPositions,
-            openPositions: ledger.positions.length,
-            selectedSymbol: null,
-            checks: [],
-            rejectedReasons: [reason],
-            verdict: isConvictionEnabled(policy) ? reason : `${reason} · Conviction katmanı kapalı`
-          }, { policy, openPositions: ledger.positions.length }),
+          conviction: isConvictionEnabled(policy)
+            ? publicConvictionSummary({
+              enabled: true,
+              passed: false,
+              passedFilters: 0,
+              minConvictionScore: policy.minConvictionScore,
+              maxConcurrentPositions: policy.maxConcurrentPositions,
+              openPositions: ledger.positions.length,
+              selectedSymbol: null,
+              checks: [],
+              rejectedReasons: [reason],
+              verdict: reason
+            }, { policy, openPositions: ledger.positions.length })
+            : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length }),
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: reason, regime: lastRegime.regime || "neutral" },
           riskGate: haltGate,
           dataSource,
@@ -534,7 +558,9 @@ export function createBotService({
         dataSourceLabel: dataSourceLabel(dataSource),
         sessionPhase: phaseInfo.phase,
         sessionPhaseLabel: phaseInfo.phaseLabel,
-        dataFresh
+        dataFresh,
+        atlasAgeMs: Number.isFinite(atlasQuotes?.ageMs) ? atlasQuotes.ageMs : null,
+        fallbackReason: lastFallbackReason
       });
 
       state.lastSnapshotAt = capturedAt;
@@ -576,11 +602,15 @@ export function createBotService({
         dataSourceLabel: lastPipeline.dataSourceLabel || dataSourceLabel(lastPipeline.dataSource || lastDataSource),
         sessionPhase: lastPipeline.sessionPhase || lastSessionPhase,
         sessionPhaseLabel: lastPipeline.sessionPhaseLabel || marketPhase(new Date(nowFn())).phaseLabel,
-        dataFresh: lastPipeline.dataFresh !== false
+        dataFresh: lastPipeline.dataFresh !== false,
+        atlasAgeMs: lastPipeline.atlasAgeMs ?? (Number.isFinite(lastAtlasQuotes?.ageMs) ? lastAtlasQuotes.ageMs : null),
+        fallbackReason: lastPipeline.fallbackReason || lastFallbackReason
       } : null,
-      conviction: lastPipeline?.conviction
-        ? publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length })
-        : publicConvictionSummary(null, { policy, openPositions: ledger.positions.length }),
+      conviction: isConvictionEnabled(policy)
+        ? (lastPipeline?.conviction
+          ? publicConvictionSummary(lastPipeline.conviction, { policy, openPositions: ledger.positions.length })
+          : publicConvictionSummary(null, { policy, openPositions: ledger.positions.length }))
+        : bypassedConvictionSummary({ policy, openPositions: ledger.positions.length }),
       killSwitch: policy.killSwitch,
       lastReason: state.lastReason,
       lastCycleAt: state.lastCycleAt,
@@ -594,6 +624,9 @@ export function createBotService({
       regime: lastRegime.regime || "neutral",
       dataSource: lastPipeline?.dataSource || lastDataSource,
       dataSourceLabel: lastPipeline?.dataSourceLabel || dataSourceLabel(lastPipeline?.dataSource || lastDataSource),
+      atlasAgeMs: Number.isFinite(lastAtlasQuotes?.ageMs) ? lastAtlasQuotes.ageMs : (lastPipeline?.atlasAgeMs ?? null),
+      atlasMaxAgeMs: ATLAS_QUOTE_MAX_AGE_MS,
+      fallbackReason: lastFallbackReason,
       sessionPhase: lastPipeline?.sessionPhase || lastSessionPhase || marketPhase(new Date(nowFn())).phase,
       sessionPhaseLabel: lastPipeline?.sessionPhaseLabel || marketPhase(new Date(nowFn())).phaseLabel,
       extendedHoursEnabled: isExtendedHoursEnabled(policy),
