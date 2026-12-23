@@ -65,6 +65,7 @@
               <select id="sleeve-add-mode">
                 <option value="day">Gün İçi</option>
                 <option value="momentum">Momentum</option>
+                <option value="aggressive_momentum">Agresif Trend & Momentum</option>
                 <option value="swing">Swing</option>
                 <option value="breakout">Breakout</option>
                 <option value="sector">Endeks / ETF</option>
@@ -103,6 +104,7 @@
                 <label class="mode-option priority"><input type="radio" name="mode" value="sector"><span class="mode-copy"><span class="mode-name">Endeks / ETF</span><span class="mode-desc">Görece güçlü piyasa ETF’si</span></span></label>
                 <label class="mode-option"><input type="radio" name="mode" value="day" checked><span class="mode-copy"><span class="mode-name">Gün İçi</span><span class="mode-desc">5 dk açılış kırılımı ve dönüş</span></span></label>
                 <label class="mode-option"><input type="radio" name="mode" value="momentum"><span class="mode-copy"><span class="mode-name">Momentum</span><span class="mode-desc">5 dk fiyat ivmesi ve hacim</span></span></label>
+                <label class="mode-option"><input type="radio" name="mode" value="aggressive_momentum"><span class="mode-copy"><span class="mode-name">Agresif Trend & Momentum</span><span class="mode-desc">5 dk sık trend ve momentum rotasyonu</span><span class="risk-pill">Yüksek risk · sık işlem</span></span></label>
                 <label class="mode-option"><input type="radio" name="mode" value="trend_following"><span class="mode-copy"><span class="mode-name">Trend takibi</span><span class="mode-desc">Çok haftalık EMA trendi ve 20 gün kırılımı</span></span></label>
               </div>
               <p class="hint" id="mode-explanation">Gün İçi: 5 dakikalık mumlarda açılış kırılımı (ORB) ve gün içi ortalama dönüş fırsatlarını tarar.</p>
@@ -388,6 +390,17 @@
         <p>Ad, mod, bütçe ve emir üst sınırı yalnızca seçili kovaya uygulanır. Küresel risk ve Conviction varsayılanları ayrı kalır.</p>
         <label>Kova adı
           <input id="sleeve-name" maxlength="40" autocomplete="off">
+        </label>
+        <label>Kova modu
+          <select id="sleeve-mode">
+            <option value="day">Gün İçi</option>
+            <option value="momentum">Momentum</option>
+            <option value="aggressive_momentum">Agresif Trend & Momentum</option>
+            <option value="swing">Swing</option>
+            <option value="breakout">Breakout</option>
+            <option value="sector">Endeks / ETF</option>
+            <option value="trend_following">Trend takibi</option>
+          </select>
         </label>
         <label>Kova sermayesi (USD)
           <input id="sleeve-capital" type="number" min="1" step="1" inputmode="decimal">

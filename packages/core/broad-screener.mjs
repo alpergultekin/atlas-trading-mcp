@@ -239,6 +239,45 @@ function scoreMomentum(metrics, symbol) {
   return { score: Math.round(clamp(score, 0, 100)), reasons, passed: (metrics.ret5 ?? 0) > 0 || (metrics.rvol ?? 0) >= 1 };
 }
 
+function scoreAggressiveMomentum(metrics, symbol) {
+  const reasons = [];
+  let score = 14;
+  if (HIGH_BETA.has(symbol)) {
+    score += 14;
+    reasons.push("Likit ABD yüksek beta / sık işlem momentum adı.");
+  }
+  if (Number.isFinite(metrics.ret5) && metrics.ret5 > 0) {
+    score += clamp(metrics.ret5 * 3.1, 0, 24);
+    reasons.push(`Kısa dönem 5 günlük fiyat hareketi güçlü (%${metrics.ret5}).`);
+  } else if (Number.isFinite(metrics.ret5)) {
+    reasons.push("Kısa dönem ivme henüz pozitif değil.");
+  }
+  if (Number.isFinite(metrics.rs5) && metrics.rs5 > 0) {
+    score += clamp(metrics.rs5 * 2.4, 0, 18);
+    reasons.push(`Kısa dönem göreli güç SPY'nin önünde (${metrics.rs5} puan).`);
+  } else if (Number.isFinite(metrics.rs5)) {
+    reasons.push("Kısa dönem göreli güç henüz SPY'nin önünde değil.");
+  }
+  if (Number.isFinite(metrics.rvol) && metrics.rvol >= 1.2) {
+    score += 12;
+    reasons.push(`Hacim artışı sık rotasyonu destekliyor (RVOL ${metrics.rvol}).`);
+  } else if (Number.isFinite(metrics.rvol) && metrics.rvol >= 1) {
+    score += 6;
+    reasons.push(`Göreli hacim ortalama üstünde (RVOL ${metrics.rvol}).`);
+  }
+  if (metrics.aligned || (Number.isFinite(metrics.sma20) && metrics.price >= metrics.sma20)) {
+    score += 8;
+    reasons.push("Fiyat kısa ortalama üzerinde; yükselen kısa trend izleniyor.");
+  }
+  score += liquidityScore(metrics) * 10;
+  if (liquidityScore(metrics) >= 0.8) reasons.push("Ortalama hacim yüksek; sık paper giriş-çıkış için likit.");
+  return {
+    score: Math.round(clamp(score, 0, 100)),
+    reasons,
+    passed: (metrics.ret5 ?? 0) > 0.4 || (metrics.rs5 ?? 0) > 0.3 || (metrics.rvol ?? 0) >= 1.15
+  };
+}
+
 function scoreTrendFollowing(metrics) {
   const reasons = [];
   let score = 16;
@@ -309,6 +348,7 @@ function scoreForMode(mode, metrics, symbol, regime) {
   if (mode === "breakout") return scoreBreakout(metrics);
   if (mode === "sector") return scoreSector(metrics, symbol, regime);
   if (mode === "momentum") return scoreMomentum(metrics, symbol);
+  if (mode === "aggressive_momentum") return scoreAggressiveMomentum(metrics, symbol);
   if (mode === "day") return scoreDay(metrics, symbol);
   if (mode === "trend_following") return scoreTrendFollowing(metrics);
   return scoreSwing(metrics);

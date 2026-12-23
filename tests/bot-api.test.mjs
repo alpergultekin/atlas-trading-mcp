@@ -154,7 +154,7 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     const status = await (await fetch(`${url}/api/bot/status`)).json();
     assert.equal(status.liveLocked, true);
     assert.equal(status.execution, "paper");
-    assert.equal(status.modes.length, 6);
+    assert.equal(status.modes.length, 7);
     assert.equal(status.activeSleeveId, "sleeve-1");
     assert.equal(Array.isArray(status.sleeves), true);
     assert.equal(status.sleeves.length >= 1, true);
@@ -185,6 +185,9 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     const trend = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "trend_following" }) });
     assert.equal(trend.status, 200);
     assert.equal((await trend.json()).mode, "trend_following");
+    const aggressive = await fetch(`${url}/api/bot/mode`, { method: "POST", headers, body: JSON.stringify({ mode: "aggressive_momentum" }) });
+    assert.equal(aggressive.status, 200);
+    assert.equal((await aggressive.json()).mode, "aggressive_momentum");
     const cycleWithoutOrigin = await fetch(`${url}/api/bot/cycle`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     assert.equal(cycleWithoutOrigin.status, 403);
     const cycle = await fetch(`${url}/api/bot/cycle`, { method: "POST", headers, body: "{}" });

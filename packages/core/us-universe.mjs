@@ -72,6 +72,9 @@ export function fallbackShortlistForMode(mode) {
   if (mode === "momentum") {
     return uniqueUsSymbols([...HIGH_BETA_SYMBOLS, "AAPL", "MSFT", "AMZN", "META", "AVGO", "NFLX"]).slice(0, 12);
   }
+  if (mode === "aggressive_momentum") {
+    return uniqueUsSymbols(["NVDA", "TSLA", "AMD", "PLTR", "COIN", "SMCI", "ARM", "MSTR", "HOOD", "APP", "META", "AVGO"]).slice(0, 12);
+  }
   if (mode === "breakout") {
     return ["NVDA", "AVGO", "AMD", "ANET", "CRWD", "PANW", "META", "AMZN", "MSFT", "AAPL", "NOW", "ADBE"];
   }

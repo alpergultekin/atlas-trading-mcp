@@ -120,8 +120,9 @@ test("mode-specific broad screens pick different US shortlists with Turkish reas
     return laggard();
   });
   const trendFollowing = screenBroadUniverse({ mode: "trend_following", histories: trendHistories });
+  const aggressive = screenBroadUniverse({ mode: "aggressive_momentum", histories });
 
-  for (const report of [swing, breakout, momentum, sector, day, trendFollowing]) {
+  for (const report of [swing, breakout, momentum, sector, day, trendFollowing, aggressive]) {
     assert.ok(report.shortlistCount >= 12 && report.shortlistCount <= 15, report.mode);
     assert.equal(report.candidates.every(item => isUsSymbol(item.symbol)), true);
     assert.equal(report.candidates.some(item => /THYAO|GARAN|\.IS/.test(item.symbol)), false);
@@ -135,6 +136,8 @@ test("mode-specific broad screens pick different US shortlists with Turkish reas
   assert.notDeepEqual(breakout.shortlist, sector.shortlist);
   assert.notDeepEqual(day.shortlist, swing.shortlist);
   assert.notDeepEqual(trendFollowing.shortlist, momentum.shortlist);
+  assert.notDeepEqual(aggressive.shortlist, swing.shortlist);
+  assert.notDeepEqual(aggressive.shortlist, trendFollowing.shortlist);
   assert.ok(trendFollowing.candidates.some(item => ["NVDA", "AVGO", "AMD", "MSFT"].includes(item.symbol)));
   assert.match(trendFollowing.candidates[0].reasons.join(" "), /EMA|SMA|trend|zirve|hacim|RVOL/i);
   assert.ok(momentum.candidates.some(item => ["PLTR", "COIN", "MSTR", "SMCI", "HOOD"].includes(item.symbol)));

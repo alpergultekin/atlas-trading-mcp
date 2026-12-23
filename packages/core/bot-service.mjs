@@ -655,8 +655,12 @@ export function createBotService({
         if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
       }
       if (decision.action === "buy") {
-        decision.metrics = { ...(pipeline.topSignal?.metrics || {}), ...(decision.metrics || {}) };
-        decision.price = Number.isFinite(decision.price) ? decision.price : pipeline.topSignal?.entryPrice;
+        const quote = usdQuotes(quotes).find(item => item.symbol === decision.symbol);
+        const sameTop = decision.symbol && decision.symbol === pipeline.topSignal?.symbol;
+        decision.metrics = { ...(sameTop ? (pipeline.topSignal?.metrics || {}) : {}), ...(decision.metrics || {}) };
+        decision.price = Number.isFinite(decision.price)
+          ? decision.price
+          : (quote?.price ?? (sameTop ? pipeline.topSignal?.entryPrice : null));
         decision.dataFresh = dataFresh;
       }
       if (decision.action === "hold") ledger = applyTrailingStop(ledger, decision);
