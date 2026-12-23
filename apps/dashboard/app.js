@@ -11,6 +11,15 @@ const MODE_LABELS = {
   sector: "Endeks / ETF"
 };
 const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "sector"]);
+const DEFAULT_CONVICTION_WEIGHTS = Object.freeze({
+  trend: 20,
+  relativeStrength: 20,
+  rvol: 15,
+  consolidation: 15,
+  liquidityVolatility: 10,
+  fundamentals: 10,
+  newsSocial: 10
+});
 const DEFAULT_POLICY = Object.freeze({
   ...DEFAULT_RISK_SETTINGS,
   maxOpenPositions: 1,
@@ -22,7 +31,10 @@ const DEFAULT_POLICY = Object.freeze({
   maxConsecutiveLosses: 3,
   blockEntriesInRiskOff: false,
   minConvictionScore: 65,
+  convictionStopLossPct: 14,
   maxConcurrentPositions: 1,
+  riskPerTradePct: 1,
+  convictionWeights: { ...DEFAULT_CONVICTION_WEIGHTS },
   mode: "day"
 });
 
@@ -100,6 +112,33 @@ function jsonPut(body) {
   return { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) };
 }
 
+function numberOr(value, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
+  return Number(value);
+}
+
+function readConvictionWeights() {
+  return {
+    trend: numberOr($("#weight-trend")?.value, state.policy.convictionWeights?.trend ?? 20),
+    relativeStrength: numberOr($("#weight-rs")?.value, state.policy.convictionWeights?.relativeStrength ?? 20),
+    rvol: numberOr($("#weight-rvol")?.value, state.policy.convictionWeights?.rvol ?? 15),
+    consolidation: numberOr($("#weight-consolidation")?.value, state.policy.convictionWeights?.consolidation ?? 15),
+    liquidityVolatility: numberOr($("#weight-liquidity")?.value, state.policy.convictionWeights?.liquidityVolatility ?? 10),
+    fundamentals: numberOr($("#weight-fundamentals")?.value, state.policy.convictionWeights?.fundamentals ?? 10),
+    newsSocial: numberOr($("#weight-news")?.value, state.policy.convictionWeights?.newsSocial ?? 10)
+  };
+}
+
+function fillConvictionWeights(weights = DEFAULT_CONVICTION_WEIGHTS) {
+  if ($("#weight-trend")) $("#weight-trend").value = weights.trend ?? 20;
+  if ($("#weight-rs")) $("#weight-rs").value = weights.relativeStrength ?? 20;
+  if ($("#weight-rvol")) $("#weight-rvol").value = weights.rvol ?? 15;
+  if ($("#weight-consolidation")) $("#weight-consolidation").value = weights.consolidation ?? 15;
+  if ($("#weight-liquidity")) $("#weight-liquidity").value = weights.liquidityVolatility ?? 10;
+  if ($("#weight-fundamentals")) $("#weight-fundamentals").value = weights.fundamentals ?? 10;
+  if ($("#weight-news")) $("#weight-news").value = weights.newsSocial ?? 10;
+}
+
 function readPolicyForm() {
   const mode = document.querySelector('input[name="mode"]:checked')?.value || "day";
   if (!ACTIVE_MODES.has(mode)) throw new Error("Bu mod henüz seçilemez.");
@@ -117,7 +156,10 @@ function readPolicyForm() {
     maxConsecutiveLosses: Number($("#risk-consecutive")?.value || state.policy.maxConsecutiveLosses || 3),
     blockEntriesInRiskOff: Boolean($("#risk-riskoff")?.checked),
     minConvictionScore: Number($("#risk-min-score")?.value || state.policy.minConvictionScore || 65),
+    convictionStopLossPct: Number($("#risk-conviction-stop")?.value || state.policy.convictionStopLossPct || 14),
     maxConcurrentPositions: Number($("#risk-max-concurrent")?.value || state.policy.maxConcurrentPositions || 1),
+    riskPerTradePct: Number($("#risk-per-trade")?.value || state.policy.riskPerTradePct || 1),
+    convictionWeights: readConvictionWeights(),
     mode
   };
   normalizeRiskSettings(policy);
@@ -127,7 +169,9 @@ function readPolicyForm() {
     ["maxDrawdownPercent", 0.1, 100],
     ["maxTradesPerDay", 1, 100],
     ["minConvictionScore", 0, 100],
-    ["maxConcurrentPositions", 1, 10]
+    ["convictionStopLossPct", 0.1, 100],
+    ["maxConcurrentPositions", 1, 10],
+    ["riskPerTradePct", 0.1, 100]
   ]) {
     if (!Number.isFinite(policy[key]) || policy[key] < min || policy[key] > max) {
       throw new Error("Limit değerleri geçerli aralıkta olmalı.");
@@ -149,6 +193,9 @@ function fillPolicyForm(policy) {
   if ($("#risk-riskoff")) $("#risk-riskoff").checked = Boolean(policy.blockEntriesInRiskOff);
   if ($("#risk-min-score")) $("#risk-min-score").value = policy.minConvictionScore ?? 65;
   if ($("#risk-max-concurrent")) $("#risk-max-concurrent").value = policy.maxConcurrentPositions ?? 1;
+  if ($("#risk-conviction-stop")) $("#risk-conviction-stop").value = policy.convictionStopLossPct ?? 14;
+  if ($("#risk-per-trade")) $("#risk-per-trade").value = policy.riskPerTradePct ?? 1;
+  fillConvictionWeights(policy.convictionWeights || DEFAULT_CONVICTION_WEIGHTS);
   const mode = ACTIVE_MODES.has(policy.mode) ? policy.mode : "day";
   const input = document.querySelector(`input[name="mode"][value="${mode}"]`);
   if (input) input.checked = true;
@@ -308,7 +355,9 @@ function renderPipeline() {
   const conviction = pipeline?.conviction || state.conviction;
   if ($("#pipeline-min-score")) {
     $("#pipeline-min-score").textContent = Number.isFinite(conviction?.minConvictionScore) ? String(conviction.minConvictionScore) : String(state.policy.minConvictionScore ?? 65);
-    $("#pipeline-passed-filters").textContent = Number.isFinite(conviction?.passedFilters) ? `${conviction.passedFilters}/5` : "—";
+    $("#pipeline-passed-filters").textContent = Number.isFinite(conviction?.passedFilters)
+      ? `${conviction.passedFilters}/${conviction.totalFilters || 7}`
+      : "—";
     const open = Number.isFinite(conviction?.openPositions) ? conviction.openPositions : (state.ledger.positions || []).length;
     const cap = Number.isFinite(conviction?.maxConcurrentPositions) ? conviction.maxConcurrentPositions : (state.policy.maxConcurrentPositions ?? 1);
     $("#pipeline-slots").textContent = `${open} / ${cap}`;
@@ -694,7 +743,10 @@ $("#save-layered-risk")?.addEventListener("click", async () => {
       maxConsecutiveLosses: Number($("#risk-consecutive").value),
       blockEntriesInRiskOff: Boolean($("#risk-riskoff").checked),
       minConvictionScore: Number($("#risk-min-score").value),
+      convictionStopLossPct: Number($("#risk-conviction-stop").value),
       maxConcurrentPositions: Number($("#risk-max-concurrent").value),
+      riskPerTradePct: Number($("#risk-per-trade").value),
+      convictionWeights: readConvictionWeights(),
       killSwitch: state.killSwitch
     };
     const message = await savePolicy(policy);

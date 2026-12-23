@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyConvictionFilter, evaluateCandidateConviction } from "../packages/core/conviction-filter.mjs";
+import { applyConvictionFilter, convictionStopPrice, evaluateCandidateConviction, weightedConvictionScore } from "../packages/core/conviction-filter.mjs";
+import { convictionWeightShares } from "../packages/core/risk-policy.mjs";
 import { runSignalPipeline } from "../packages/core/signal-pipeline.mjs";
 import { runRiskGate } from "../packages/core/risk-gate.mjs";
 import { createPaperLedger } from "../packages/core/paper-ledger.mjs";
@@ -26,6 +27,8 @@ function candidate(overrides = {}) {
     metrics: {
       trendAligned: true,
       rvol: 1.4,
+      relativeStrength: 6,
+      tightness: 0.62,
       price: 80,
       sma20: 76,
       sma50: 70,
@@ -45,15 +48,21 @@ test("conviction filter passes a complete equity candidate and records Turkish c
     mode: "swing"
   });
   assert.equal(result.passed, true);
-  assert.equal(result.checks.length, 5);
+  assert.equal(result.checks.length, 7);
   assert.deepEqual(result.checks.map(item => item.label), [
     "Veri ve geçmiş yeterliliği",
     "Skor eşiği",
     "Trend & yapı uyumu",
     "Hacim / RVOL onayı",
-    "Piyasa rejimi uyumu"
+    "Piyasa rejimi uyumu",
+    "Temel veri",
+    "Haber / sosyal"
   ]);
   assert.ok(result.checks.every(item => item.passed));
+  assert.ok(result.score >= 65);
+  assert.match(result.warnings.join(" "), /Temel veri|nötr/);
+  assert.equal(result.availability.fundamentals, "unavailable");
+  assert.equal(result.availability.newsSocial, "unavailable");
 });
 
 test("conviction filter rejects stale data, low score, and weak history", () => {
@@ -64,7 +73,19 @@ test("conviction filter rejects stale data, low score, and weak history", () => 
     policy: DEFAULT_RISK_POLICY
   });
   const low = evaluateCandidateConviction({
-    candidate: candidate({ score: 40 }),
+    candidate: candidate({
+      score: 40,
+      metrics: {
+        trendAligned: false,
+        rvol: 0.4,
+        relativeStrength: -10,
+        tightness: 1.4,
+        price: 60,
+        sma20: 70,
+        sma50: 75,
+        breakoutDistancePct: 12
+      }
+    }),
     histories: { NVDA: bars() },
     dataFresh: true,
     policy: DEFAULT_RISK_POLICY
@@ -78,7 +99,7 @@ test("conviction filter rejects stale data, low score, and weak history", () => 
   assert.equal(stale.passed, false);
   assert.match(stale.rejectedReasons.join(" "), /taze değil/);
   assert.equal(low.passed, false);
-  assert.match(low.rejectedReasons.join(" "), /Skor eşiği altında \(40 < 65\)/);
+  assert.match(low.rejectedReasons.join(" "), /Skor eşiği altında/);
   assert.equal(short.passed, false);
   assert.match(short.rejectedReasons.join(" "), /Yetersiz geçmiş/);
 });
@@ -117,9 +138,13 @@ test("conviction ranks passing names and keeps a single slot by default", () => 
   const histories = { NVDA: bars(), AAPL: bars(), AMD: bars() };
   const result = applyConvictionFilter({
     candidates: [
-      candidate({ symbol: "AAPL", score: 70 }),
-      candidate({ symbol: "NVDA", score: 88 }),
-      candidate({ symbol: "AMD", score: 40 })
+      candidate({ symbol: "AAPL", score: 70, metrics: { ...candidate().metrics, relativeStrength: 2, rvol: 1.1 } }),
+      candidate({ symbol: "NVDA", score: 88, metrics: { ...candidate().metrics, relativeStrength: 9, rvol: 1.8, tightness: 0.5 } }),
+      candidate({
+        symbol: "AMD",
+        score: 40,
+        metrics: { trendAligned: false, rvol: 0.4, relativeStrength: -10, tightness: 1.4, price: 60, sma20: 70, sma50: 75, breakoutDistancePct: 12 }
+      })
     ],
     histories,
     dataFresh: true,
@@ -197,6 +222,55 @@ test("risk gate vetoes low conviction buys and full slots but still allows sells
   assert.equal(sell.decision, "allow");
 });
 
+test("weighted conviction score normalizes custom weights and keeps missing fundamentals neutral", () => {
+  const shares = convictionWeightShares({
+    trend: 40,
+    relativeStrength: 20,
+    rvol: 10,
+    consolidation: 10,
+    liquidityVolatility: 10,
+    fundamentals: 5,
+    newsSocial: 5
+  });
+  assert.equal(Math.round(Object.values(shares).reduce((sum, value) => sum + value, 0) * 1000) / 1000, 1);
+  const score = weightedConvictionScore({
+    trend: 100,
+    relativeStrength: 100,
+    rvol: 100,
+    consolidation: 100,
+    liquidityVolatility: 100,
+    fundamentals: 50,
+    newsSocial: 50
+  }, {
+    trend: 40,
+    relativeStrength: 20,
+    rvol: 10,
+    consolidation: 10,
+    liquidityVolatility: 10,
+    fundamentals: 5,
+    newsSocial: 5
+  });
+  assert.ok(score > 80);
+
+  const live = evaluateCandidateConviction({
+    candidate: candidate({ fundamentals: { score: 82 }, newsSocial: { score: 74 } }),
+    histories: { NVDA: bars() },
+    dataFresh: true,
+    policy: DEFAULT_RISK_POLICY
+  });
+  assert.equal(live.availability.fundamentals, "live");
+  assert.equal(live.availability.newsSocial, "live");
+  assert.equal(live.components.fundamentals, 82);
+});
+
+test("conviction stop uses the tighter of ATR and the -14% cap", () => {
+  const wideAtr = convictionStopPrice({ price: 100, atr: 12, policy: DEFAULT_RISK_POLICY });
+  const tightAtr = convictionStopPrice({ price: 100, atrStop: 93, policy: DEFAULT_RISK_POLICY });
+  assert.equal(wideAtr, 86);
+  assert.equal(tightAtr, 93);
+  assert.equal(convictionStopPrice({ price: 50, policy: { convictionStopLossPct: 14 } }), 43);
+});
+
 test("legacy risk policy without conviction fields keeps defaults", () => {
   const policy = normalizeRiskPolicy({
     capital: 100,
@@ -206,7 +280,10 @@ test("legacy risk policy without conviction fields keeps defaults", () => {
     maxOpenPositions: 1
   });
   assert.equal(policy.minConvictionScore, 65);
+  assert.equal(policy.convictionStopLossPct, 14);
   assert.equal(policy.maxConcurrentPositions, 1);
+  assert.equal(policy.riskPerTradePct, 1);
+  assert.equal(policy.convictionWeights.trend, 20);
   assert.throws(() => normalizeRiskPolicy({ minConvictionScore: 140 }), /skor eşiği/);
   assert.throws(() => normalizeRiskPolicy({ maxConcurrentPositions: 0 }), /Maksimum açık pozisyon|açık pozisyon/);
 });

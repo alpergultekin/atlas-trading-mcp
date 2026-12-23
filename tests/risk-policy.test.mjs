@@ -17,7 +17,18 @@ test("default risk policy matches the single v0.3.0 source of truth", () => {
   assert.equal(policy.maxConsecutiveLosses, 3);
   assert.equal(policy.blockEntriesInRiskOff, false);
   assert.equal(policy.minConvictionScore, 65);
+  assert.equal(policy.convictionStopLossPct, 14);
   assert.equal(policy.maxConcurrentPositions, 1);
+  assert.equal(policy.riskPerTradePct, 1);
+  assert.deepEqual(policy.convictionWeights, {
+    trend: 20,
+    relativeStrength: 20,
+    rvol: 15,
+    consolidation: 15,
+    liquidityVolatility: 10,
+    fundamentals: 10,
+    newsSocial: 10
+  });
 });
 
 test("rejects invalid risk policy values in Turkish", () => {
@@ -32,6 +43,9 @@ test("rejects invalid risk policy values in Turkish", () => {
   assert.throws(() => normalizeRiskPolicy({ blockEntriesInRiskOff: "yes" }), /Risk-off/);
   assert.throws(() => normalizeRiskPolicy({ minConvictionScore: -1 }), /skor eşiği/);
   assert.throws(() => normalizeRiskPolicy({ maxConcurrentPositions: 11 }), /Maksimum açık pozisyon|açık pozisyon/);
+  assert.throws(() => normalizeRiskPolicy({ convictionStopLossPct: 0 }), /stop-loss|Conviction/);
+  assert.throws(() => normalizeRiskPolicy({ riskPerTradePct: 0 }), /risk/);
+  assert.throws(() => normalizeRiskPolicy({ convictionWeights: { trend: -1 } }), /ağırlık/);
 });
 
 test("risk policy persists as the server-side source of truth", async () => {

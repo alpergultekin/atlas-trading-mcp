@@ -339,6 +339,7 @@ export function createBotService({
         const decision = raw.action ? { ...raw } : signalToDecision(pipeline.topSignal);
         if (decision.action === "buy" && isEquityConvictionMode(state.mode) && Number.isFinite(pipeline.topSignal?.score)) {
           decision.score = pipeline.topSignal.score;
+          if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
         }
         const verdict = runRiskGate({ decision, ledger, policy, quotes, clock, regime: pipeline.regime });
         lastGate = verdict;
