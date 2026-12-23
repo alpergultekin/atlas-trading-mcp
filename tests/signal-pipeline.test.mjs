@@ -85,6 +85,18 @@ test("signal pipeline emits a breakout and sector signal", () => {
   assert.match(sector.topSignal.rationale, /Endeks \/ ETF/);
 });
 
+test("signal pipeline explains a zero-candidate scan", () => {
+  const pipeline = runSignalPipeline({
+    mode: "swing",
+    quotes: { connected: true, stale: false, snapshot: { quotes: [] } },
+    dailyBars: {},
+    policy: DEFAULT_RISK_POLICY,
+    dataFresh: true
+  });
+  assert.equal(pipeline.screenedCount, 0);
+  assert.match(pipeline.scanReason, /Görünür USD hisse yok/);
+});
+
 test("risk gate allows a clean paper buy and vetoes kill switch or stale feed", () => {
   const ledger = createPaperLedger(DEFAULT_RISK_POLICY);
   const clock = { now: Date.parse("2026-12-21T15:00:00.000Z"), date: "2026-12-21", minute: 600 };

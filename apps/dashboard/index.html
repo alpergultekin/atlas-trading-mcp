@@ -52,6 +52,19 @@
       <section class="view" id="view-bot" aria-labelledby="tab-bot">
         <p class="state-banner" id="bot-state" role="status">Atlas bağlantısı kapalı. Atlas sekmesinde eklentiyi açıp bağlantıyı başlat.</p>
 
+        <aside class="start-guide" id="start-guide" aria-labelledby="start-guide-title">
+          <div class="start-guide-head">
+            <strong id="start-guide-title">Buradan başla</strong>
+            <button type="button" class="button secondary" id="start-guide-dismiss">Kapat</button>
+          </div>
+          <ol class="start-guide-steps">
+            <li>Modu seç: Swing, Breakout, Endeks/ETF veya diğer aktif mod.</li>
+            <li>Riski ayarla: sağ üst Ayarlar çekmecesinden limitleri ve Conviction tercihini kaydet.</li>
+            <li>Taramayı çalıştır: tek seferlik döngü veya Botu başlat. Midas Atlas eklentisi bağlı olmalı.</li>
+            <li>Karar Akışı'nı oku: tarama, sinyal, risk kapısı ve Türkçe neden özeti.</li>
+          </ol>
+        </aside>
+
         <div class="bot-grid">
           <article class="card" id="risk-card">
             <div class="card-head">
@@ -122,20 +135,24 @@
             <div>
               <span class="status-label">Tarama</span>
               <strong id="pipeline-screened">Henüz tarama yok</strong>
+              <p class="hint" id="pipeline-scan-hint">Görünür USD hisseler puanlanır. 0 ise nedeni burada yazar.</p>
               <p class="hint" id="pipeline-candidates">Aday listesi bot döngüsünden sonra görünür.</p>
             </div>
             <div>
               <span class="status-label">Sinyal</span>
               <strong id="pipeline-signal">Bekle</strong>
+              <p class="hint" id="pipeline-signal-hint">Seçilen modun Al, Sat veya Bekle kararı.</p>
               <p class="hint" id="pipeline-rationale">Seçilen paper sinyal burada görünür.</p>
             </div>
             <div>
               <span class="status-label">Risk Kapısı</span>
               <strong id="pipeline-gate">Bekleniyor</strong>
+              <p class="hint" id="pipeline-gate-hint">Limitler ve korumalar izni veya vetoyu belirler.</p>
               <p class="hint" id="pipeline-gate-reason">İzin veya veto gerekçesi Türkçe yazılır.</p>
             </div>
           </div>
           <div class="conviction-line" id="pipeline-conviction">
+            <span>Conviction: <strong id="pipeline-conviction-state">Açık</strong></span>
             <span>Skor Eşiği: <strong id="pipeline-min-score">—</strong></span>
             <span>Geçen Filtreler: <strong id="pipeline-passed-filters">—</strong></span>
             <span>Açık Pozisyon: <strong id="pipeline-slots">— / —</strong></span>
@@ -309,6 +326,11 @@
           <input id="risk-nightly" type="checkbox">
           Sabah özetini aç
         </label>
+        <label class="toggle-row">
+          <input id="risk-conviction-enabled" type="checkbox" checked>
+          Conviction katmanı
+        </label>
+        <p class="hint" id="conviction-toggle-hint">Açıkken Swing, Breakout ve Endeks/ETF yeni alışları skor ve filtrelerden geçer; kapalıyken modlar kendi orijinal kurallarıyla bağımsız çalışır.</p>
         <label>Minimum Skor Eşiği
           <input id="risk-min-score" type="number" min="0" max="100" step="1" inputmode="numeric">
         </label>

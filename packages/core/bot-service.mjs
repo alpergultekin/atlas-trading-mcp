@@ -22,7 +22,7 @@ import {
 } from "./paper-ledger.mjs";
 import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-qualification.mjs";
 import { marketClock, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
-import { DEFAULT_RISK_POLICY, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
+import { DEFAULT_RISK_POLICY, isConvictionEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy } from "./risk-policy.mjs";
 import { loadDailyBars } from "./market-history.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
@@ -182,6 +182,7 @@ export function createBotService({
           neden: "Veto: veri eski veya yok · yeni giriş yok"
         };
         const staleConviction = publicConvictionSummary({
+          enabled: isConvictionEnabled(policy),
           passed: false,
           passedFilters: 0,
           minConvictionScore: policy.minConvictionScore,
@@ -190,7 +191,9 @@ export function createBotService({
           selectedSymbol: null,
           checks: [{ id: "data", label: "Veri ve geçmiş yeterliliği", passed: false, detail: "Atlas kotasyonu taze değil" }],
           rejectedReasons: ["Veri eski veya yok · yeni giriş yok"],
-          verdict: "Veri eski veya yok · yeni giriş yok"
+          verdict: isConvictionEnabled(policy)
+            ? "Veri eski veya yok · yeni giriş yok"
+            : "Veri eski veya yok · yeni giriş yok · Conviction katmanı kapalı"
         }, { policy, openPositions: ledger.positions.length });
         await persistPipeline({
           generatedAt: time,
@@ -199,6 +202,7 @@ export function createBotService({
           mode: state.mode,
           regime: lastRegime.regime || "neutral",
           screenedCount: 0,
+          scanReason: "Midas Atlas eklentisi bağlı değil veya veri eski · tarama yapılmadı",
           candidates: [],
           conviction: staleConviction,
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Veri eski veya yok · yeni giriş yok", regime: lastRegime.regime || "neutral" },
@@ -256,6 +260,7 @@ export function createBotService({
           neden: "Veto: Kill Switch açık · yeni giriş yok"
         };
         const killConviction = publicConvictionSummary({
+          enabled: isConvictionEnabled(policy),
           passed: false,
           passedFilters: 0,
           minConvictionScore: policy.minConvictionScore,
@@ -264,7 +269,9 @@ export function createBotService({
           selectedSymbol: null,
           checks: [],
           rejectedReasons: ["Kill Switch açık · yeni giriş yok"],
-          verdict: "Kill Switch açık · yeni giriş yok"
+          verdict: isConvictionEnabled(policy)
+            ? "Kill Switch açık · yeni giriş yok"
+            : "Kill Switch açık · yeni giriş yok · Conviction katmanı kapalı"
         }, { policy, openPositions: ledger.positions.length });
         await persistPipeline({
           generatedAt: time,
@@ -273,6 +280,7 @@ export function createBotService({
           mode: state.mode,
           regime: lastRegime.regime || "neutral",
           screenedCount: 0,
+          scanReason: "Kill Switch açık · tarama yapılmadı",
           candidates: [],
           conviction: killConviction,
           topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: "Kill Switch açık · yeni giriş yok", regime: lastRegime.regime || "neutral" },
@@ -295,7 +303,44 @@ export function createBotService({
       const dailyLossLimit = policy.capital * policy.maxDailyLossPercent / 100;
       if (ledger.dailyRealizedLoss >= dailyLossLimit || ledgerDrawdownPercent(ledger) >= policy.maxDrawdownPercent) {
         const reason = ledger.dailyRealizedLoss >= dailyLossLimit ? "Günlük zarar limiti · yeni giriş yok" : "Azami düşüş limiti · yeni giriş yok";
+        const scanReason = ledger.dailyRealizedLoss >= dailyLossLimit
+          ? "Günlük zarar limiti · tarama yapılmadı"
+          : "Azami düşüş limiti · tarama yapılmadı";
         state.lastReason = reason;
+        const haltGate = {
+          allowed: false,
+          decision: "veto",
+          vetoReasons: [reason],
+          checks: [
+            { name: "dailyLoss", passed: ledger.dailyRealizedLoss < dailyLossLimit, detail: reason },
+            { name: "maxDrawdown", passed: ledgerDrawdownPercent(ledger) < policy.maxDrawdownPercent, detail: reason }
+          ],
+          neden: `Veto: ${reason}`
+        };
+        await persistPipeline({
+          generatedAt: time,
+          execution: "paper",
+          liveExecution: "locked",
+          mode: state.mode,
+          regime: lastRegime.regime || "neutral",
+          screenedCount: 0,
+          scanReason,
+          candidates: [],
+          conviction: publicConvictionSummary({
+            enabled: isConvictionEnabled(policy),
+            passed: false,
+            passedFilters: 0,
+            minConvictionScore: policy.minConvictionScore,
+            maxConcurrentPositions: policy.maxConcurrentPositions,
+            openPositions: ledger.positions.length,
+            selectedSymbol: null,
+            checks: [],
+            rejectedReasons: [reason],
+            verdict: isConvictionEnabled(policy) ? reason : `${reason} · Conviction katmanı kapalı`
+          }, { policy, openPositions: ledger.positions.length }),
+          topSignal: { symbol: null, mode: state.mode, side: "hold", score: 0, rationale: reason, regime: lastRegime.regime || "neutral" },
+          riskGate: haltGate
+        });
         await log({
           time, mode: state.mode, symbol: null, action: "hold", reason,
           price: null, quantity: 0,
@@ -303,7 +348,8 @@ export function createBotService({
             { name: "dailyLoss", passed: ledger.dailyRealizedLoss < dailyLossLimit },
             { name: "maxDrawdown", passed: ledgerDrawdownPercent(ledger) < policy.maxDrawdownPercent }
           ],
-          dataAgeMs
+          dataAgeMs,
+          riskGate: haltGate
         });
         state.lastCycleAt = time;
         await persist();
@@ -339,7 +385,7 @@ export function createBotService({
 
       for (const raw of decisions) {
         const decision = raw.action ? { ...raw } : signalToDecision(pipeline.topSignal);
-        if (decision.action === "buy" && isEquityConvictionMode(state.mode) && Number.isFinite(pipeline.topSignal?.score)) {
+        if (isConvictionEnabled(policy) && decision.action === "buy" && isEquityConvictionMode(state.mode) && Number.isFinite(pipeline.topSignal?.score)) {
           decision.score = pipeline.topSignal.score;
           if (Number.isFinite(pipeline.topSignal.stopLoss)) decision.stop = pipeline.topSignal.stopLoss;
         }
@@ -421,6 +467,7 @@ export function createBotService({
       priorityModes: listPriorityModes(),
       pipeline: lastPipeline ? {
         screenedCount: lastPipeline.screenedCount || 0,
+        scanReason: lastPipeline.scanReason || null,
         topSignal: lastPipeline.topSignal || null,
         riskGate: lastPipeline.riskGate || null,
         regime: lastPipeline.regime || lastRegime.regime || "neutral",

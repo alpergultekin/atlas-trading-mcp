@@ -152,13 +152,18 @@ def conviction_slot_info(source: dict | None) -> dict:
     min_score = conviction.get("minConvictionScore", policy.get("minConvictionScore", 65))
     max_slots = conviction.get("maxConcurrentPositions", policy.get("maxConcurrentPositions", 1))
     open_positions = conviction.get("openPositions", len(positions))
+    enabled = conviction.get("enabled")
+    if enabled is None:
+        enabled = policy.get("convictionEnabled", True) is not False
     return {
+        "enabled": bool(enabled),
         "minConvictionScore": min_score,
         "maxConcurrentPositions": max_slots,
         "openPositions": open_positions,
         "selectedSymbol": conviction.get("selectedSymbol"),
         "passedFilters": conviction.get("passedFilters"),
-        "checks": conviction.get("checks") or []
+        "checks": conviction.get("checks") or [],
+        "verdict": conviction.get("verdict")
     }
 
 
@@ -260,6 +265,7 @@ def get_mode_signals() -> str:
             "mode": saved.get("mode") or state.get("mode"),
             "regime": saved.get("regime"),
             "screenedCount": saved.get("screenedCount"),
+            "scanReason": saved.get("scanReason"),
             "candidates": (saved.get("candidates") or [])[:8],
             "topSignal": saved.get("topSignal"),
             "riskGate": saved.get("riskGate"),
@@ -275,6 +281,7 @@ def get_mode_signals() -> str:
             "mode": pipeline.get("mode") or state.get("mode"),
             "regime": pipeline.get("regime"),
             "screenedCount": pipeline.get("screenedCount"),
+            "scanReason": pipeline.get("scanReason"),
             "topSignal": pipeline.get("topSignal"),
             "riskGate": pipeline.get("riskGate"),
             "conviction": conviction_slot_info(pipeline)

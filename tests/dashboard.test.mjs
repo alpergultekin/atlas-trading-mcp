@@ -80,6 +80,21 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /Sabah Özeti/);
   assert.match(html, /id="morning-brief-card"/);
   assert.match(html, /id="risk-nightly"/);
+  assert.match(html, /id="risk-conviction-enabled"/);
+  assert.match(html, /Conviction katmanı/);
+  assert.match(html, /id="pipeline-conviction-state"/);
+  assert.match(html, /id="start-guide"/);
+  assert.match(html, /Buradan başla/);
+  assert.match(html, /Modu seç/);
+  assert.match(html, /Riski ayarla/);
+  assert.match(html, /Taramayı çalıştır/);
+  assert.match(html, /Karar Akışı'nı oku/);
+  assert.match(html, /id="start-guide-dismiss"/);
+  assert.match(html, /id="conviction-toggle-hint"/);
+  assert.match(html, /kendi orijinal kurallarıyla bağımsız çalışır/);
+  assert.match(html, /id="pipeline-scan-hint"/);
+  assert.match(html, /id="pipeline-signal-hint"/);
+  assert.match(html, /id="pipeline-gate-hint"/);
 });
 
 test("dashboard removes dead controls and keeps readable empty states", async () => {
@@ -134,6 +149,11 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   }
   assert.equal(app.includes("atlas-risk-settings"), false);
   assert.match(app, /Kill Switch/);
+  assert.match(app, /convictionEnabled/);
+  assert.match(app, /Conviction katmanı kapalı/);
+  assert.match(app, /scanEmptyReason|scanReason/);
+  assert.match(app, /0 aday tarandı|screenedCount === 0/);
+  assert.match(app, /atlas-start-guide-dismissed/);
   assert.match(app, /status !== 404/);
   const performance = await readDashboard("daily-swing-ui.js");
   assert.equal(performance.includes("/api/research/candidates"), true);

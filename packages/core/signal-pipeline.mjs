@@ -1,6 +1,7 @@
-import { applyConvictionFilter, convictionStopPrice, isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
+import { applyConvictionFilter, bypassedConvictionSummary, convictionStopPrice, isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
 import { usdQuotes, visibleSymbols } from "./modes/contract.mjs";
 import { resolveActiveMode } from "./modes/index.mjs";
+import { isConvictionEnabled } from "./risk-policy.mjs";
 import { screenCandidates } from "./stock-screener.mjs";
 
 export const MODE_SIGNALS_FILE = "mode-signals.json";
@@ -88,15 +89,18 @@ export function runSignalPipeline({
     dataFresh
   });
   const activeRegime = screened.regime || regime || "neutral";
-  const conviction = applyConvictionFilter({
-    candidates: screened.candidates,
-    histories,
-    dataFresh,
-    regime: activeRegime,
-    policy,
-    positions,
-    mode: mode.id
-  });
+  const convictionOn = isConvictionEnabled(policy);
+  const conviction = convictionOn
+    ? applyConvictionFilter({
+      candidates: screened.candidates,
+      histories,
+      dataFresh,
+      regime: activeRegime,
+      policy,
+      positions,
+      mode: mode.id
+    })
+    : bypassedConvictionSummary({ policy, openPositions: Array.isArray(positions) ? positions.length : 0 });
   const rawDecisions = mode.decide({
     bars: sessionBars,
     dailyBars,
@@ -108,36 +112,38 @@ export function runSignalPipeline({
     regime: activeRegime
   }) || [];
   const quotesBySymbolForStops = quoteMap(quotes);
-  const gatedDecisions = rawDecisions.map(decision => {
-    if (!isEquityConvictionMode(mode.id) || decision?.action !== "buy") return decision;
-    const selected = conviction.selectedSymbols || [];
-    if (selected.includes(decision.symbol)) {
-      const evaluated = (conviction.evaluated || []).find(item => item.symbol === decision.symbol);
-      const screenedCandidate = screened.candidates.find(item => item.symbol === decision.symbol);
-      const quote = quotesBySymbolForStops.get(decision.symbol);
-      const price = Number.isFinite(decision.price)
-        ? decision.price
-        : (quote?.price ?? screenedCandidate?.metrics?.price ?? null);
-      const stop = convictionStopPrice({
-        price,
-        policy,
-        atrStop: decision.stop
-      });
+  const gatedDecisions = convictionOn
+    ? rawDecisions.map(decision => {
+      if (!isEquityConvictionMode(mode.id) || decision?.action !== "buy") return decision;
+      const selected = conviction.selectedSymbols || [];
+      if (selected.includes(decision.symbol)) {
+        const evaluated = (conviction.evaluated || []).find(item => item.symbol === decision.symbol);
+        const screenedCandidate = screened.candidates.find(item => item.symbol === decision.symbol);
+        const quote = quotesBySymbolForStops.get(decision.symbol);
+        const price = Number.isFinite(decision.price)
+          ? decision.price
+          : (quote?.price ?? screenedCandidate?.metrics?.price ?? null);
+        const stop = convictionStopPrice({
+          price,
+          policy,
+          atrStop: decision.stop
+        });
+        return {
+          ...decision,
+          price: Number.isFinite(price) ? price : decision.price,
+          stop: Number.isFinite(stop) ? stop : decision.stop,
+          score: evaluated?.score
+        };
+      }
       return {
-        ...decision,
-        price: Number.isFinite(price) ? price : decision.price,
-        stop: Number.isFinite(stop) ? stop : decision.stop,
-        score: evaluated?.score
+        action: "hold",
+        symbol: decision.symbol || conviction.selectedSymbol || null,
+        stop: null,
+        target: null,
+        reason: conviction.rejectedReasons[0] || conviction.verdict || "Conviction filtresi yeni girişi durdurdu"
       };
-    }
-    return {
-      action: "hold",
-      symbol: decision.symbol || conviction.selectedSymbol || null,
-      stop: null,
-      target: null,
-      reason: conviction.rejectedReasons[0] || conviction.verdict || "Conviction filtresi yeni girişi durdurdu"
-    };
-  });
+    })
+    : rawDecisions;
   const decisions = gatedDecisions.length ? gatedDecisions : rawDecisions;
   const primary = decisions[0] || { action: "hold", symbol: null, reason: "Mod karar üretmedi" };
   const quotesBySymbol = quoteMap(quotes);
@@ -148,14 +154,15 @@ export function runSignalPipeline({
   const quote = primary.symbol ? quotesBySymbol.get(primary.symbol) : null;
   const entryPrice = Number.isFinite(primary.price) ? primary.price : (quote?.price ?? candidate?.metrics?.price ?? null);
   const evaluatedPrimary = (conviction.evaluated || []).find(item => item.symbol === primary.symbol) || null;
+  const independentScore = candidate?.score ?? (primary.action === "buy" ? 60 : 0);
   const convictionScore = Number.isFinite(primary.score)
     ? primary.score
-    : (Number.isFinite(evaluatedPrimary?.score) ? evaluatedPrimary.score : (candidate?.score ?? (primary.action === "buy" ? 60 : 0)));
+    : (Number.isFinite(evaluatedPrimary?.score) ? evaluatedPrimary.score : independentScore);
   const topSignal = normalizeSignal({
     symbol: primary.symbol,
     mode: mode.id,
     side: primary.action,
-    score: isEquityConvictionMode(mode.id) ? convictionScore : (candidate?.score ?? (primary.action === "buy" ? 60 : 0)),
+    score: convictionOn && isEquityConvictionMode(mode.id) ? convictionScore : independentScore,
     entryPrice,
     stopLoss: primary.stop,
     takeProfit: primary.target,
@@ -165,8 +172,9 @@ export function runSignalPipeline({
       ...(candidate?.metrics || {}),
       stage: candidate?.stage || null,
       screenedCount: screened.candidates.length,
-      convictionPassed: conviction.passed,
-      convictionScore: evaluatedPrimary?.score ?? conviction.selectedScore ?? null,
+      convictionEnabled: convictionOn,
+      convictionPassed: convictionOn ? conviction.passed : true,
+      convictionScore: convictionOn ? (evaluatedPrimary?.score ?? conviction.selectedScore ?? null) : null,
       convictionWarnings: conviction.warnings || []
     }
   });
@@ -180,13 +188,18 @@ export function runSignalPipeline({
     regime: activeRegime,
     regimeDetail: screened.regimeDetail,
     screenedCount: screened.candidates.length,
+    scanReason: screened.candidates.length
+      ? null
+      : "Görünür USD hisse yok · tarama yapılmadı",
     candidates: screened.candidates.slice(0, 8).map(item => ({
       symbol: item.symbol,
       score: item.score,
       stage: item.stage,
       reasons: item.reasons
     })),
-    conviction: publicConvictionSummary(conviction, { policy, openPositions: Array.isArray(positions) ? positions.length : 0 }),
+    conviction: convictionOn
+      ? publicConvictionSummary({ ...conviction, enabled: true }, { policy, openPositions: Array.isArray(positions) ? positions.length : 0 })
+      : bypassedConvictionSummary({ policy, openPositions: Array.isArray(positions) ? positions.length : 0 }),
     signals: [topSignal],
     topSignal,
     decisions

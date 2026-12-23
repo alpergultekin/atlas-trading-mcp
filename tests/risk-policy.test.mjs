@@ -30,6 +30,7 @@ test("default risk policy matches the single v0.3.0 source of truth", () => {
     newsSocial: 10
   });
   assert.equal(policy.nightlyResearchEnabled, false);
+  assert.equal(policy.convictionEnabled, true);
 });
 
 test("rejects invalid risk policy values in Turkish", () => {
@@ -47,6 +48,36 @@ test("rejects invalid risk policy values in Turkish", () => {
   assert.throws(() => normalizeRiskPolicy({ convictionStopLossPct: 0 }), /stop-loss|Conviction/);
   assert.throws(() => normalizeRiskPolicy({ riskPerTradePct: 0 }), /risk/);
   assert.throws(() => normalizeRiskPolicy({ convictionWeights: { trend: -1 } }), /ağırlık/);
+  assert.throws(() => normalizeRiskPolicy({ convictionEnabled: "yes" }), /Conviction katmanı/);
+  assert.throws(() => normalizeRiskPolicy({ convictionEnabled: 1 }), /Conviction katmanı/);
+  assert.throws(() => normalizeRiskPolicy({ convictionEnabled: "false" }), /Conviction katmanı/);
+});
+
+test("convictionEnabled persists and legacy policies default to on", async () => {
+  const legacy = normalizeRiskPolicy({
+    capital: 100,
+    maxOrderValue: 100,
+    maxDailyLossPercent: 3,
+    stopLossPercent: 3,
+    maxOpenPositions: 1
+  });
+  assert.equal(legacy.convictionEnabled, true);
+  assert.equal(normalizeRiskPolicy({ convictionEnabled: false }).convictionEnabled, false);
+  assert.equal(normalizeRiskPolicy({ convictionEnabled: false }, { partial: true, current: DEFAULT_RISK_POLICY }).convictionEnabled, false);
+  assert.equal(normalizeRiskPolicy({}, { partial: true, current: { ...DEFAULT_RISK_POLICY, convictionEnabled: false } }).convictionEnabled, false);
+
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-risk-conviction-"));
+  const reader = async (name, fallback) => {
+    try { return JSON.parse(await fs.readFile(path.join(directory, name), "utf8")); } catch { return fallback; }
+  };
+  const writer = async (name, value) => {
+    await fs.writeFile(path.join(directory, name), JSON.stringify(value));
+  };
+  const saved = await saveRiskPolicy({ ...DEFAULT_RISK_POLICY, convictionEnabled: false }, writer);
+  assert.equal(saved.convictionEnabled, false);
+  const loaded = await loadRiskPolicy(reader);
+  assert.equal(loaded.convictionEnabled, false);
+  await fs.rm(directory, { recursive: true, force: true });
 });
 
 test("risk policy persists as the server-side source of truth", async () => {
