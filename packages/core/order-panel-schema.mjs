@@ -1,5 +1,4 @@
 import { readResearchFile, writeResearchFile } from "./research-schedule.mjs";
-import { SYMBOL_PATTERN } from "./risk-policy.mjs";
 
 export const ORDER_PANEL_SCHEMA_FILE = "order-panel-schema.json";
 export const ORDER_PANEL_PROBE_SCHEMA = "atlas.order-panel-probe.v1";
@@ -70,7 +69,17 @@ function blobOf(candidate) {
   ].filter(Boolean).join(" "));
 }
 
-const SYMBOL_STOPWORDS = new Set(["adet", "tutar", "limit", "piyasa", "al", "sat", "alis", "satis", "buy", "sell", "emir", "ara", "usd", "lot"]);
+const SYMBOL_STOPWORDS = new Set([
+  "adet", "tutar", "limit", "piyasa", "al", "sat", "alis", "satis", "buy", "sell", "emir", "ara", "usd", "lot",
+  "gizle", "arama", "varlik", "fiyat", "pozisyon", "tam ekran"
+]);
+const BLOCKED_SYMBOL_HANDLES = new Set(["feedback-dismiss", "global-search-open"]);
+const ORDER_PANEL_TICKER_PATTERN = /^[A-Z][A-Z0-9.-]{0,9}$/;
+const AMOUNT_INPUT_FALLBACKS = Object.freeze([
+  `[data-state="active"] form input[placeholder="0"]`,
+  `[role="tabpanel"][data-state="active"] form input[placeholder="0"]`,
+  `form:has([data-gtm-handle="order-submit"]) input[placeholder="0"]`
+]);
 
 function isChartTrigger(candidate) {
   return CHART_TRIGGER_HANDLES.has(String(candidate?.dataGtmHandle || ""));
@@ -98,12 +107,68 @@ export function isPriceLikeOrderInput(candidate = {}) {
   return PRICE_FIELD_HINT.test(fieldHintText(candidate));
 }
 
+export function isOrderPanelTicker(text) {
+  const raw = String(text || "").trim();
+  if (!ORDER_PANEL_TICKER_PATTERN.test(raw)) return false;
+  if (SYMBOL_STOPWORDS.has(normalizeAtlasText(raw))) return false;
+  if (isReservedSideOrActionText(raw)) return false;
+  return true;
+}
+
+export function isPortfolioSummaryText(text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  if (!value) return false;
+  const dollars = value.match(/\$/g) || [];
+  if (dollars.length >= 2) return true;
+  if (/^\d+\s*\$/.test(value)) return true;
+  if (value.length > 24 && /\$/.test(value) && /%/.test(value)) return true;
+  return false;
+}
+
+export function isSingleInstrumentPriceText(text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  if (!value || value.length > 24) return false;
+  if (isPortfolioSummaryText(value)) return false;
+  if ((value.match(/\$/g) || []).length > 1) return false;
+  return /^\$?\s*\d+(?:[.,]\d+)?$/.test(value);
+}
+
+function isBlockedSymbolCandidate(candidate = {}) {
+  const handle = String(candidate?.dataGtmHandle || "");
+  const selector = String(candidate?.selector || "");
+  if (BLOCKED_SYMBOL_HANDLES.has(handle)) return true;
+  if (/feedback-dismiss|global-search-open/.test(selector)) return true;
+  const text = String(candidate?.text || "").trim();
+  if (SYMBOL_STOPWORDS.has(normalizeAtlasText(text))) return true;
+  return false;
+}
+
+function isSafeSymbolCandidate(candidate = {}) {
+  if (isBlockedSymbolCandidate(candidate)) return false;
+  return isOrderPanelTicker(candidate?.text);
+}
+
+function isSafePriceCandidate(candidate = {}) {
+  if (isPortfolioSummaryText(candidate?.text)) return false;
+  if (/data-chart-instrument-price/.test(String(candidate?.selector || ""))) return true;
+  if (isPriceLikeOrderInput(candidate)) return true;
+  if (isSingleInstrumentPriceText(candidate?.text)) return true;
+  return false;
+}
+
+function isSideAgnosticAmountSelector(selector) {
+  const value = String(selector || "");
+  return /data-state=["']active["']/.test(value)
+    || /form:has\(\[data-gtm-handle=["']order-submit["']\]\)/.test(value)
+    || (/placeholder=["']0["']/.test(value) && !/-content-buy|-content-sell/.test(value));
+}
+
 export function isSpecificSelector(selector) {
   const value = String(selector || "").trim();
   if (!value) return false;
   if (GENERIC_SELECTORS.has(value.toLowerCase())) return false;
   if (/#radix-/i.test(value) || /#_r_/i.test(value) || /\[id=['"]?radix-/i.test(value)) return false;
-  if (value.includes("global-search-open")) return false;
+  if (value.includes("global-search-open") || value.includes("feedback-dismiss")) return false;
   if (value === `[data-gtm-handle="order-side-switch"]` || value === "[data-gtm-handle='order-side-switch']") return false;
   return true;
 }
@@ -119,13 +184,7 @@ export function classifyOrderPanelCandidate(candidate = {}) {
   const kinds = [];
   const chartTrigger = isChartTrigger(candidate);
   const priceLikeInput = isPriceLikeOrderInput(candidate);
-  if (
-    candidate.dataGtmHandle !== "global-search-open"
-    && !isReservedSideOrActionText(text)
-    && !SYMBOL_STOPWORDS.has(normalizeAtlasText(text))
-    && SYMBOL_PATTERN.test(text.toUpperCase())
-    && text.length <= 12
-  ) {
+  if (!isBlockedSymbolCandidate(candidate) && isOrderPanelTicker(text)) {
     kinds.push("symbol");
   }
   const sideId = String(candidate.id || "");
@@ -157,7 +216,9 @@ export function classifyOrderPanelCandidate(candidate = {}) {
       kinds.push("amount");
     }
   }
-  if (priceLikeInput || /\$\s*\d/.test(text) || priceHint) kinds.push("price");
+  if (!isPortfolioSummaryText(text) && (priceLikeInput || isSingleInstrumentPriceText(text) || (priceHint && !isPortfolioSummaryText(text)))) {
+    kinds.push("price");
+  }
   if (candidate.dataGtmHandle === "order-submit" || SUBMIT_HINT.test(blob)) kinds.push("submit");
   if (/\b(onayla|onay|confirm)\b/.test(blob)) kinds.push("confirm");
   if (/\b(toast|durum|status|basarili|gerceklesti|reddedildi)\b/.test(blob) || candidate.role === "status" || candidate.role === "alert") {
@@ -234,9 +295,21 @@ function isAmountCandidate(item) {
   return isFormControl(item) && !isPriceLikeOrderInput(item);
 }
 
+function preferredAmountSelector(list) {
+  const amountItems = list.filter(item => (item.kinds || []).includes("amount") && isSpecificSelector(item.selector) && isAmountCandidate(item));
+  const sideAgnostic = amountItems.find(item => isSideAgnosticAmountSelector(item.selector));
+  if (sideAgnostic) return sideAgnostic.selector;
+  const fallback = amountItems[0]?.selector
+    || firstSelector(list, "amount", item => !isPriceLikeOrderInput(item));
+  if (fallback && /-content-buy|-content-sell/.test(fallback)) {
+    return AMOUNT_INPUT_FALLBACKS[0];
+  }
+  return fallback || "";
+}
+
 export function mapProbeToSelectors(candidates = []) {
   const list = (Array.isArray(candidates) ? candidates : []).map(sanitizeProbeCandidate).filter(Boolean);
-  const amountSelector = firstSelector(list, "amount", isAmountCandidate) || firstSelector(list, "amount", item => !isPriceLikeOrderInput(item));
+  const amountSelector = preferredAmountSelector(list);
   const rankedSubmit = [...list]
     .map(item => ({ item, score: submitScore(item) }))
     .filter(entry => entry.score > 0)
@@ -247,9 +320,9 @@ export function mapProbeToSelectors(candidates = []) {
     || firstSelector(list, "sell", item => !isChartTriggerCandidate(item) && item.role !== "tab")
     || "";
   return {
-    symbolSelector: firstSelector(list, "symbol", item => /data-chart-instrument-price/.test(item.selector || ""))
-      || firstSelector(list, "symbol", item => item.dataGtmHandle !== "global-search-open" && !SYMBOL_STOPWORDS.has(normalizeAtlasText(item.text)) && !isReservedSideOrActionText(item.text))
-      || firstSelector(list, "symbol", item => item.dataGtmHandle !== "global-search-open"),
+    symbolSelector: firstSelector(list, "symbol", item => item.inOrderPanel && isSafeSymbolCandidate(item))
+      || firstSelector(list, "symbol", item => /data-chart-instrument-price/.test(item.selector || "") && isSafeSymbolCandidate(item))
+      || firstSelector(list, "symbol", item => isSafeSymbolCandidate(item)),
     buyTabSelector: firstSelector(list, "buy", isBuyTabCandidate)
       || firstSelector(list, "buy", item => item.inOrderPanel && item.role === "tab")
       || firstSelector(list, "buy", item => item.inOrderPanel)
@@ -259,9 +332,10 @@ export function mapProbeToSelectors(candidates = []) {
       || firstSelector(list, "sell", item => item.inOrderPanel)
       || firstSelector(list, "sell"),
     amountInputSelector: amountSelector,
-    priceSelector: firstSelector(list, "price", item => /data-chart-instrument-price/.test(item.selector || ""))
-      || firstSelector(list, "price", item => !isFormControl(item) && item.selector !== "button")
-      || firstSelector(list, "price", item => item.selector !== "button"),
+    priceSelector: firstSelector(list, "price", item => /data-chart-instrument-price/.test(item.selector || "") && isSafePriceCandidate(item))
+      || firstSelector(list, "price", item => item.inOrderPanel && !isFormControl(item) && isSafePriceCandidate(item) && item.selector !== "button")
+      || firstSelector(list, "price", item => isPriceLikeOrderInput(item) && isSafePriceCandidate(item))
+      || firstSelector(list, "price", item => isSafePriceCandidate(item) && item.selector !== "button"),
     submitButtonSelector,
     confirmButtonSelector: firstSelector(list, "confirm")
   };
