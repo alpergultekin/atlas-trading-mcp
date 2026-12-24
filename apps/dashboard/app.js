@@ -234,6 +234,7 @@ function populateLiveGuardrailForm() {
   if ($("#live-max-order")) $("#live-max-order").value = rails.maxLiveOrderValue ?? 10;
   if ($("#live-max-daily")) $("#live-max-daily").value = rails.maxLiveOrdersPerDay ?? 3;
   if ($("#live-max-slippage")) $("#live-max-slippage").value = rails.maxSlippagePercent ?? 0.5;
+  if ($("#live-fee")) $("#live-fee").value = rails.feePerOrderUsd ?? 1.5;
   state.liveGuardrailsDirty = false;
   return true;
 }
@@ -1314,6 +1315,7 @@ $("#save-live-guardrails")?.addEventListener("click", async () => {
         maxLiveOrderValue: Number($("#live-max-order")?.value),
         maxLiveOrdersPerDay: Number($("#live-max-daily")?.value),
         maxSlippagePercent: Number($("#live-max-slippage")?.value),
+        ...($("#live-fee")?.value ? { feePerOrderUsd: Number($("#live-fee").value) } : {}),
         requireDomCalibration: true
       }
     }));

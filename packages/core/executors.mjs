@@ -111,6 +111,7 @@ export function createBrowserOrderExecutor({
         expectedPrice: order?.expectedPrice ?? order?.price,
         maxSlippagePercent: order?.maxSlippagePercent ?? policy?.liveGuardrails?.maxSlippagePercent ?? 0.5,
         baseline: order?.baseline,
+        bookOnResult: order?.bookOnResult === true,
         intent: { stop: order?.stop, target: order?.target, reason: order?.reason }
       });
       return {

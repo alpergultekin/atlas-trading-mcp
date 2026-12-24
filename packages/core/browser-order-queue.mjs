@@ -89,6 +89,8 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
     notifiedAt: typeof source.notifiedAt === "string" ? source.notifiedAt : null,
     limitPrice: Number(source.limitPrice) > 0 ? Number(source.limitPrice) : null,
     appliedAt: typeof source.appliedAt === "string" ? source.appliedAt : null,
+    // Set on bot Dry-Run orders, which enter the sleeve ledger only once the form was really filled.
+    bookOnResult: source.bookOnResult === true,
     awaitingReport: source.awaitingReport === true,
     trace: Array.isArray(source.trace) ? source.trace.slice(0, 20).map(step => ({
       step: clip(step?.step || step?.name, 40),
@@ -327,8 +329,19 @@ export function createBrowserOrderQueue({
       return orders.filter(order => isUnresolvedLiveOrder(order) && (!sleeveId || order.sleeveId === sleeveId));
     },
     unappliedFills() {
-      return orders.filter(order => order.mode === "browser_live" && order.status === "filled" && !order.appliedAt)
-        .map(order => ({ ...order }));
+      return orders.filter(order => !order.appliedAt && (
+        (order.mode === "browser_live" && order.status === "filled") ||
+        (order.mode === "browser_dry_run" && order.status === "dry_run_ok" && order.bookOnResult)
+      )).map(order => ({ ...order }));
+    },
+    inFlightDryRun(sleeveId) {
+      expireStale();
+      return orders.find(order => order.sleeveId === sleeveId && order.bookOnResult
+        && (order.status === "pending" || order.status === "claimed")) || null;
+    },
+    recentlyRejected(sleeveId, symbol, side, withinMs) {
+      return orders.some(order => order.sleeveId === sleeveId && order.symbol === symbol && order.side === side
+        && order.status === "rejected" && nowFn() - Date.parse(order.completedAt) < withinMs);
     },
     async markApplied(clientOrderId) {
       const order = find(clientOrderId);

@@ -19,7 +19,8 @@ export function createPaperLedger(policy = DEFAULT_RISK_POLICY, saved = {}) {
     target: Number.isFinite(position.target) ? position.target : null,
     lastPrice: Number.isFinite(position.lastPrice) ? position.lastPrice : position.averageEntry,
     openedAt: typeof position.openedAt === "string" ? position.openedAt : null,
-    sessionDate: typeof position.sessionDate === "string" ? position.sessionDate : null
+    sessionDate: typeof position.sessionDate === "string" ? position.sessionDate : null,
+    ...(position.entryFees > 0 ? { entryFees: position.entryFees } : {})
   })) : [];
   const trades = Array.isArray(saved.trades) ? saved.trades.filter(trade =>
     typeof trade?.symbol === "string" && ["buy", "sell", "stop"].includes(trade.side) &&
@@ -108,7 +109,7 @@ export function recordLedgerSession(ledger, date) {
   return next;
 }
 
-export function applyLedgerOrder({ ledger, side, symbol, quantity, price, stop = null, target = null, reason = "", time = new Date().toISOString(), mode = "paper" }) {
+export function applyLedgerOrder({ ledger, side, symbol, quantity, price, stop = null, target = null, reason = "", time = new Date().toISOString(), mode = "paper", fee = 0 }) {
   if (!["buy", "sell", "stop"].includes(side)) throw new Error("Desteklenmeyen işlem yönü");
   if (!Number.isFinite(quantity) || quantity <= 0) throw new Error("Adet pozitif olmalıdır");
   if (!Number.isFinite(price) || price <= 0) throw new Error("Fiyat pozitif olmalıdır");
@@ -116,6 +117,7 @@ export function applyLedgerOrder({ ledger, side, symbol, quantity, price, stop =
   const value = cents(quantity * price);
   const existing = next.positions.find(item => item.symbol === symbol);
   let realizedPnl = 0;
+  const orderFee = fee > 0 ? cents(fee) : 0;
 
   if (side === "buy") {
     if (value > next.cash + 1e-8) throw new Error("Yetersiz paper nakit");
@@ -138,14 +140,22 @@ export function applyLedgerOrder({ ledger, side, symbol, quantity, price, stop =
         sessionDate: marketClock(new Date(time)).date
       });
     }
-    next.cash = cents(next.cash - value);
+    // The order value must fit the cash; the fee of a fill that already happened is still recorded.
+    next.cash = cents(next.cash - value - orderFee);
+    if (orderFee) {
+      const position = next.positions.find(item => item.symbol === symbol);
+      position.entryFees = cents((position.entryFees || 0) + orderFee);
+    }
     next.tradesToday += 1;
   } else {
     if (!existing || quantity > existing.quantity + 1e-8) throw new Error("Satış adedi paper pozisyonu aşıyor");
-    realizedPnl = cents((price - existing.averageEntry) * quantity);
+    // The buy fee is charged to the result in proportion to the shares sold.
+    const entryShare = existing.entryFees > 0 ? cents(existing.entryFees * Math.min(1, quantity / existing.quantity)) : 0;
+    if (entryShare) existing.entryFees = cents(existing.entryFees - entryShare);
+    realizedPnl = cents((price - existing.averageEntry) * quantity - entryShare - orderFee);
     existing.quantity = qtyRound(existing.quantity - quantity);
     existing.lastPrice = price;
-    next.cash = cents(next.cash + value);
+    next.cash = cents(next.cash + value - orderFee);
     if (realizedPnl < 0) next.dailyRealizedLoss = cents(next.dailyRealizedLoss + Math.abs(realizedPnl));
     if (existing.quantity <= 1e-8) next.positions = next.positions.filter(item => item.symbol !== symbol);
   }
@@ -157,6 +167,7 @@ export function applyLedgerOrder({ ledger, side, symbol, quantity, price, stop =
     price: cents(price),
     value,
     realizedPnl,
+    ...(orderFee ? { fee: orderFee } : {}),
     reason,
     at: time,
     mode,

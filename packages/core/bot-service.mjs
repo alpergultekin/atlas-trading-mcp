@@ -147,6 +147,8 @@ function applyTrailingStop(ledger, decision) {
   return ledger;
 }
 
+const REJECTED_RETRY_MS = 5 * 60_000;
+
 export function createBotService({
   enabledTimer = false,
   loadQuotes = async () => ({ connected: false, stale: true, ageMs: null, snapshot: null }),
@@ -293,7 +295,7 @@ export function createBotService({
     }
   }
 
-  // Ledger changes for live sleeves happen only here, after a confirmed fill.
+  // Browser sleeves change their ledger only here: a confirmed live fill, or a Dry-Run form that was filled.
   async function settleLiveFills() {
     let applied = 0;
     for (const order of orderQueue.unappliedFills()) {
@@ -315,11 +317,14 @@ export function createBotService({
             target: order.intent?.target,
             reason: order.intent?.reason,
             time: order.completedAt,
-            mode: "browser_live"
+            mode: order.mode,
+            fee: policy.liveGuardrails?.feePerOrderUsd
           });
-          sleeve.lastReason = `Canlı emir gerçekleşti · ${order.symbol}`;
+          sleeve.lastReason = order.mode === "browser_live"
+            ? `Canlı emir gerçekleşti · ${order.symbol}`
+            : `Dry-Run formu dolduruldu · ${order.symbol} deneme kaydına işlendi`;
         } catch (error) {
-          sleeve.lastReason = `Canlı emir deftere işlenemedi · ${order.symbol} · ${error.message}`.slice(0, 180);
+          sleeve.lastReason = `Tarayıcı emri deftere işlenemedi · ${order.symbol} · ${error.message}`.slice(0, 180);
         }
       }
       await orderQueue.markApplied(order.clientOrderId);
@@ -337,6 +342,20 @@ export function createBotService({
       return { blocked: true, neden: reason };
     }
     const notionalUsd = Number(order.notionalUsd ?? (Number(order.quantity) * Number(order.price)));
+    // A refused form (closed tab, price moved) must not be retried on every ten second cycle.
+    if (orderQueue.recentlyRejected(sleeve.id, order.symbol, order.side, REJECTED_RETRY_MS)) {
+      const neden = `Atlas emri az önce reddetti · ${order.symbol} · 5 dakika sonra yeniden denenir`;
+      sleeve.lastReason = neden;
+      return { blocked: true, neden };
+    }
+    if (mode === "browser_dry_run") {
+      const waiting = orderQueue.inFlightDryRun(sleeve.id);
+      if (waiting) {
+        const neden = `Önceki Dry-Run sonucu bekleniyor · ${waiting.symbol}`;
+        sleeve.lastReason = neden;
+        return { blocked: true, neden };
+      }
+    }
     if (mode === "browser_live") {
       const open = orderQueue.unresolvedLive(sleeve.id)
         .find(item => order.side === "buy" || item.symbol === order.symbol);
@@ -385,6 +404,7 @@ export function createBotService({
         order: {
           ...order,
           baseline,
+          bookOnResult: mode === "browser_dry_run",
           sleeveId: sleeve.id,
           notionalUsd,
           expectedPrice: order.price,
@@ -629,7 +649,8 @@ export function createBotService({
         continue;
       }
       const live = sleeve.executionMode === "browser_live";
-      if (!live) {
+      const deferred = (sleeve.executionMode || "paper") !== "paper";
+      if (!deferred) {
         const executed = await executor.execute({
           ledger,
           order: { side: exit.reason === "stop" ? "stop" : "sell", symbol: exit.symbol, quantity: verdict.quantity, price: verdict.price, reason: exit.reason, time }
@@ -644,7 +665,7 @@ export function createBotService({
         reason: exit.reason
       });
       await log({
-        time, mode: sleeve.mode, symbol: exit.symbol, action: live && browserExit?.blocked ? "hold" : "sell",
+        time, mode: sleeve.mode, symbol: exit.symbol, action: deferred && browserExit?.blocked ? "hold" : "sell",
         reason: browserExit?.blocked
           ? browserExit.neden
           : `${exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı"}${live ? " · canlı emir gerçekleşme bekliyor" : ""}`,
@@ -833,7 +854,8 @@ export function createBotService({
       }
       const live = sleeve.executionMode === "browser_live";
       const intent = { stop: decision.stop ?? verdict.stop, target: decision.target, reason: decision.reason };
-      if (!live) {
+      const deferred = (sleeve.executionMode || "paper") !== "paper";
+      if (!deferred) {
         const executed = await executor.execute({
           ledger,
           order: {
@@ -857,7 +879,7 @@ export function createBotService({
       const liveNote = live ? "Canlı emir gerçekleşme bekliyor · " : "";
       sleeve.lastReason = browserFill?.blocked ? browserFill.neden : `${liveNote}${decision.reason}`;
       await log({
-        time, mode: sleeve.mode, symbol: decision.symbol, action: live && browserFill?.blocked ? "hold" : decision.action,
+        time, mode: sleeve.mode, symbol: decision.symbol, action: deferred && browserFill?.blocked ? "hold" : decision.action,
         reason: browserFill?.blocked ? browserFill.neden : `${liveNote}${decision.reason}`, price: verdict.price, quantity: verdict.quantity,
         checks: verdict.checks, dataAgeMs,
         dataSource, sessionPhase: phaseInfo.phase,
