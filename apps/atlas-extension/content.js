@@ -732,16 +732,70 @@
     return "";
   }
 
+  const ORDER_PANEL_TICKER_PATTERN = /^[A-Z][A-Z0-9.-]{0,9}$/;
+  const SYMBOL_STOPWORDS = /^(adet|tutar|limit|piyasa|al|sat|alis|satis|buy|sell|emir|ara|usd|lot|gizle|arama|varlik|fiyat|pozisyon|tam ekran)$/;
+  const BLOCKED_SYMBOL_HANDLES = new Set(["feedback-dismiss", "global-search-open"]);
+  const AMOUNT_INPUT_SELECTORS = [
+    `[data-state="active"] form input[placeholder="0"]`,
+    `[role="tabpanel"][data-state="active"] form input[placeholder="0"]`,
+    `form:has([data-gtm-handle="order-submit"]) input[placeholder="0"]`
+  ];
+
+  function isOrderPanelTicker(text) {
+    const raw = String(text || "").trim();
+    if (!ORDER_PANEL_TICKER_PATTERN.test(raw)) return false;
+    if (SYMBOL_STOPWORDS.test(normalize(raw))) return false;
+    return true;
+  }
+
+  function isPortfolioSummaryText(text) {
+    const value = String(text || "").replace(/\s+/g, " ").trim();
+    if (!value) return false;
+    const dollars = value.match(/\$/g) || [];
+    if (dollars.length >= 2) return true;
+    if (/^\d+\s*\$/.test(value)) return true;
+    if (value.length > 24 && /\$/.test(value) && /%/.test(value)) return true;
+    return false;
+  }
+
+  function isSingleInstrumentPriceText(text) {
+    const value = String(text || "").replace(/\s+/g, " ").trim();
+    if (!value || value.length > 24 || isPortfolioSummaryText(value)) return false;
+    if ((value.match(/\$/g) || []).length > 1) return false;
+    return /^\$?\s*\d+(?:[.,]\d+)?$/.test(value);
+  }
+
+  function isBlockedSymbolCandidate(candidate) {
+    const handle = String(candidate?.dataGtmHandle || "");
+    const selector = String(candidate?.selector || "");
+    if (BLOCKED_SYMBOL_HANDLES.has(handle)) return true;
+    if (/feedback-dismiss|global-search-open/.test(selector)) return true;
+    return SYMBOL_STOPWORDS.test(normalize(candidate?.text || ""));
+  }
+
   function amountInputSelectorFor(element) {
     if (element.getAttribute("placeholder") !== "0") return "";
     const form = element.closest?.("form");
     if (!form) return `input[placeholder="0"]`;
-    if (form.closest?.('[id$="-content-buy"]')) return `[id$="-content-buy"] form input[placeholder="0"]`;
-    if (form.closest?.('[id$="-content-sell"]')) return `[id$="-content-sell"] form input[placeholder="0"]`;
+    if (form.closest?.('[data-state="active"]') || form.closest?.('[role="tabpanel"][data-state="active"]')) {
+      return `[data-state="active"] form input[placeholder="0"]`;
+    }
     if (form.querySelector?.('[data-gtm-handle="order-submit"]')) {
       return `form:has([data-gtm-handle="order-submit"]) input[placeholder="0"]`;
     }
     return `form input[placeholder="0"]`;
+  }
+
+  function limitPriceSelectorFor(element) {
+    if (element.tagName !== "INPUT" && element.tagName !== "TEXTAREA") return "";
+    const hint = normalize(nearbyInputText(element));
+    if (!/\blimit\b/.test(hint) && !/\bfiyat\b/.test(hint)) return "";
+    if (element.getAttribute("placeholder") === "0") return "";
+    const mode = String(element.getAttribute("inputmode") || element.inputMode || "").toLowerCase();
+    if (mode === "numeric" || mode === "decimal") {
+      return `form input[inputmode="${mode}"]:not([placeholder="0"])`;
+    }
+    return `form input:not([placeholder="0"])`;
   }
 
   function stableSelector(element) {
@@ -760,6 +814,8 @@
     if (gtm && gtm !== "global-search-open") return `[data-gtm-handle="${cssEscape(gtm)}"]`;
     const amountSelector = element.tagName === "INPUT" || element.tagName === "TEXTAREA" ? amountInputSelectorFor(element) : "";
     if (amountSelector) return amountSelector;
+    const limitSelector = element.tagName === "INPUT" || element.tagName === "TEXTAREA" ? limitPriceSelectorFor(element) : "";
+    if (limitSelector) return limitSelector;
     const chartSymbol = adjacentChartSymbolSelector(element);
     if (chartSymbol) return chartSymbol;
     if (element.id && !isDynamicDomId(element.id) && /^[A-Za-z][\w:-]*$/.test(element.id)) return `#${element.id}`;
@@ -833,7 +889,41 @@
     return ORDER_SIDE_LABEL.test(label);
   }
 
+  function orderPanelLooksComplete(node) {
+    if (!node) return false;
+    const hasSide = queryAll('[data-gtm-handle="order-side-switch"]', node).length > 0
+      || [...queryAll("button, [role='tab'], [role='button']", node)].some(isOrderSideControl);
+    const hasSubmit = queryAll('[data-gtm-handle="order-submit"]', node).length > 0;
+    const hasAmount = queryAll('input[placeholder="0"], input, textarea, [role="textbox"], [role="spinbutton"]', node).length > 0;
+    return Boolean(hasSide && (hasSubmit || hasAmount));
+  }
+
+  function findActiveOrderPanelContainer(scopes = collectProbeScopes()) {
+    const markers = queryAllScopes('[data-gtm-handle="order-submit"], [data-gtm-handle="order-side-switch"]', scopes)
+      .filter(element => isVisible(element) || element.getAttribute?.("data-gtm-handle"));
+    let chosen = null;
+    for (const marker of markers) {
+      let current = marker.parentElement;
+      for (let depth = 0; current && current !== document.body && depth < 14; depth += 1, current = current.parentElement) {
+        if (!orderPanelLooksComplete(current)) continue;
+        chosen = current;
+        const role = current.getAttribute?.("role");
+        if (role === "dialog" || current.getAttribute?.("aria-modal") === "true" || current.tagName === "ASIDE") {
+          return current;
+        }
+        const parent = current.parentElement;
+        if (!parent || parent === document.body) break;
+        const parentText = String(parent.textContent || "").replace(/\s+/g, " ").trim();
+        if (isPortfolioSummaryText(parentText) || parentText.length > 2400) break;
+        if (!orderPanelLooksComplete(parent)) break;
+      }
+    }
+    return chosen;
+  }
+
   function findOrderPanelRoots(scopes) {
+    const active = findActiveOrderPanelContainer(scopes);
+    if (active) return [active];
     const panels = queryAllScopes(PROBE_PANEL_SELECTOR, scopes).filter(isVisible);
     if (panels.length) return panels;
     const markers = queryAllScopes("button, [role='tab'], [role='button']", scopes).filter(element => isVisible(element) && isOrderSideControl(element));
@@ -848,6 +938,18 @@
       }
     }
     return [...new Set(roots)];
+  }
+
+  function collectPanelDescendants(root, cap = 400) {
+    const out = [];
+    const stack = [...(root?.children || [])].reverse();
+    while (stack.length && out.length < cap) {
+      const node = stack.pop();
+      out.push(node);
+      const children = [...(node.children || [])].reverse();
+      for (const child of children) stack.push(child);
+    }
+    return out;
   }
 
   function nearbyInputText(element) {
@@ -892,8 +994,7 @@
     const chartTrigger = candidate.dataGtmHandle === "chart-buy" || candidate.dataGtmHandle === "chart-sell";
     const priceLikeInput = isPriceLikeOrderInput(candidate);
     const text = String(candidate.text || "").trim();
-    const reserved = /^(al|sat|alis|satis|buy|sell|adet|tutar|limit|piyasa|emir|ara|usd|lot)$/.test(normalize(text));
-    if (candidate.dataGtmHandle !== "global-search-open" && !reserved && /^[A-Z][A-Z0-9.-]{0,11}$/.test(text.toUpperCase()) && text.length <= 12) kinds.push("symbol");
+    if (!isBlockedSymbolCandidate(candidate) && isOrderPanelTicker(text)) kinds.push("symbol");
     const sideId = String(candidate.id || "");
     if (candidate.dataGtmHandle === "order-side-switch" && (sideId.endsWith("-trigger-buy") || normalize(text) === "al")) kinds.push("buy");
     if (candidate.dataGtmHandle === "order-side-switch" && (sideId.endsWith("-trigger-sell") || normalize(text) === "sat")) kinds.push("sell");
@@ -913,7 +1014,9 @@
         kinds.push("amount");
       }
     }
-    if (priceLikeInput || /\$\s*\d/.test(candidate.text || "") || priceHint) kinds.push("price");
+    if (!isPortfolioSummaryText(candidate.text) && (priceLikeInput || isSingleInstrumentPriceText(candidate.text) || (priceHint && candidate.inOrderPanel))) {
+      kinds.push("price");
+    }
     if (candidate.dataGtmHandle === "order-submit" || /\b(emri gonder|emir gonder|emir ver|gonder|submit|alis emri|satis emri|devam)\b/.test(blob)) kinds.push("submit");
     if (/\b(onayla|onay|confirm)\b/.test(blob)) kinds.push("confirm");
     if (candidate.role === "status" || candidate.role === "alert" || /\b(toast|durum|status)\b/.test(blob)) kinds.push("status");
@@ -959,6 +1062,15 @@
     for (const element of queryAllScopes(PROBE_INTERACTIVE_SELECTOR, scopes)) visitProbeNode(element);
     for (const panel of panels) {
       for (const element of queryAll(PROBE_PANEL_HEADER_SELECTOR, panel)) visitProbeNode(element);
+      for (const element of collectPanelDescendants(panel)) {
+        if (!isVisible(element)) continue;
+        const text = cellText(element).trim();
+        if (isOrderPanelTicker(text) || isSingleInstrumentPriceText(text)) visitProbeNode(element);
+        if (element.tagName === "INPUT" || element.tagName === "TEXTAREA") {
+          const hint = normalize(nearbyInputText(element));
+          if (/\blimit\b/.test(hint) || /\bfiyat\b/.test(hint)) visitProbeNode(element);
+        }
+      }
     }
     for (const priceNode of queryAllScopes("[data-chart-instrument-price]", scopes)) {
       visitProbeNode(priceNode);
@@ -966,7 +1078,7 @@
       if (!header) continue;
       for (const node of [header, ...header.children || []]) {
         const text = cellText(node).trim();
-        if (/^[A-Z][A-Z0-9.-]{0,11}$/.test(text) && !/^(AL|SAT|BUY|SELL)$/.test(text)) visitProbeNode(node);
+        if (isOrderPanelTicker(text)) visitProbeNode(node);
       }
     }
     return {
@@ -995,6 +1107,80 @@
     const match = String(value || "").replace(",", ".").match(/(\d+(?:\.\d+)?)/);
     const price = match ? Number(match[1]) : NaN;
     return Number.isFinite(price) && price > 0 ? price : null;
+  }
+
+  function readNodePrice(node) {
+    if (!node) return "";
+    if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") return String(node.value || "");
+    return cellText(node);
+  }
+
+  function fullText(node, max = 4000) {
+    return String(node?.textContent || "").replace(/\s+/g, " ").trim().slice(0, max);
+  }
+
+  function textHasSymbolToken(text, symbol) {
+    const needle = String(symbol || "").trim();
+    if (!needle) return false;
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[^A-Z0-9.-])${escaped}(?:[^A-Z0-9.-]|$)`).test(String(text || ""));
+  }
+
+  function visibleOrderSymbol(symbolNode, orderSymbol) {
+    const wanted = String(orderSymbol || "").trim();
+    if (!wanted) return "";
+    if (symbolNode) {
+      const nodeText = fullText(symbolNode, 240).trim();
+      if (isOrderPanelTicker(nodeText) && nodeText === wanted) return nodeText;
+      if (!/^gizle$/i.test(nodeText) && textHasSymbolToken(nodeText, wanted)) return wanted;
+    }
+    const panel = findActiveOrderPanelContainer();
+    if (panel && textHasSymbolToken(fullText(panel), wanted)) return wanted;
+    const chartPrice = querySelectorSafe("[data-chart-instrument-price]");
+    const header = chartPrice?.parentElement;
+    if (header && textHasSymbolToken(fullText(header), wanted)) return wanted;
+    return "";
+  }
+
+  function resolveAmountInput(selector, side) {
+    const tried = [];
+    const consider = value => {
+      if (!value || tried.includes(value)) return null;
+      tried.push(value);
+      const node = querySelectorSafe(value);
+      return node && isVisible(node) ? node : null;
+    };
+    let node = consider(selector);
+    if (!node && side === "sell" && /-content-buy/.test(String(selector || ""))) {
+      node = consider(String(selector).replace(/-content-buy/g, "-content-sell"));
+    }
+    if (!node) {
+      for (const fallback of AMOUNT_INPUT_SELECTORS) {
+        node = consider(fallback);
+        if (node) break;
+      }
+    }
+    if (!node && side === "sell") node = consider(`[id$="-content-sell"] form input[placeholder="0"]`);
+    if (!node && side !== "sell") node = consider(`[id$="-content-buy"] form input[placeholder="0"]`);
+    return node;
+  }
+
+  function resolvePriceNode(selector) {
+    const direct = querySelectorSafe(selector);
+    if (direct && (direct.tagName === "INPUT" || direct.tagName === "TEXTAREA" || isVisible(direct))) return direct;
+    const chartPrice = querySelectorSafe("[data-chart-instrument-price]");
+    if (chartPrice && isVisible(chartPrice)) return chartPrice;
+    const panel = findActiveOrderPanelContainer();
+    if (!panel) return direct;
+    for (const input of queryAll('form input[inputmode="numeric"], form input[inputmode="decimal"]', panel)) {
+      if (!isVisible(input) || input.getAttribute("placeholder") === "0") continue;
+      const hint = normalize(nearbyInputText(input));
+      if (/\blimit\b/.test(hint) || /\bfiyat\b/.test(hint)) return input;
+    }
+    for (const node of collectPanelDescendants(panel)) {
+      if (isVisible(node) && isSingleInstrumentPriceText(cellText(node))) return node;
+    }
+    return direct;
   }
 
   function waitMs(ms) {
@@ -1052,9 +1238,9 @@
     }
     trace.push({ step: "origin", ok: true, detail: "Atlas kökeni doğrulandı" });
     const symbolNode = querySelectorSafe(selectors.symbolSelector);
-    const visibleSymbol = cellText(symbolNode || document.body).toUpperCase();
-    if (!visibleSymbol.includes(String(order.symbol || "").toUpperCase())) {
-      trace.push({ step: "symbol", ok: false, detail: visibleSymbol.slice(0, 40) });
+    const visibleSymbol = visibleOrderSymbol(symbolNode, order.symbol);
+    if (!visibleSymbol) {
+      trace.push({ step: "symbol", ok: false, detail: cellText(symbolNode).slice(0, 40) || "sembol yok" });
       return reject("Görünen sembol emir sembolü ile eşleşmiyor");
     }
     trace.push({ step: "symbol", ok: true, detail: order.symbol });
@@ -1065,10 +1251,11 @@
       return reject(order.side === "sell" ? "Sat kontrolü bulunamadı" : "Al kontrolü bulunamadı");
     }
     sideNode.click();
+    await waitMs(100);
     trace.push({ step: "side", ok: true, detail: order.side === "sell" ? "Sat seçildi" : "Al seçildi" });
     const modeFailure = await ensureTutarMode(order, trace, reject);
     if (modeFailure?.status === "rejected") return modeFailure;
-    const amountNode = querySelectorSafe(selectors.amountInputSelector);
+    const amountNode = resolveAmountInput(selectors.amountInputSelector, order.side);
     if (!amountNode || !isVisible(amountNode)) {
       trace.push({ step: "amount", ok: false, detail: "Tutar alanı yok" });
       return reject("Tutar veya adet alanı bulunamadı");
@@ -1082,8 +1269,8 @@
       return reject("Tutar alanı yazılan değeri tutmadı");
     }
     trace.push({ step: "amount", ok: true, detail: readBack });
-    const priceNode = querySelectorSafe(selectors.priceSelector);
-    const visiblePrice = parsePrice(priceNode ? cellText(priceNode) : "");
+    const priceNode = resolvePriceNode(selectors.priceSelector);
+    const visiblePrice = parsePrice(readNodePrice(priceNode));
     if (!(order.expectedPrice > 0) || !(visiblePrice > 0)) {
       trace.push({ step: "price", ok: false, detail: "Fiyat okunamadı" });
       return reject("Görünen fiyat veya beklenen fiyat okunamadı");
@@ -1094,7 +1281,14 @@
       return reject(`Fiyat sapması limiti aşıldı · %${slip.toFixed(2)} > %${order.maxSlippagePercent}`);
     }
     trace.push({ step: "price", ok: true, detail: `$${visiblePrice}` });
-    const submitNode = querySelectorSafe(selectors.submitButtonSelector);
+    const submitNode = (() => {
+      try {
+        const nodes = [...document.querySelectorAll(selectors.submitButtonSelector || "")];
+        return nodes.find(node => isVisible(node)) || nodes[0] || null;
+      } catch {
+        return querySelectorSafe(selectors.submitButtonSelector);
+      }
+    })();
     if (!submitNode || !isVisible(submitNode)) {
       trace.push({ step: "submit", ok: false, detail: "Gönder düğmesi yok" });
       return reject("Emri Gönder düğmesi bulunamadı");

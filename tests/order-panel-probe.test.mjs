@@ -349,10 +349,12 @@ function attrSelectorMatch(node, raw) {
   if (!selector) return false;
   if (selector === "*") return true;
   const has = selector.match(/:has\((.+)\)$/);
-  const base = has ? selector.slice(0, has.index) : selector;
+  const not = selector.match(/:not\((.+)\)$/);
+  const withoutPseudo = has ? selector.slice(0, has.index) : not ? selector.slice(0, not.index) : selector;
+  const base = withoutPseudo;
   const tagMatch = base.match(/^([a-z0-9-]+)/i);
   if (tagMatch && node.tagName !== tagMatch[1].toUpperCase()) return false;
-  if (/^[a-z0-9-]+$/i.test(base) && !has) return node.tagName === base.toUpperCase();
+  if (/^[a-z0-9-]+$/i.test(base) && !has && !not) return node.tagName === base.toUpperCase();
   if (base.startsWith("#") && !base.includes("[")) return node.id === base.slice(1);
   const idEnds = base.match(/\[id\$=["']([^"']+)["']\]/);
   if (idEnds && !String(node.id || "").endsWith(idEnds[1])) return false;
@@ -364,6 +366,7 @@ function attrSelectorMatch(node, raw) {
       if (actual == null) return false;
     } else if (String(actual || "") !== value) return false;
   }
+  if (not && attrSelectorMatch(node, not[1])) return false;
   if (has) {
     const inner = has[1];
     if (inner.startsWith("+ ")) {
@@ -375,7 +378,7 @@ function attrSelectorMatch(node, raw) {
     const descendants = node.querySelectorAll("*");
     return descendants.some(child => attrSelectorMatch(child, inner) || child.querySelectorAll("*").some(grand => attrSelectorMatch(grand, inner)));
   }
-  return attrs.length > 0 || Boolean(idEnds) || base.startsWith("#") || Boolean(tagMatch);
+  return attrs.length > 0 || Boolean(idEnds) || base.startsWith("#") || Boolean(tagMatch) || Boolean(not);
 }
 
 function splitSelector(selector, delimiter) {
@@ -427,12 +430,10 @@ function matchesComplexSelector(node, selector) {
 function midasNode(fields) {
   const node = {
     tagName: fields.tag,
-    innerText: fields.text || "",
-    textContent: fields.text || "",
     children: fields.children || [],
     parentElement: null,
     id: fields.id || "",
-    hidden: false,
+    hidden: fields.hidden === true,
     disabled: false,
     value: fields.value || "",
     shadowRoot: null,
@@ -445,17 +446,32 @@ function midasNode(fields) {
       fields.onClick?.(node);
     },
     dispatchEvent() { return true; },
+    get innerText() {
+      return node.textContent;
+    },
+    set innerText(value) {
+      fields.text = value;
+    },
+    get textContent() {
+      if (fields.text) return fields.text;
+      return (node.children || []).map(child => child.textContent || "").filter(Boolean).join(" ");
+    },
+    set textContent(value) {
+      fields.text = value;
+    },
     getAttribute(name) {
       if (name === "aria-label") return fields.ariaLabel || null;
       if (name === "placeholder") return fields.placeholder || null;
       if (name === "data-testid") return fields.dataTestId || null;
       if (name === "data-gtm-handle") return fields.dataGtmHandle || null;
       if (name === "data-chart-instrument-price") return fields.chartPrice ? "" : null;
+      if (name === "data-state") return fields.dataState || null;
       if (name === "role") return fields.role || null;
       if (name === "type") return fields.type || null;
       if (name === "inputmode") return fields.inputMode || null;
       if (name === "name") return fields.name || null;
-      if (name === "aria-hidden") return null;
+      if (name === "aria-hidden") return node.hidden ? "true" : null;
+      if (name === "aria-modal") return fields.ariaModal || null;
       return null;
     },
     querySelectorAll(selector) {
@@ -556,7 +572,7 @@ function buildMidasOrderPanelDom() {
     dataGtmHandle: "order-submit"
   });
   const form = midasNode({ tag: "FORM", children: [mode, limitField, qtyField, submit] });
-  const buyPanel = midasNode({ tag: "DIV", id: "radix-_r_88_-content-buy", children: [form] });
+  const buyPanel = midasNode({ tag: "DIV", id: "radix-_r_88_-content-buy", role: "tabpanel", dataState: "active", children: [form] });
   const panel = midasNode({ tag: "DIV", children: [buy, sell, buyPanel] });
   const root = midasNode({ tag: "DIV", children: [search, header, panel] });
   return { root, nodes: flatten(root), search, symbol, price, buy, sell, mode, limitInput, amount, submit, form };
@@ -589,7 +605,14 @@ function runMidasContent(dom, { respond = false } = {}) {
     document,
     chrome,
     location: { origin: "https://atlas.getmidas.com" },
-    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1", position: "static" }),
+    getComputedStyle: element => {
+      let current = element;
+      while (current) {
+        if (current.hidden) return { display: "none", visibility: "hidden", opacity: "0", position: "static" };
+        current = current.parentElement;
+      }
+      return { display: "block", visibility: "visible", opacity: "1", position: "static" };
+    },
     MutationObserver: class { observe() {} disconnect() {} },
     requestIdleCallback(callback) { callback({ didTimeout: false, timeRemaining: () => 50 }); return 1; },
     cancelIdleCallback() {},
@@ -681,4 +704,222 @@ test("executeBrowserOrder dry-run switches Adet to Tutar, fills $10, and never s
   assert.equal(result.trace.some(step => step.step === "amount" && step.ok), true);
   assert.equal(result.trace.some(step => step.step === "price" && step.ok), true);
   assert.equal(result.trace.some(step => step.step === "dry-run" && step.ok), true);
+});
+
+function modeToggle() {
+  return midasNode({
+    tag: "BUTTON",
+    text: "Adet",
+    ariaLabel: "Switch to Tutar",
+    dataGtmHandle: "multi-mode-input-cycle",
+    onClick(node) {
+      node.fields.text = "Tutar";
+      node.fields.ariaLabel = "Switch to Adet";
+    }
+  });
+}
+
+function buildPortfolioOrderForm(side) {
+  const mode = modeToggle();
+  const limitLabel = midasNode({ tag: "LABEL", text: "Limit fiyatı" });
+  const limitInput = midasNode({
+    tag: "INPUT",
+    type: "text",
+    inputMode: "numeric",
+    value: "742.50"
+  });
+  const limitField = midasNode({ tag: "DIV", text: "Limit fiyatı", children: [limitLabel, limitInput] });
+  const qtyLabel = midasNode({ tag: "LABEL", text: "Adet" });
+  const amount = midasNode({
+    tag: "INPUT",
+    type: "text",
+    inputMode: "numeric",
+    placeholder: "0",
+    value: ""
+  });
+  const qtyField = midasNode({ tag: "DIV", text: "Adet", children: [qtyLabel, amount] });
+  const submit = midasNode({
+    tag: "BUTTON",
+    text: "Emir ver",
+    type: "submit",
+    dataGtmHandle: "order-submit"
+  });
+  const form = midasNode({ tag: "FORM", children: [mode, limitField, qtyField, submit] });
+  const panel = midasNode({
+    tag: "DIV",
+    id: `radix-_r_91_-content-${side}`,
+    role: "tabpanel",
+    dataState: side === "buy" ? "active" : "inactive",
+    hidden: side !== "buy",
+    children: [form]
+  });
+  return { mode, limitInput, amount, submit, form, panel };
+}
+
+function buildPortfolioOrderPanelDom() {
+  const gizle = midasNode({ tag: "BUTTON", text: "Gizle", dataGtmHandle: "feedback-dismiss" });
+  const search = midasNode({ tag: "BUTTON", text: "Arama", dataGtmHandle: "global-search-open" });
+  const portfolio = midasNode({
+    tag: "DIV",
+    text: "22$13.624,08$37,77(%0,28) Günlük getiri",
+    dataTestId: "portfolio-total"
+  });
+  const symbol = midasNode({ tag: "SPAN", text: "KLAC" });
+  const header = midasNode({ tag: "DIV", children: [symbol] });
+  const buyForm = buildPortfolioOrderForm("buy");
+  const sellForm = buildPortfolioOrderForm("sell");
+  const buy = midasNode({
+    tag: "BUTTON",
+    text: "Al",
+    role: "tab",
+    id: "radix-_r_91_-trigger-buy",
+    dataGtmHandle: "order-side-switch",
+    onClick() {
+      buyForm.panel.fields.dataState = "active";
+      buyForm.panel.hidden = false;
+      sellForm.panel.fields.dataState = "inactive";
+      sellForm.panel.hidden = true;
+    }
+  });
+  const sell = midasNode({
+    tag: "BUTTON",
+    text: "Sat",
+    role: "tab",
+    id: "radix-_r_91_-trigger-sell",
+    dataGtmHandle: "order-side-switch",
+    onClick() {
+      sellForm.panel.fields.dataState = "active";
+      sellForm.panel.hidden = false;
+      buyForm.panel.fields.dataState = "inactive";
+      buyForm.panel.hidden = true;
+    }
+  });
+  const panel = midasNode({
+    tag: "DIV",
+    role: "dialog",
+    ariaModal: "true",
+    children: [header, buy, sell, buyForm.panel, sellForm.panel]
+  });
+  const root = midasNode({ tag: "DIV", children: [gizle, search, portfolio, panel] });
+  return {
+    root,
+    gizle,
+    search,
+    portfolio,
+    symbol,
+    buy,
+    sell,
+    buyAmount: buyForm.amount,
+    sellAmount: sellForm.amount,
+    buyMode: buyForm.mode,
+    sellMode: sellForm.mode,
+    buySubmit: buyForm.submit,
+    sellSubmit: sellForm.submit,
+    buyLimit: buyForm.limitInput,
+    sellLimit: sellForm.limitInput
+  };
+}
+
+async function waitForOrderResult(messages, timeoutMs = 1500) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs && !messages.some(message => message.type === "atlas:order-result")) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  return messages.find(message => message.type === "atlas:order-result")?.result;
+}
+
+test("Turkish UI labels, feedback-dismiss, and portfolio totals are never symbol or price selectors", () => {
+  for (const text of ["Gizle", "Arama", "Varlık", "Fiyat", "Pozisyon", "Adet", "Tutar", "Al", "Sat", "Tam ekran"]) {
+    const kinds = classifyOrderPanelCandidate({
+      tag: "button",
+      text,
+      dataGtmHandle: text === "Gizle" ? "feedback-dismiss" : text === "Arama" ? "global-search-open" : undefined,
+      selector: `[data-testid='label-${text}']`
+    });
+    assert.equal(kinds.includes("symbol"), false, text);
+  }
+  const mapped = mapProbeToSelectors([
+    { tag: "button", text: "Gizle", dataGtmHandle: "feedback-dismiss", selector: `[data-gtm-handle="feedback-dismiss"]`, kinds: ["symbol"] },
+    { tag: "div", text: "22$13.624,08$37,77(%0,28)", dataTestId: "portfolio-total", selector: "[data-testid='portfolio-total']", kinds: ["price"] },
+    { tag: "span", text: "KLAC", inOrderPanel: true, selector: "[data-testid='order-symbol']", kinds: classifyOrderPanelCandidate({ tag: "span", text: "KLAC", inOrderPanel: true, selector: "[data-testid='order-symbol']" }) },
+    { tag: "button", text: "Al", role: "tab", inOrderPanel: true, selector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`, kinds: ["buy"] },
+    { tag: "button", text: "Sat", role: "tab", inOrderPanel: true, selector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`, kinds: ["sell"] },
+    { tag: "input", placeholder: "0", nearbyText: "Adet", inOrderPanel: true, selector: `[data-state="active"] form input[placeholder="0"]`, kinds: ["amount"] },
+    { tag: "input", type: "text", inputMode: "numeric", nearbyText: "Limit fiyatı", inOrderPanel: true, selector: `form input[inputmode="numeric"]:not([placeholder="0"])`, kinds: ["price"] },
+    { tag: "button", text: "Emir ver", inOrderPanel: true, selector: `[data-gtm-handle="order-submit"]`, kinds: ["submit"] }
+  ]);
+  assert.equal(mapped.symbolSelector, "[data-testid='order-symbol']");
+  assert.notEqual(mapped.symbolSelector, `[data-gtm-handle="feedback-dismiss"]`);
+  assert.notEqual(mapped.priceSelector, "[data-testid='portfolio-total']");
+  assert.equal(mapped.priceSelector.includes("portfolio-total"), false);
+  assert.equal(isSpecificSelector(mapped.symbolSelector), true);
+});
+
+test("probeOrderPanel calibrates the Portfolio screen without a chart, Gizle, or portfolio total", () => {
+  const dom = buildPortfolioOrderPanelDom();
+  const { listeners, responses, sendResponse } = runMidasContent(dom, { respond: true });
+  listeners[0]({ type: "atlas:probe-order-panel" }, {}, sendResponse);
+  const report = responses[0]?.report;
+  assert.equal(responses[0]?.ok, true);
+  const selectors = mapProbeToSelectors(report.candidates);
+  assert.notEqual(selectors.symbolSelector, `[data-gtm-handle="feedback-dismiss"]`);
+  assert.equal(String(selectors.symbolSelector).includes("feedback-dismiss"), false);
+  assert.equal(String(selectors.symbolSelector).includes("Gizle"), false);
+  assert.equal(report.candidates.some(item => item.text === "Gizle" && (item.kinds || []).includes("symbol")), false);
+  assert.equal(report.candidates.some(item => item.text === "KLAC" && (item.kinds || []).includes("symbol")), true);
+  assert.notEqual(selectors.priceSelector, "[data-testid='portfolio-total']");
+  assert.equal(String(selectors.priceSelector).includes("portfolio-total"), false);
+  assert.equal(/22\$13\.624/.test(selectors.priceSelector), false);
+  assert.equal(
+    /data-state=["']active["']/.test(selectors.amountInputSelector)
+      || /order-submit/.test(selectors.amountInputSelector)
+      || (selectors.amountInputSelector.includes("placeholder") && !/-content-buy|-content-sell/.test(selectors.amountInputSelector)),
+    true
+  );
+  assert.equal(/-content-buy/.test(selectors.amountInputSelector), false);
+  const saved = normalizeOrderPanelSchema({
+    pageOrigin: "https://atlas.getmidas.com",
+    capturedAt: "2026-12-24T09:48:46.000Z",
+    candidates: report.candidates,
+    selectors
+  });
+  assert.equal(saved.calibrated, true);
+  assert.equal(isDomCalibrationValid(saved), true);
+});
+
+test("executeBrowserOrder dry-run succeeds for buy and sell on the Portfolio screen", async () => {
+  for (const side of ["buy", "sell"]) {
+    const dom = buildPortfolioOrderPanelDom();
+    const { listeners, messages, responses, sendResponse } = runMidasContent(dom, { respond: true });
+    listeners[0]({ type: "atlas:probe-order-panel" }, {}, sendResponse);
+    const selectors = mapProbeToSelectors(responses[0].report.candidates);
+    listeners[0]({
+      type: "atlas:execute-order",
+      order: {
+        clientOrderId: `bo_portfolio_${side}`,
+        mode: "browser_dry_run",
+        symbol: "KLAC",
+        side,
+        notionalUsd: 10,
+        expectedPrice: 742.50,
+        maxSlippagePercent: 0.5
+      },
+      schema: { selectors: { ...selectors, confirmButtonSelector: "" } }
+    });
+    const result = await waitForOrderResult(messages);
+    assert.equal(result?.status, "dry_run_ok", `${side}: ${result?.reason || "no result"}`);
+    assert.equal(result.clickedSubmit, false);
+    assert.equal(dom.buySubmit.clicks, 0);
+    assert.equal(dom.sellSubmit.clicks, 0);
+    const amount = side === "sell" ? dom.sellAmount : dom.buyAmount;
+    const mode = side === "sell" ? dom.sellMode : dom.buyMode;
+    assert.equal(String(amount.value), "10");
+    assert.equal(mode.fields.text, "Tutar");
+    assert.equal(result.trace.some(step => step.step === "symbol" && step.ok), true);
+    assert.equal(result.trace.some(step => step.step === "amount-mode" && /Tutar/.test(step.detail)), true);
+    assert.equal(result.trace.some(step => step.step === "amount" && step.ok), true);
+    assert.equal(result.trace.some(step => step.step === "price" && step.ok), true);
+    assert.equal(result.trace.some(step => step.step === "submit" && step.ok), true);
+    assert.equal(result.trace.some(step => step.step === "dry-run" && step.ok), true);
+  }
 });
