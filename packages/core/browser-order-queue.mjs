@@ -19,6 +19,14 @@ export const OPEN_BROWSER_STATUSES = Object.freeze(["pending", "claimed"]);
 export const RESULT_BROWSER_STATUSES = Object.freeze(["dry_run_ok", "submitted", "filled", "rejected"]);
 
 const MAX_ORDERS = 200;
+export const UNKNOWN_RESULT_REASON = "Sonuç bilinmiyor · Atlas'ta emri kontrol edip onaylayın";
+
+// A live order stays unresolved until the ledger reflects it or it is known not to have happened.
+export function isUnresolvedLiveOrder(order) {
+  if (order?.mode !== "browser_live") return false;
+  if (["pending", "claimed", "submitted"].includes(order.status)) return true;
+  return order.status === "filled" && !order.appliedAt;
+}
 
 function clip(value, max = 180) {
   return String(value || "").slice(0, max);
@@ -67,6 +75,13 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
     completedAt: typeof source.completedAt === "string" ? source.completedAt : null,
     reason: clip(source.reason, 220),
     neden: clip(source.neden || source.reason, 220),
+    intent: source.intent && typeof source.intent === "object" ? {
+      stop: Number.isFinite(source.intent.stop) ? source.intent.stop : null,
+      target: Number.isFinite(source.intent.target) ? source.intent.target : null,
+      reason: clip(source.intent.reason, 180)
+    } : null,
+    appliedAt: typeof source.appliedAt === "string" ? source.appliedAt : null,
+    awaitingReport: source.awaitingReport === true,
     trace: Array.isArray(source.trace) ? source.trace.slice(0, 20).map(step => ({
       step: clip(step?.step || step?.name, 40),
       ok: step?.ok !== false,
@@ -88,7 +103,7 @@ export function createBrowserOrderQueue({
   async function persist() {
     await writer(BROWSER_ORDERS_FILE, {
       schema: "atlas.browser-orders.v1",
-      orders: orders.slice(-MAX_ORDERS),
+      orders: newest(MAX_ORDERS),
       updatedAt: nowIso(nowFn)
     });
   }
@@ -99,7 +114,7 @@ export function createBrowserOrderQueue({
     const list = Array.isArray(saved?.orders) ? saved.orders : [];
     orders = [];
     claimedIds.clear();
-    for (const item of list.slice(-MAX_ORDERS)) {
+    for (const item of list) {
       try {
         const order = normalizeBrowserOrder(item, { nowFn, ttlMs });
         orders.push(order);
@@ -112,20 +127,42 @@ export function createBrowserOrderQueue({
     expireStale();
   }
 
+  function markUnknown(order) {
+    order.status = "submitted";
+    order.awaitingReport = true;
+    order.completedAt = nowIso(nowFn);
+    order.reason = UNKNOWN_RESULT_REASON;
+    order.neden = UNKNOWN_RESULT_REASON;
+  }
+
   function expireStale() {
     const now = nowFn();
     let changed = false;
     for (const order of orders) {
       if (!OPEN_BROWSER_STATUSES.includes(order.status)) continue;
-      if (Date.parse(order.expiresAt) > now) continue;
-      order.status = "expired";
-      order.completedAt = nowIso(nowFn);
-      order.reason = "Emir süresi doldu · 30 sn içinde işlenmedi";
-      order.neden = order.reason;
+      const liveClaimed = order.mode === "browser_live" && order.status === "claimed";
+      // A claimed live order may already have been clicked, so give it a full window after the claim.
+      const deadline = liveClaimed
+        ? Math.max(Date.parse(order.expiresAt), Date.parse(order.claimedAt) + ttlMs)
+        : Date.parse(order.expiresAt);
+      if (deadline > now) continue;
+      if (liveClaimed) {
+        markUnknown(order);
+      } else {
+        order.status = "expired";
+        order.completedAt = nowIso(nowFn);
+        order.reason = "Emir süresi doldu · 30 sn içinde işlenmedi";
+        order.neden = order.reason;
+      }
       claimedIds.add(order.clientOrderId);
       changed = true;
     }
     return changed;
+  }
+
+  // Unresolved live orders must never be trimmed or hidden by newer rows.
+  function newest(limit) {
+    return orders.filter((order, index) => index >= orders.length - limit || isUnresolvedLiveOrder(order));
   }
 
   function find(clientOrderId) {
@@ -142,7 +179,11 @@ export function createBrowserOrderQueue({
     async list({ limit = 40 } = {}) {
       await load();
       if (expireStale()) await persist();
-      return this.snapshot().slice(-Math.max(1, Math.min(limit, MAX_ORDERS))).reverse();
+      return this.recent(limit);
+    },
+    recent(limit) {
+      expireStale();
+      return newest(Math.max(1, Math.min(limit, MAX_ORDERS))).map(item => ({ ...item, trace: [...item.trace] })).reverse();
     },
     async enqueue(input = {}) {
       await load();
@@ -161,7 +202,7 @@ export function createBrowserOrderQueue({
         status: "pending"
       }, { nowFn, ttlMs });
       orders.push(order);
-      if (orders.length > MAX_ORDERS) orders = orders.slice(-MAX_ORDERS);
+      if (orders.length > MAX_ORDERS) orders = newest(MAX_ORDERS);
       await persist();
       return { order: { ...order }, duplicate: false };
     },
@@ -189,7 +230,7 @@ export function createBrowserOrderQueue({
       if (!order) throw new Error("Tarayıcı emri bulunamadı");
       if (order.status === "expired") throw new Error("Süresi dolmuş emir güncellenemez");
       if (order.status === "canceled") throw new Error("İptal edilen emir güncellenemez");
-      if (!["claimed", "pending"].includes(order.status) && RESULT_BROWSER_STATUSES.includes(order.status)) {
+      if (!["claimed", "pending"].includes(order.status) && !order.awaitingReport && RESULT_BROWSER_STATUSES.includes(order.status)) {
         throw new Error("Bu clientOrderId daha önce sonuçlandı · ikinci kez çalıştırılamaz");
       }
       const status = RESULT_BROWSER_STATUSES.includes(result.status) ? result.status : null;
@@ -198,6 +239,7 @@ export function createBrowserOrderQueue({
         throw new Error("Dry-Run emri gönderildi olarak işaretlenemez");
       }
       order.status = status;
+      order.awaitingReport = false;
       order.completedAt = nowIso(nowFn);
       order.reason = clip(result.reason || result.neden, 220);
       order.neden = clip(result.neden || result.reason, 220);
@@ -216,6 +258,11 @@ export function createBrowserOrderQueue({
       const canceled = [];
       for (const order of orders) {
         if (!OPEN_BROWSER_STATUSES.includes(order.status)) continue;
+        if (order.mode === "browser_live" && order.status === "claimed") {
+          markUnknown(order);
+          claimedIds.add(order.clientOrderId);
+          continue;
+        }
         order.status = "canceled";
         order.completedAt = nowIso(nowFn);
         order.reason = clip(reason, 220);
@@ -225,6 +272,37 @@ export function createBrowserOrderQueue({
       }
       await persist();
       return canceled;
+    },
+    async resolve(clientOrderId, outcome) {
+      await load();
+      expireStale();
+      const order = find(clientOrderId);
+      if (!order) throw new Error("Tarayıcı emri bulunamadı");
+      if (order.mode !== "browser_live" || order.status !== "submitted") {
+        throw new Error("Yalnızca sonucu belirsiz canlı emir elle sonuçlandırılabilir");
+      }
+      if (!["filled", "not_filled"].includes(outcome)) throw new Error("Sonuç filled veya not_filled olmalıdır");
+      order.status = outcome === "filled" ? "filled" : "rejected";
+      order.awaitingReport = false;
+      order.completedAt = nowIso(nowFn);
+      order.reason = outcome === "filled" ? "Kullanıcı onayı · emir gerçekleşti" : "Kullanıcı onayı · emir gerçekleşmedi";
+      order.neden = order.reason;
+      await persist();
+      return { ...order, trace: [...order.trace] };
+    },
+    unresolvedLive(sleeveId) {
+      expireStale();
+      return orders.filter(order => isUnresolvedLiveOrder(order) && (!sleeveId || order.sleeveId === sleeveId));
+    },
+    unappliedFills() {
+      return orders.filter(order => order.mode === "browser_live" && order.status === "filled" && !order.appliedAt)
+        .map(order => ({ ...order }));
+    },
+    async markApplied(clientOrderId) {
+      const order = find(clientOrderId);
+      if (!order) return;
+      order.appliedAt = nowIso(nowFn);
+      await persist();
     },
     liveOrdersToday(day = new Date(nowFn()).toISOString().slice(0, 10)) {
       expireStale();

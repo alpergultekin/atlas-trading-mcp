@@ -39,6 +39,11 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
   }
 
   try {
+    const resolveMatch = pathname.match(/^\/api\/bot\/orders\/([^/]+)\/resolve$/);
+    if (request.method === "POST" && resolveMatch) {
+      send(response, 200, await bot.resolveBrowserOrder(decodeURIComponent(resolveMatch[1]), await readJson(request)));
+      return true;
+    }
     if (request.method === "GET" && pathname === "/api/risk-policy") {
       send(response, 200, await bot.getPolicy());
       return true;

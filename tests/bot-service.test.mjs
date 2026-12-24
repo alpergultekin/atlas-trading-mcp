@@ -241,3 +241,52 @@ test("putPolicy capital decrease does not produce negative cash", async () => {
   assert.equal(ledgerDrawdownPercent(after) >= 0, true);
   await fs.rm(directory, { recursive: true, force: true });
 });
+
+test("a browser_live sleeve records a position only after the fill is confirmed", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-live-"));
+  const files = store(directory);
+  const samples = [
+    ["2026-12-21T14:40:00.000Z", { AAPL: 100, NVDA: 150 }],
+    ["2026-12-21T14:43:00.000Z", { AAPL: 100.4, NVDA: 150.05 }],
+    ["2026-12-21T14:46:00.000Z", { AAPL: 100.9, NVDA: 150.02 }]
+  ];
+  let index = 0;
+  const bot = createBotService({
+    directory,
+    ...files,
+    nowFn: () => Date.parse(samples[Math.min(index, samples.length - 1)][0]),
+    loadQuotes: async () => {
+      const [at, prices] = samples[Math.min(index, samples.length - 1)];
+      return quotesAt(at, prices);
+    },
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, liveGuardrails: { maxLiveOrderValue: 1000, maxLiveOrdersPerDay: 5, maxSlippagePercent: 0.5, requireDomCalibration: false } });
+  await bot.setMode("momentum");
+  await bot.updateSleeve("sleeve-1", { executionMode: "browser_live" });
+  await bot.start();
+  for (index = 1; index < samples.length; index += 1) await bot.cycle({ force: true });
+  assert.equal((await bot.getLedger()).positions.length, 0);
+  // An unclaimed order expires safely, so only the newest one may still be open.
+  const before = (await bot.listBrowserOrders()).orders;
+  const queued = before.filter(order => order.status === "pending");
+  assert.equal(queued.length, 1);
+  assert.equal(before.every(order => ["pending", "expired"].includes(order.status)), true);
+  assert.equal(queued[0].symbol, "AAPL");
+
+  index = samples.length - 1;
+  await bot.claimBrowserOrder();
+  await bot.reportBrowserOrder(queued[0].clientOrderId, { status: "submitted" });
+  await bot.cycle({ force: true });
+  assert.equal((await bot.getLedger()).positions.length, 0);
+  assert.equal((await bot.listBrowserOrders()).orders.length, before.length);
+
+  await bot.resolveBrowserOrder(queued[0].clientOrderId, { outcome: "filled" });
+  const ledger = await bot.getLedger();
+  assert.equal(ledger.positions[0]?.symbol, "AAPL");
+  assert.equal(ledger.trades.length, 1);
+  await assert.rejects(() => bot.resolveBrowserOrder(queued[0].clientOrderId, { outcome: "filled" }), /belirsiz/);
+  await fs.rm(directory, { recursive: true, force: true });
+});

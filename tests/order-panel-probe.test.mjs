@@ -1230,3 +1230,66 @@ test("span:has(+ [data-chart-instrument-price]) is never selected as priceSelect
   assert.notEqual(selectors.priceSelector, selectors.symbolSelector);
 });
 
+
+function liveDom({ confirmDelayMs, fillMessage }) {
+  const dom = buildMidasOrderPanelDom();
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+  };
+  const state = { confirm: midasNode({ tag: "BUTTON", text: "Onayla" }) };
+  const submitClick = dom.submit.click;
+  dom.submit.click = () => {
+    submitClick.call(dom.submit);
+    if (confirmDelayMs == null) return;
+    setTimeout(() => {
+      attach(midasNode({ tag: "DIV", role: "dialog", children: [state.confirm] }));
+    }, confirmDelayMs);
+  };
+  const confirmClick = state.confirm.click;
+  state.confirm.click = () => {
+    confirmClick.call(state.confirm);
+    if (fillMessage) attach(midasNode({ tag: "DIV", role: "status", text: fillMessage }));
+  };
+  return { dom, state };
+}
+
+async function runLiveOrder(dom) {
+  const { listeners, messages } = runMidasContent(dom);
+  listeners[0]({
+    type: "atlas:execute-order",
+    order: { clientOrderId: "bo_live", mode: "browser_live", symbol: "AAPL", side: "buy", notionalUsd: 10, expectedPrice: 190.25, maxSlippagePercent: 0.5 },
+    schema: {
+      selectors: {
+        symbolSelector: "span:has(+ [data-chart-instrument-price])",
+        buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+        sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+        amountInputSelector: `[id$="-content-buy"] form input[placeholder="0"]`,
+        priceSelector: `[data-chart-instrument-price]`,
+        submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+        confirmButtonSelector: ""
+      }
+    }
+  });
+  const started = Date.now();
+  while (Date.now() - started < 12_000 && !messages.some(message => message.type === "atlas:order-result")) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return messages.find(message => message.type === "atlas:order-result")?.result;
+}
+
+test("live order waits for a late confirm dialog and reads the fill message", async () => {
+  const { dom, state } = liveDom({ confirmDelayMs: 600, fillMessage: "AAPL alış emriniz gerçekleşti" });
+  const result = await runLiveOrder(dom);
+  assert.equal(state.confirm.clicks, 1);
+  assert.equal(dom.submit.clicks, 1);
+  assert.equal(result.clickedConfirm, true);
+  assert.equal(result.status, "filled");
+});
+
+test("live order stays unconfirmed when Atlas only says the order was received", async () => {
+  const { dom } = liveDom({ confirmDelayMs: 200, fillMessage: "AAPL alış emriniz alındı, gerçekleştiğinde bildireceğiz" });
+  const result = await runLiveOrder(dom);
+  assert.equal(result.status, "submitted");
+  assert.equal(result.clickedSubmit, true);
+});

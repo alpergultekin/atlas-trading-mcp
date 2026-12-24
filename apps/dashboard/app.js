@@ -728,6 +728,42 @@ function renderDecisions() {
   }).join("");
 }
 
+function renderUnresolvedLive() {
+  const box = $("#live-unresolved");
+  const list = $("#live-unresolved-list");
+  if (!box || !list) return;
+  const open = (state.browserOrders || []).filter(order => order.mode === "browser_live" && order.status === "submitted");
+  box.hidden = open.length === 0;
+  const key = open.map(order => order.clientOrderId).join(",");
+  if (list.dataset && list.dataset.key === key) return;
+  if (list.dataset) list.dataset.key = key;
+  list.replaceChildren(...open.map(order => {
+    const row = document.createElement("p");
+    const label = document.createElement("span");
+    label.textContent = `${order.side === "sell" ? "Sat" : "Al"} ${order.symbol} · $${order.notionalUsd} · ${new Date(order.createdAt).toLocaleTimeString("tr-TR")} `;
+    const buttons = [["filled", "Gerçekleşti"], ["not_filled", "Gerçekleşmedi"]].map(([outcome, text]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.addEventListener("click", () => resolveLiveOrder(order.clientOrderId, outcome));
+      return button;
+    });
+    row.append(label, ...buttons);
+    return row;
+  }));
+}
+
+async function resolveLiveOrder(clientOrderId, outcome) {
+  try {
+    const result = await request(`/api/bot/orders/${encodeURIComponent(clientOrderId)}/resolve`, jsonPost({ outcome }));
+    if (!result.ok) throw new Error(result.data?.error || "Emir sonucu kaydedilemedi.");
+    showToast("Emir sonucu kaydedildi.");
+    await refresh();
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
 function renderControls() {
   $("#bot-start").disabled = state.botRunning || state.killSwitch;
   $("#bot-stop").disabled = !state.botRunning;
@@ -768,6 +804,7 @@ function renderAll() {
   renderDecisions();
   renderControls();
   renderSettings();
+  renderUnresolvedLive();
   markSettingsFormsHydrated();
   state.forceSleeveFormSync = false;
   state.forceLiveGuardrailSync = false;

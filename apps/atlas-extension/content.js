@@ -1375,6 +1375,57 @@
     return toggle;
   }
 
+  const CONFIRM_LABELS = new Set(["onayla", "onay", "emri onayla", "confirm"]);
+  const FEEDBACK_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="alert"], [role="status"], [data-sonner-toast]';
+  const ORDER_OUTCOME_TIMEOUT_MS = 8000;
+
+  function visibleNodes(selector, root = document) {
+    try { return [...root.querySelectorAll(selector)].filter(node => isVisible(node)); } catch { return []; }
+  }
+
+  // Only a dialog that opened after the submit click may be confirmed.
+  function findConfirmButton(selector, before) {
+    const configured = selector ? visibleNodes(selector) : [];
+    const fromDialogs = visibleNodes('[role="dialog"], [role="alertdialog"]')
+      .filter(dialog => !before.has(dialog))
+      .flatMap(dialog => visibleNodes("button", dialog))
+      .filter(button => CONFIRM_LABELS.has(normalize(cellText(button))));
+    return [...configured, ...fromDialogs]
+      .find(node => !node.disabled && node.getAttribute?.("aria-disabled") !== "true") || null;
+  }
+
+  // "Filled" needs a new message naming this symbol; anything else stays unconfirmed.
+  function sawFillMessage(symbol, before) {
+    return visibleNodes(FEEDBACK_SELECTOR).some(node => {
+      const raw = fullText(node, 400);
+      if (before.get(node) === raw || !textHasSymbolToken(raw, symbol)) return false;
+      const text = normalize(raw);
+      return /\bemr/.test(text) && /\bgerceklesti\b/.test(text);
+    });
+  }
+
+  async function followSubmittedOrder(order, selectors, before, trace) {
+    let clickedConfirm = false;
+    const deadline = Date.now() + ORDER_OUTCOME_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await waitMs(200);
+      if (sawFillMessage(order.symbol, before)) {
+        trace.push({ step: "result", ok: true, detail: "Atlas gerçekleşti mesajı okundu" });
+        return { filled: true, clickedConfirm };
+      }
+      if (!clickedConfirm) {
+        const confirmNode = findConfirmButton(selectors.confirmButtonSelector, before);
+        if (confirmNode) {
+          confirmNode.click();
+          clickedConfirm = true;
+          trace.push({ step: "confirm", ok: true, detail: "Onayla tıklandı" });
+        }
+      }
+    }
+    trace.push({ step: "result", ok: false, detail: "Gerçekleşme mesajı görülmedi" });
+    return { filled: false, clickedConfirm };
+  }
+
   async function executeBrowserOrder(order, schema) {
     const trace = [];
     const reject = reason => ({ status: "rejected", reason, neden: reason, trace, clickedSubmit: false });
@@ -1450,15 +1501,27 @@
       return { status: "dry_run_ok", reason: "Dry-Run tamam · gönder tuşuna basılmadı", neden: "Dry-Run tamam · gönder tuşuna basılmadı", trace, clickedSubmit: false };
     }
     if (order.mode !== "browser_live") return reject("Tarayıcı emir kipi geçersiz");
+    const before = new Map(visibleNodes(FEEDBACK_SELECTOR).map(node => [node, fullText(node, 400)]));
     submitNode.click();
     trace.push({ step: "live-submit", ok: true, detail: "Emri Gönder tıklandı" });
-    const confirmNode = querySelectorSafe(selectors.confirmButtonSelector);
-    if (confirmNode && isVisible(confirmNode) && !confirmNode.disabled) {
-      confirmNode.click();
-      trace.push({ step: "confirm", ok: true, detail: "Onayla tıklandı" });
+    let outcome = { filled: false, clickedConfirm: false };
+    try {
+      outcome = await followSubmittedOrder(order, selectors, before, trace);
+    } catch {
+      // The submit click already happened, so this can never be reported as rejected.
+      trace.push({ step: "result", ok: false, detail: "Sonuç okunamadı" });
     }
-    await new Promise(resolve => setTimeout(resolve, 400));
-    return { status: "submitted", reason: "Tarayıcı emri gönderildi", neden: "Tarayıcı emri gönderildi", trace, clickedSubmit: true };
+    const reason = outcome.filled
+      ? "Atlas emrin gerçekleştiğini bildirdi"
+      : "Emir gönderildi, gerçekleşme doğrulanamadı · Atlas'tan kontrol edin";
+    return {
+      status: outcome.filled ? "filled" : "submitted",
+      reason,
+      neden: reason,
+      trace,
+      clickedSubmit: true,
+      clickedConfirm: outcome.clickedConfirm
+    };
   }
 
   function sendSnapshot({ force = false, manual = false } = {}) {

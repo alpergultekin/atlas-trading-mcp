@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tarayıcı Canlı kovada defter yalnızca gerçekleşme doğrulanınca güncellenir. Eklenti Emir ver sonrası onay penceresini en fazla 8 sn bekler; sembolü içeren “emir … gerçekleşti” mesajı görmezse sonuç belirsiz sayılır, kova yeni emir göndermez ve dashboard’da elle **Gerçekleşti / Gerçekleşmedi** onayı istenir. Sonuç bildirmeyen alınmış canlı emir artık “süresi doldu” veya “iptal” olmaz. Açık paper pozisyonu olan kova Tarayıcı Canlı’ya alınamaz; Kill Switch canlı kovanın pozisyonlarını defterden kapatmış gibi yazmaz.
 - Ayarlar çekmecesi, 2.5 sn arka plan yenilemesinde kullanıcının yazdığı **Maks. Canlı Emir** ve kova **Yürütme Modu** değerlerini geri yazmaz. Canlı limit kaydı `state.policy` içine işlenir; kova `browser_live` kaydı seçili kova durumunda hemen görünür.
 - Al/Sat Dry-Run gerçek Chrome’da `querySelectorAll` NodeList’inin `.find` taşımamasından düşmez: `queryAll` / `queryAllFrom` her zaman dizi döner. `priceSelector` yalnızca tam `[data-chart-instrument-price]` eşleşmesini alır; `span:has(+ [data-chart-instrument-price])` sembol span’i ve pozitif sayısal fiyatı olmayan adaylar fiyat seçicisi olmaz.
 - Al/Sat fiyat seçimi `$0,00` / `$1,50` özet span’lerini yok sayar: probe `[data-chart-instrument-price]` düğümünü fiyat adayı olarak yazar, şema önce grafik fiyatını sonra `Limit fiyatı` girişini seçer, çalışma anında görünür ama sıfır fiyatlı seçici atlanır. `Adet` → `Tutar` geçişinde `placeholder="0"` değeri `0,00` olsa da tutar alanı panel içinden bulunur; Dry-Run `$5` yazar ve `Emir ver` düğmesine basmaz.
