@@ -479,6 +479,8 @@ function midasNode(fields) {
       if (name === "data-gtm-handle") return fields.dataGtmHandle || null;
       if (name === "data-chart-instrument-price") return fields.chartPrice ? "" : null;
       if (name === "data-state") return fields.dataState || null;
+      if (name === "data-chart-instrument-trigger") return fields.chartTrigger ? "true" : null;
+      if (name === "data-gtm-instrument-id") return fields.instrumentId || null;
       if (name === "role") return fields.role || null;
       if (name === "type") return fields.type || null;
       if (name === "inputmode") return fields.inputMode || null;
@@ -662,6 +664,8 @@ function runMidasContent(dom, { respond = false, nodeList = false } = {}) {
     HTMLTextAreaElement: function HTMLTextAreaElement() {},
     Event: class { constructor(type) { this.type = type; } }
   };
+  context.KeyboardEvent = class { constructor(type, init) { this.type = type; this.key = init?.key; } };
+  document.dispatchEvent = () => true;
   context.globalThis = context;
   if (nodeList) {
     wrapQuerySelectorAllAsNodeList(document);
@@ -1320,4 +1324,93 @@ test("the market price wins over a limit price field saved as priceSelector", as
   }
   const result = messages.find(message => message.type === "atlas:order-result")?.result;
   assert.equal(result?.status, "dry_run_ok", JSON.stringify(result?.trace));
+});
+
+function searchDom({ startSymbol = "AAPL", results, ignoredClicks = 0 }) {
+  const dom = buildMidasOrderPanelDom();
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+    return node;
+  };
+  // The order form starts closed, as on a plain chart screen.
+  const form = dom.form;
+  const formHost = form.parentElement;
+  formHost.hidden = true;
+  const clicked = [];
+  let currentId = `id-${startSymbol}`;
+  const label = midasNode({ tag: "SPAN", text: startSymbol });
+  const buy = attach(midasNode({
+    tag: "BUTTON", text: "Al", dataGtmHandle: "chart-buy", instrumentId: currentId,
+    onClick(node) { if (node.clicks > ignoredClicks) formHost.hidden = false; }
+  }));
+  const trigger = attach(midasNode({
+    tag: "BUTTON", chartTrigger: true, children: [label],
+    onClick() {
+      attach(midasNode({ tag: "INPUT", type: "text", dataGtmHandle: "instrument-search-input-focus" }));
+      for (const [symbol, venue] of results) {
+        attach(midasNode({
+          tag: "DIV", dataGtmHandle: "instrument-search-result-select", instrumentId: `id-${symbol}`,
+          children: [midasNode({ tag: "P", text: symbol }), midasNode({ tag: "P", text: `${venue} • fon` })],
+          onClick() {
+            clicked.push(symbol);
+            label.textContent = symbol;
+            dom.symbol.textContent = symbol;
+            buy.fields.instrumentId = `id-${symbol}`;
+          }
+        }));
+      }
+    }
+  }));
+  return { dom, trigger, buy, clicked };
+}
+
+async function runSearchOrder(dom, symbol) {
+  const { listeners, messages } = runMidasContent(dom);
+  listeners[0]({
+    type: "atlas:execute-order",
+    order: { clientOrderId: "bo_search", mode: "browser_dry_run", symbol, side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5 },
+    schema: {
+      selectors: {
+        symbolSelector: "span:has(+ [data-chart-instrument-price])",
+        buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+        sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+        amountInputSelector: `[id$="-content-buy"] form input[placeholder="0"]`,
+        priceSelector: `[data-chart-instrument-price]`,
+        submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+        confirmButtonSelector: ""
+      }
+    }
+  });
+  const started = Date.now();
+  while (Date.now() - started < 12_000 && !messages.some(message => message.type === "atlas:order-result")) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return messages.find(message => message.type === "atlas:order-result")?.result;
+}
+
+test("the order symbol is searched, chosen exactly and its form opened", async () => {
+  const { dom, buy, clicked } = searchDom({ results: [["SOXS", "ARCA"], ["SOXL", "ARCA"]] });
+  const result = await runSearchOrder(dom, "SOXL");
+  assert.deepEqual(clicked, ["SOXL"]);
+  assert.equal(buy.clicks, 1);
+  assert.equal(result.status, "dry_run_ok", JSON.stringify(result.trace));
+  assert.equal(dom.submit.clicks, 0);
+});
+
+test("a look-alike or non-US result is never chosen", async () => {
+  const { dom, buy, clicked } = searchDom({ results: [["SOXS", "ARCA"], ["SOXL", "BIST"]] });
+  const result = await runSearchOrder(dom, "SOXL");
+  assert.deepEqual(clicked, []);
+  assert.equal(buy.clicks, 0);
+  assert.equal(result.status, "rejected");
+  assert.match(result.reason, /bulunamadı/);
+  assert.equal(dom.submit.clicks, 0);
+});
+
+test("a swallowed first click on the chart button is retried once", async () => {
+  const { dom, buy } = searchDom({ results: [["SOXL", "ARCA"]], ignoredClicks: 1 });
+  const result = await runSearchOrder(dom, "SOXL");
+  assert.equal(buy.clicks, 2);
+  assert.equal(result.status, "dry_run_ok", JSON.stringify(result.trace));
 });

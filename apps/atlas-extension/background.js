@@ -167,7 +167,7 @@ const FILL_CHECK_INTERVAL_MS = 30_000;
 const FILL_CHECK_WINDOW_MS = 15 * 60_000;
 const fillCheckedAt = new Map();
 
-// Several Atlas tabs may be open (chart and portfolio); orders belong to the one showing the order form.
+// Several Atlas tabs may be open (chart and portfolio); orders belong to one with a chart or an order form.
 async function atlasTabForOrders() {
   const tabs = await listAtlasTabs();
   for (const tab of tabs) {

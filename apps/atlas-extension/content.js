@@ -1436,6 +1436,94 @@
     return texts.slice(0, 10);
   }
 
+  const CHART_TRIGGER = "[data-chart-instrument-trigger]";
+  const SEARCH_INPUT = '[data-gtm-handle="instrument-search-input-focus"]';
+  const SEARCH_RESULT = '[data-gtm-handle="instrument-search-result-select"]';
+  const ORDER_SUBMIT = '[data-gtm-handle="order-submit"]';
+  const US_LISTING = /^(ARCA|NASDAQ|NYSE|AMEX|BATS)\b/;
+  const NAVIGATION_TIMEOUT_MS = 4000;
+
+  async function waitFor(read, timeoutMs = NAVIGATION_TIMEOUT_MS) {
+    const deadline = Date.now() + timeoutMs;
+    let value = read();
+    while (!value && Date.now() < deadline) {
+      await waitMs(100);
+      value = read();
+    }
+    return value || null;
+  }
+
+  function pressEscape() {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  }
+
+  function chartSymbol() {
+    const trigger = visibleNodes(CHART_TRIGGER)[0];
+    const label = trigger ? [...queryAll("span", trigger)][0] : null;
+    return label ? cellText(label).trim() : "";
+  }
+
+  // Only a US listing whose ticker is exactly the wanted one; SOXS must never pass for SOXL.
+  function exactSearchResults(symbol) {
+    return visibleNodes(SEARCH_RESULT).filter(result => {
+      const lines = [...queryAll("p", result)].map(node => cellText(node).trim());
+      return lines[0] === symbol && US_LISTING.test(lines[1] || "");
+    });
+  }
+
+  // Brings the order's symbol onto the chart with its order form open. Returns a reason on failure.
+  // Screens without a chart are left to the existing symbol check. Nothing here submits an order.
+  async function openOrderSymbol(order, trace) {
+    const symbol = String(order?.symbol || "");
+    const trigger = visibleNodes(CHART_TRIGGER)[0];
+    if (!trigger) return null;
+    const formOpen = () => visibleNodes(ORDER_SUBMIT).length > 0;
+    if (chartSymbol() === symbol && formOpen()) return null;
+    if (formOpen()) {
+      pressEscape();
+      if (!await waitFor(() => !formOpen())) return "Açık emir formu kapatılamadı";
+    }
+
+    let instrumentId = null;
+    if (chartSymbol() !== symbol) {
+      trigger.click();
+      const input = await waitFor(() => visibleNodes(SEARCH_INPUT)[0]);
+      if (!input) return "Atlas arama penceresi açılamadı";
+      setNativeValue(input, symbol);
+      const found = await waitFor(() => {
+        const results = exactSearchResults(symbol);
+        return results.length ? results : null;
+      });
+      if (!found || found.length !== 1) {
+        pressEscape();
+        return found ? "Aramada birden fazla aynı sembol çıktı" : "Sembol Atlas aramasında bulunamadı";
+      }
+      instrumentId = found[0].getAttribute("data-gtm-instrument-id");
+      found[0].click();
+      if (!await waitFor(() => chartSymbol() === symbol)) return "Grafik aranan sembole geçmedi";
+      // A click that arrives while the search popover is still closing is swallowed by Atlas.
+      await waitFor(() => !visibleNodes(SEARCH_INPUT).length);
+      await waitMs(400);
+      trace.push({ step: "search", ok: true, detail: symbol });
+    }
+
+    // The buy/sell button carries the instrument id, which must agree with the chosen search result.
+    const handle = order.side === "sell" ? "chart-sell" : "chart-buy";
+    const openButton = await waitFor(() => {
+      const buttons = visibleNodes(`[data-gtm-handle="${handle}"]`)
+        .filter(button => !instrumentId || button.getAttribute("data-gtm-instrument-id") === instrumentId);
+      return buttons.length === 1 ? buttons[0] : null;
+    });
+    if (!openButton) return "Grafikte bu sembolün Al/Sat düğmesi tek olarak bulunamadı";
+    openButton.click();
+    if (!await waitFor(formOpen, 2000)) {
+      openButton.click();
+      if (!await waitFor(formOpen)) return "Emir formu açılamadı";
+    }
+    trace.push({ step: "open-form", ok: true, detail: order.side === "sell" ? "Sat formu açıldı" : "Al formu açıldı" });
+    return null;
+  }
+
   async function executeBrowserOrder(order, schema) {
     const trace = [];
     const reject = reason => ({ status: "rejected", reason, neden: reason, trace, clickedSubmit: false });
@@ -1445,6 +1533,11 @@
       return reject("Sayfa kökeni https://atlas.getmidas.com değil · emir durduruldu");
     }
     trace.push({ step: "origin", ok: true, detail: "Atlas kökeni doğrulandı" });
+    const navigationFailure = await openOrderSymbol(order, trace);
+    if (navigationFailure) {
+      trace.push({ step: "search", ok: false, detail: navigationFailure });
+      return reject(navigationFailure);
+    }
     const symbolNode = querySelectorSafe(selectors.symbolSelector);
     const visibleSymbol = visibleOrderSymbol(symbolNode, order.symbol);
     if (!visibleSymbol) {
@@ -1601,7 +1694,8 @@
       return;
     }
     if (message?.type === "atlas:has-order-form") {
-      sendResponse({ ready: visibleNodes('[data-gtm-handle="order-submit"]').length > 0 });
+      // The chart can search for any symbol; a bare order form only serves the symbol it shows.
+      sendResponse({ ready: visibleNodes(ORDER_SUBMIT).length > 0 || visibleNodes(CHART_TRIGGER).length > 0 });
       return;
     }
     if (message?.type === "atlas:check-fill") {

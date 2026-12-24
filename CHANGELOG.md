@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Emrin sembolü grafikte açık değilse eklenti Atlas aramasında birebir sembollü ABD sonucunu seçer, grafiğin geçtiğini ve Al/Sat düğmesinin enstrüman kimliğinin eşleştiğini doğrulayıp emir formunu açar. Benzer semboller, BIST sonuçları ve belirsiz eşleşmeler reddedilir.
 - Sonucu belirsiz canlı emir için eklenti 30 saniyede bir (en fazla 15 dakika) bildirim panelini açıp okur. “… tarihinde $X fiyattan verdiğin SEMBOL limit alış/satış emrin gerçekleşti” kaydı, emrin verilme saati, limit fiyatı, sembol ve yön eşleşirse dolum doğrulanır. Birden fazla Atlas sekmesi açıksa emir, Al/Sat formu görünen sekmeye gönderilir.
 - Sonucu belirsiz canlı emir, emirden sonra yakalanan Atlas portföyünde hissenin adedi emir kadar (±%3) değiştiyse kendiliğinden gerçekleşmiş sayılır ve deftere gerçek adetle işlenir. Değişim yoksa veya belirsizse elle onay beklenir; emir hiçbir zaman otomatik “gerçekleşmedi” sayılmaz.
 - Fiyat sapması kontrolü artık limit fiyatı alanını değil, görünür grafik piyasa fiyatını okur; kalibrasyon limit alanını fiyat seçicisi olarak kaydetmiş olsa da.
