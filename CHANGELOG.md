@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Düzeltme: küsuratlı tutar Atlas'a virgülle yazılır; noktayla yazılınca `$99.61` alana `$9.961` olarak giriyordu. Reddedilen emirde tutar alanı temizlenir.
+- Taze Atlas portföyünde yeterli adet yoksa canlı satış gönderilmez.
 - Canlı emir ancak portföydeki adet değişimi **ve** Atlas bildirimi birlikte görülünce deftere işlenir (ya da elle işaretlenince).
 - Gerçekleşme bildirimi 15 dakika yerine gün içinde New York 20:00'ye kadar izlenir: ilk 15 dakika 30 sn'de bir, sonra 5 dk'da bir.
 - Canlı emir gönderildikten sonra Atlas tutar alanını boşaltırsa eklenti emir kartını kapatır. Dry-Run kartı açık kalır.

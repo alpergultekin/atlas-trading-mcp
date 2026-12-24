@@ -366,6 +366,13 @@ export function createBotService({
         return { blocked: true, neden: blocked };
       }
     }
+    const baseline = mode === "browser_live" ? portfolioBaseline(await loadPortfolioSafe(), order.symbol) : null;
+    // The user may have sold by hand, so a fresh portfolio overrules the bot's own record.
+    if (order.side === "sell" && baseline && baseline.quantity < Number(order.quantity) * (1 - FILL_QUANTITY_TOLERANCE)) {
+      const neden = `Atlas portföyünde yeterli adet yok · ${order.symbol} · satış gönderilmedi`;
+      sleeve.lastReason = neden;
+      return { blocked: true, neden };
+    }
     const executor = resolveExecutor(mode, {
       queue: orderQueue,
       getPolicy: async () => policy,
@@ -377,7 +384,7 @@ export function createBotService({
         ledger: sleeve.ledger,
         order: {
           ...order,
-          baseline: mode === "browser_live" ? portfolioBaseline(await loadPortfolioSafe(), order.symbol) : null,
+          baseline,
           sleeveId: sleeve.id,
           notionalUsd,
           expectedPrice: order.price,

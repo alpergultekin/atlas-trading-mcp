@@ -1431,3 +1431,32 @@ test("a live order closes the card once Atlas empties the amount", async () => {
     assert.equal(close.clicks, accepted ? 1 : 0);
   }
 });
+
+test("a decimal amount is typed the Turkish way and cleared when refused", async () => {
+  for (const refused of [false, true]) {
+    const dom = buildMidasOrderPanelDom();
+    const { listeners, messages } = runMidasContent(dom);
+    listeners[0]({
+      type: "atlas:execute-order",
+      order: { clientOrderId: "bo_dec", mode: "browser_dry_run", symbol: "AAPL", side: "buy", notionalUsd: 99.61, expectedPrice: refused ? 100 : 190.25, maxSlippagePercent: 0.5 },
+      schema: {
+        selectors: {
+          symbolSelector: "span:has(+ [data-chart-instrument-price])",
+          buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+          sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+          amountInputSelector: `[id$="-content-buy"] form input[placeholder="0"]`,
+          priceSelector: `[data-chart-instrument-price]`,
+          submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+          confirmButtonSelector: ""
+        }
+      }
+    });
+    const started = Date.now();
+    while (Date.now() - started < 12_000 && !messages.some(message => message.type === "atlas:order-result")) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const result = messages.find(message => message.type === "atlas:order-result")?.result;
+    assert.equal(result.status, refused ? "rejected" : "dry_run_ok");
+    assert.equal(dom.amount.value, refused ? "" : "99,61");
+  }
+});

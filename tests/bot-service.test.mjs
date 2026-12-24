@@ -285,6 +285,17 @@ test("a browser_live fill needs both the portfolio and the notification", async 
   const ledger = await bot.getLedger();
   assert.equal(ledger.positions[0]?.symbol, "AAPL");
   assert.equal(ledger.trades.length, 1);
+  // Sold by hand in Atlas: the stop fires, but there is nothing left to sell.
+  held = [];
+  now = Date.parse("2026-12-21T15:00:00.000Z");
+  price = 80;
+  await bot.cycle({ force: true });
+  assert.equal((await bot.listBrowserOrders()).orders.filter(item => item.side === "sell").length, 0);
+  // Control: with the shares visible again the same stop does send the sell.
+  held = [{ symbol: "AAPL", quantity: order.quantity, currency: "USD" }];
+  now += 10_000;
+  await bot.cycle({ force: true });
+  assert.equal((await bot.listBrowserOrders()).orders.filter(item => item.side === "sell").length, 1);
   await fs.rm(directory, { recursive: true, force: true });
 });
 

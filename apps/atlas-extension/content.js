@@ -1571,25 +1571,30 @@
       trace.push({ step: "amount", ok: false, detail: "Tutar alanı yok" });
       return reject("Tutar veya adet alanı bulunamadı");
     }
-    const amountValue = String(order.notionalUsd);
-    setNativeValue(amountNode, amountValue);
+    // Atlas reads Turkish numbers: a dot groups thousands, so "99.61" would become 9961.
+    setNativeValue(amountNode, String(order.notionalUsd).replace(".", ","));
+    // A refused order must not leave an amount behind that a click could still send.
+    const rejectFilled = message => {
+      setNativeValue(amountNode, "");
+      return reject(message);
+    };
     const readBack = String(amountNode.value || "");
-    const numeric = Number(String(readBack).replace(",", ".").replace(/[^\d.]/g, ""));
-    if (!(numeric > 0) || Math.abs(numeric - Number(amountValue)) > 0.011) {
+    const numeric = Number(readBack.replace(/[^\d,]/g, "").replace(",", "."));
+    if (!(numeric > 0) || Math.abs(numeric - order.notionalUsd) > 0.011) {
       trace.push({ step: "amount", ok: false, detail: readBack });
-      return reject("Tutar alanı yazılan değeri tutmadı");
+      return rejectFilled("Tutar alanı yazılan değeri tutmadı");
     }
     trace.push({ step: "amount", ok: true, detail: readBack });
     const priceNode = resolvePriceNode(selectors.priceSelector);
     const visiblePrice = parsePrice(readNodePrice(priceNode));
     if (!(order.expectedPrice > 0) || !(visiblePrice > 0)) {
       trace.push({ step: "price", ok: false, detail: "Fiyat okunamadı" });
-      return reject("Görünen fiyat veya beklenen fiyat okunamadı");
+      return rejectFilled("Görünen fiyat veya beklenen fiyat okunamadı");
     }
     const slip = Math.abs(visiblePrice - order.expectedPrice) / order.expectedPrice * 100;
     if (slip > Number(order.maxSlippagePercent)) {
       trace.push({ step: "price", ok: false, detail: `Sapma %${slip.toFixed(2)}` });
-      return reject(`Fiyat sapması limiti aşıldı · %${slip.toFixed(2)} > %${order.maxSlippagePercent}`);
+      return rejectFilled(`Fiyat sapması limiti aşıldı · %${slip.toFixed(2)} > %${order.maxSlippagePercent}`);
     }
     trace.push({ step: "price", ok: true, detail: `$${visiblePrice}` });
     const submitNode = (() => {
@@ -1602,11 +1607,11 @@
     })();
     if (!submitNode || !isVisible(submitNode)) {
       trace.push({ step: "submit", ok: false, detail: "Gönder düğmesi yok" });
-      return reject("Emri Gönder düğmesi bulunamadı");
+      return rejectFilled("Emri Gönder düğmesi bulunamadı");
     }
     if (submitNode.disabled || submitNode.getAttribute("aria-disabled") === "true") {
       trace.push({ step: "submit", ok: false, detail: "Gönder düğmesi kapalı" });
-      return reject("Emri Gönder düğmesi etkin değil");
+      return rejectFilled("Emri Gönder düğmesi etkin değil");
     }
     trace.push({ step: "submit", ok: true, detail: "Gönder düğmesi hazır" });
     if (order.mode === "browser_dry_run") {
