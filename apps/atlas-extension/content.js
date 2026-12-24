@@ -1481,13 +1481,34 @@
     });
   }
 
+  // Atlas is a workspace of modules; without a chart there is nothing to search or order from.
+  async function addChartModule(trace) {
+    const open = visibleNodes('[data-gtm-handle="module-add-open"]')[0];
+    if (!open) return null;
+    open.click();
+    const choice = await waitFor(() => visibleNodes('[data-gtm-handle="module-add-select"]')
+      .find(node => cellText(node).trim().startsWith("Gelişmiş grafik")));
+    if (!choice) {
+      pressEscape();
+      return "Atlas modül listesinde Gelişmiş grafik bulunamadı";
+    }
+    choice.click();
+    if (!await waitFor(() => visibleNodes(CHART_TRIGGER)[0])) return "Atlas grafiği eklenemedi";
+    trace.push({ step: "add-chart", ok: true, detail: "Gelişmiş grafik modülü eklendi" });
+    return null;
+  }
+
   // Brings the order's symbol onto the chart with its order form open. Returns a reason on failure.
   // Screens without a chart are left to the existing symbol check. Nothing here submits an order.
   async function openOrderSymbol(order, trace) {
     const symbol = String(order?.symbol || "");
+    const formOpen = () => visibleNodes(ORDER_SUBMIT).length > 0;
+    if (!visibleNodes(CHART_TRIGGER)[0] && !formOpen()) {
+      const failure = await addChartModule(trace);
+      if (failure) return failure;
+    }
     const trigger = visibleNodes(CHART_TRIGGER)[0];
     if (!trigger) return null;
-    const formOpen = () => visibleNodes(ORDER_SUBMIT).length > 0;
     if (chartSymbol() === symbol && formOpen()) return null;
     if (formOpen()) {
       // Escape does not close the Atlas order card; its close button does.

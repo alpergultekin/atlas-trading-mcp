@@ -1473,3 +1473,45 @@ test("an order card left open is closed with its close button before the next or
   assert.equal(close.clicks, 1);
   assert.equal(result.status, "rejected");
 });
+
+test("without a chart the chart module is added before the order", async () => {
+  const dom = buildMidasOrderPanelDom();
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+    return node;
+  };
+  dom.submit.hidden = true;
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "AAPL" })] });
+  const other = midasNode({ tag: "BUTTON", text: "Takip listesi", dataGtmHandle: "module-add-select" });
+  const choice = midasNode({ tag: "BUTTON", text: "Gelişmiş grafik", dataGtmHandle: "module-add-select", onClick: () => {
+    attach(trigger);
+    dom.submit.hidden = false;
+  } });
+  const open = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "module-add-open", onClick: () => { attach(other); attach(choice); } }));
+  const { listeners, messages } = runMidasContent(dom);
+  listeners[0]({
+    type: "atlas:execute-order",
+    order: { clientOrderId: "bo_add", mode: "browser_dry_run", symbol: "AAPL", side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5 },
+    schema: {
+      selectors: {
+        symbolSelector: "span:has(+ [data-chart-instrument-price])",
+        buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+        sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+        amountInputSelector: `[id$="-content-buy"] form input[placeholder="0"]`,
+        priceSelector: `[data-chart-instrument-price]`,
+        submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+        confirmButtonSelector: ""
+      }
+    }
+  });
+  const started = Date.now();
+  while (Date.now() - started < 12_000 && !messages.some(message => message.type === "atlas:order-result")) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  const result = messages.find(message => message.type === "atlas:order-result")?.result;
+  assert.equal(open.clicks, 1);
+  assert.equal(choice.clicks, 1);
+  assert.equal(other.clicks, 0);
+  assert.equal(result.status, "dry_run_ok");
+});
