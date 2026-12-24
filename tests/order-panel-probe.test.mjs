@@ -1460,3 +1460,16 @@ test("a decimal amount is typed the Turkish way and cleared when refused", async
     assert.equal(dom.amount.value, refused ? "" : "99,61");
   }
 });
+
+test("an order card left open is closed with its close button before the next order", async () => {
+  const { dom } = liveDom({});
+  const close = midasNode({ tag: "BUTTON", dataGtmHandle: "order-popover-close" });
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "DELL" })] });
+  for (const node of [close, trigger]) {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+  }
+  const result = await runLiveOrder(dom);
+  assert.equal(close.clicks, 1);
+  assert.equal(result.status, "rejected");
+});

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Düzeltme: açık kalan emir kartı Esc yerine kapatma düğmesiyle kapatılır; Esc çalışmadığı için sonraki emir reddediliyordu.
 - Düzeltme: küsuratlı tutar Atlas'a virgülle yazılır; noktayla yazılınca `$99.61` alana `$9.961` olarak giriyordu. Reddedilen emirde tutar alanı temizlenir.
 - Taze Atlas portföyünde yeterli adet yoksa canlı satış gönderilmez.
 - Canlı emir ancak portföydeki adet değişimi **ve** Atlas bildirimi birlikte görülünce deftere işlenir (ya da elle işaretlenince).

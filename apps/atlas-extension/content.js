@@ -1490,7 +1490,10 @@
     const formOpen = () => visibleNodes(ORDER_SUBMIT).length > 0;
     if (chartSymbol() === symbol && formOpen()) return null;
     if (formOpen()) {
-      pressEscape();
+      // Escape does not close the Atlas order card; its close button does.
+      const close = visibleNodes('[data-gtm-handle="order-popover-close"]')[0];
+      if (close) close.click();
+      else pressEscape();
       if (!await waitFor(() => !formOpen())) return "Açık emir formu kapatılamadı";
     }
 
