@@ -13,7 +13,9 @@ import {
   positionDailyReturnPct,
   usdDailyPnlReturn,
   weightedUsdHistoryReturn,
-  weightedUsdPeriodChange
+  weightedUsdHourlyReturn,
+  weightedUsdPeriodChange,
+  snapshotSpanReturn
 } from "../packages/core/performance-series.mjs";
 
 const now = Date.parse("2026-12-24T12:00:00.000Z");
@@ -186,4 +188,32 @@ test("computes weighted 1d 1w and 1m returns from daily closes", () => {
     period: "1w"
   });
   assert.equal(missing, null);
+});
+
+test("computes 24h span and hourly weighted returns from real bars", () => {
+  const span = snapshotSpanReturn([
+    { at: "2026-12-23T16:00:00.000Z", marketValue: 200 },
+    { at: "2026-12-24T12:00:00.000Z", marketValue: 220 }
+  ], point => point.marketValue, 20 * 60 * 60 * 1000);
+  assert.equal(span.available, true);
+  assert.equal(span.returnPct, 10);
+  const hour = 60 * 60 * 1000;
+  const hourly = weightedUsdHourlyReturn({
+    positions: [
+      { symbol: "AAPL", currency: "USD", quantity: 2, price: 120, positionValue: 240 },
+      { symbol: "THYAO", currency: "TRY", quantity: 10, price: 300, positionValue: 3000 }
+    ],
+    hourlyHistory: {
+      AAPL: [
+        { time: now - 26 * hour, close: 100 },
+        { time: now - 24 * hour, close: 110 },
+        { time: now - hour, close: 118 }
+      ]
+    },
+    now
+  });
+  assert.equal(hourly.positions[0].startPrice, 110);
+  assert.equal(hourly.positions[0].endPrice, 120);
+  assert.equal(hourly.returnPct, 9.09);
+  assert.equal(JSON.stringify(hourly).includes("THYAO"), false);
 });

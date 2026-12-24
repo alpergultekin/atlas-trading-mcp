@@ -19,7 +19,8 @@ const candidates = [
   "packages/core/multi-asset-orb-paper.mjs",
   "packages/core/snapshot-status.mjs",
   "packages/core/portfolio-comparison.mjs",
-  "packages/core/performance-series.mjs"
+  "packages/core/performance-series.mjs",
+  "packages/core/bot-window-return.mjs"
 ];
 const failures = [];
 for (const relative of candidates) {

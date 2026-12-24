@@ -4,6 +4,7 @@ import { US_BROAD_UNIVERSE, US_EQUITY_UNIVERSE } from "./us-universe.mjs";
 const day = 86400;
 const cache = new Map();
 const barCache = new Map();
+const hourlyCache = new Map();
 const intradayCache = new Map();
 
 export const YAHOO_EXTENDED_MAX_AGE_MS = 12 * 60_000;
@@ -146,6 +147,25 @@ async function fetchExtendedChartSeries(ticker, market) {
   const series = (await response.json()).chart?.result?.[0];
   if (series?.meta?.symbol !== ticker || series.meta.currency !== (market === "BIST" ? "TRY" : "USD")) throw new Error("Unexpected instrument");
   return series;
+}
+
+async function fetchHourlyChartSeries(ticker, market) {
+  const response = await fetch(`https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1h&range=5d&includePrePost=true`, {
+    headers: {"User-Agent":"Mozilla/5.0"}, signal: AbortSignal.timeout(8000), redirect: "error"
+  });
+  if (!response.ok) throw new Error("Hourly provider unavailable");
+  const series = (await response.json()).chart?.result?.[0];
+  if (series?.meta?.symbol !== ticker || series.meta.currency !== (market === "BIST" ? "TRY" : "USD")) throw new Error("Unexpected instrument");
+  return series;
+}
+
+export function loadHourlyBars(symbol, market = "US") {
+  const ticker = tickerFor(symbol, market);
+  if (!ticker) return Promise.resolve(null);
+  return cachedPromise(hourlyCache, market + ":" + ticker, async () => {
+    const bars = parseIntradayBars(await fetchHourlyChartSeries(ticker, market));
+    return bars.length ? bars : null;
+  }, 12 * 60_000);
 }
 
 export function loadExtendedHoursBars(symbol, market = "US") {
