@@ -765,6 +765,28 @@
     return /^\$?\s*\d+(?:[.,]\d+)?$/.test(value);
   }
 
+  function parsePrice(value) {
+    const match = String(value || "").replace(",", ".").match(/(\d+(?:\.\d+)?)/);
+    const price = match ? Number(match[1]) : NaN;
+    return Number.isFinite(price) && price > 0 ? price : null;
+  }
+
+  function hasPositivePriceText(text) {
+    return parsePrice(text) > 0;
+  }
+
+  function isZeroLikeAmountPlaceholder(value) {
+    return /^\$?\s*0(?:[.,]0+)?$/.test(String(value || "").trim());
+  }
+
+  function nearbyLooksLikePriceField(hint) {
+    return /\b(limit|fiyat|fiyati|price|stop)\b/.test(hint);
+  }
+
+  function nearbyLooksLikeAmountField(hint) {
+    return /\b(tutar|adet|miktar|alinabilir|satilabilir|usd)\b/.test(hint);
+  }
+
   function isBlockedSymbolCandidate(candidate) {
     const handle = String(candidate?.dataGtmHandle || "");
     const selector = String(candidate?.selector || "");
@@ -1014,7 +1036,8 @@
         kinds.push("amount");
       }
     }
-    if (!isPortfolioSummaryText(candidate.text) && (priceLikeInput || isSingleInstrumentPriceText(candidate.text) || (priceHint && candidate.inOrderPanel))) {
+    const chartPriceNode = /data-chart-instrument-price/.test(String(candidate.selector || ""));
+    if (chartPriceNode || (!isPortfolioSummaryText(candidate.text) && (priceLikeInput || (isSingleInstrumentPriceText(candidate.text) && hasPositivePriceText(candidate.text)) || (priceHint && candidate.inOrderPanel && hasPositivePriceText(candidate.text))))) {
       kinds.push("price");
     }
     if (candidate.dataGtmHandle === "order-submit" || /\b(emri gonder|emir gonder|emir ver|gonder|submit|alis emri|satis emri|devam)\b/.test(blob)) kinds.push("submit");
@@ -1052,6 +1075,7 @@
         inOrderPanel: elementInOrderPanel(element, panels),
         selector: stableSelector(element)
       };
+      if (element.getAttribute?.("data-chart-instrument-price") != null) return;
       const kinds = classifyProbeCandidate(candidate);
       if (!kinds.length) return;
       const key = `${candidate.selector}|${candidate.text}|${kinds.join(",")}`;
@@ -1059,26 +1083,51 @@
       seen.add(key);
       candidates.push({ ...candidate, kinds });
     };
+    const addChartInstrumentPrice = priceNode => {
+      if (candidates.length >= 80 || !priceNode || !isVisible(priceNode)) return;
+      const tag = priceNode.tagName.toLowerCase();
+      const candidate = {
+        tag,
+        text: cellText(priceNode),
+        ariaLabel: priceNode.getAttribute("aria-label"),
+        placeholder: priceNode.getAttribute("placeholder"),
+        dataTestId: priceNode.getAttribute("data-testid") || priceNode.getAttribute("data-test-id"),
+        dataGtmHandle: priceNode.getAttribute("data-gtm-handle"),
+        role: priceNode.getAttribute("role"),
+        type: priceNode.getAttribute("type") || priceNode.type || null,
+        inputMode: priceNode.getAttribute("inputmode") || priceNode.inputMode || null,
+        name: priceNode.getAttribute("name") || priceNode.name || null,
+        id: priceNode.id || null,
+        nearbyText: null,
+        inOrderPanel: elementInOrderPanel(priceNode, panels),
+        selector: "[data-chart-instrument-price]"
+      };
+      const kinds = [...new Set(["price", ...classifyProbeCandidate(candidate)])];
+      const key = `${candidate.selector}|${candidate.text}|price`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      candidates.push({ ...candidate, kinds });
+    };
+    for (const priceNode of queryAllScopes("[data-chart-instrument-price]", scopes)) {
+      addChartInstrumentPrice(priceNode);
+      const header = priceNode.parentElement;
+      if (!header) continue;
+      for (const node of [header, ...header.children || []]) {
+        const text = cellText(node).trim();
+        if (isOrderPanelTicker(text)) visitProbeNode(node);
+      }
+    }
     for (const element of queryAllScopes(PROBE_INTERACTIVE_SELECTOR, scopes)) visitProbeNode(element);
     for (const panel of panels) {
       for (const element of queryAll(PROBE_PANEL_HEADER_SELECTOR, panel)) visitProbeNode(element);
       for (const element of collectPanelDescendants(panel)) {
         if (!isVisible(element)) continue;
         const text = cellText(element).trim();
-        if (isOrderPanelTicker(text) || isSingleInstrumentPriceText(text)) visitProbeNode(element);
+        if (isOrderPanelTicker(text) || (isSingleInstrumentPriceText(text) && hasPositivePriceText(text))) visitProbeNode(element);
         if (element.tagName === "INPUT" || element.tagName === "TEXTAREA") {
           const hint = normalize(nearbyInputText(element));
-          if (/\blimit\b/.test(hint) || /\bfiyat\b/.test(hint)) visitProbeNode(element);
+          if (/\blimit\b/.test(hint) || /\bfiyat\b/.test(hint) || /\bfiyati\b/.test(hint)) visitProbeNode(element);
         }
-      }
-    }
-    for (const priceNode of queryAllScopes("[data-chart-instrument-price]", scopes)) {
-      visitProbeNode(priceNode);
-      const header = priceNode.parentElement;
-      if (!header) continue;
-      for (const node of [header, ...header.children || []]) {
-        const text = cellText(node).trim();
-        if (isOrderPanelTicker(text)) visitProbeNode(node);
       }
     }
     return {
@@ -1103,16 +1152,14 @@
     element.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function parsePrice(value) {
-    const match = String(value || "").replace(",", ".").match(/(\d+(?:\.\d+)?)/);
-    const price = match ? Number(match[1]) : NaN;
-    return Number.isFinite(price) && price > 0 ? price : null;
-  }
-
   function readNodePrice(node) {
     if (!node) return "";
     if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") return String(node.value || "");
     return cellText(node);
+  }
+
+  function nodeHasPositivePrice(node) {
+    return Boolean(node) && parsePrice(readNodePrice(node)) > 0;
   }
 
   function fullText(node, max = 4000) {
@@ -1142,7 +1189,85 @@
     return "";
   }
 
-  function resolveAmountInput(selector, side) {
+  function isFormAmountInput(element) {
+    if (!element || (element.tagName !== "INPUT" && element.tagName !== "TEXTAREA")) return false;
+    const type = String(element.getAttribute?.("type") || element.type || "text").toLowerCase();
+    const mode = String(element.getAttribute?.("inputmode") || element.inputMode || "").toLowerCase();
+    return ["", "text", "number", "tel"].includes(type) || mode === "numeric" || mode === "decimal";
+  }
+
+  function fieldGroupHint(element) {
+    const bits = [];
+    const wrapped = element.closest?.("label");
+    if (wrapped) bits.push(cellText(wrapped));
+    if (element.previousElementSibling) bits.push(cellText(element.previousElementSibling).slice(0, 80));
+    const parent = element.parentElement;
+    if (parent && parent.tagName !== "FORM") bits.push(cellText(parent).slice(0, 80));
+    bits.push(element.getAttribute?.("aria-label") || "");
+    bits.push(element.getAttribute?.("placeholder") || "");
+    return normalize(bits.filter(Boolean).join(" "));
+  }
+
+  function isLimitPriceInput(element) {
+    if (!isFormAmountInput(element)) return false;
+    const hint = fieldGroupHint(element);
+    if (nearbyLooksLikeAmountField(hint)) return false;
+    return nearbyLooksLikePriceField(hint);
+  }
+
+  function isAmountFieldInput(element) {
+    if (!isFormAmountInput(element) || !isVisible(element) || isLimitPriceInput(element)) return false;
+    const hint = fieldGroupHint(element);
+    if (nearbyLooksLikeAmountField(hint)) return true;
+    if (nearbyLooksLikePriceField(hint)) return false;
+    return isZeroLikeAmountPlaceholder(element.getAttribute?.("placeholder"));
+  }
+
+  function findActiveOrderForm() {
+    const activeForm = querySelectorSafe('[data-state="active"] form')
+      || querySelectorSafe('[role="tabpanel"][data-state="active"] form');
+    if (activeForm && isVisible(activeForm)) return activeForm;
+    const toggleForm = visibleModeToggle()?.closest?.("form");
+    if (toggleForm) return toggleForm;
+    const submitForm = querySelectorSafe('[data-gtm-handle="order-submit"]')?.closest?.("form");
+    if (submitForm) return submitForm;
+    const panel = findActiveOrderPanelContainer();
+    return panel?.querySelector?.("form") || null;
+  }
+
+  function amountInputNearModeToggle(form) {
+    const toggle = (form && queryAll('[data-gtm-handle="multi-mode-input-cycle"]', form).find(node => isVisible(node)))
+      || visibleModeToggle();
+    if (!toggle) return null;
+    let current = toggle.parentElement;
+    for (let depth = 0; current && depth < 4; depth += 1, current = current.parentElement) {
+      if (form && current !== form && !form.contains?.(current)) break;
+      if (current.tagName !== "DIV" && current !== form) continue;
+      const inputs = [...queryAll("input, textarea", current)].filter(node => isVisible(node) && isFormAmountInput(node) && !isLimitPriceInput(node));
+      const preferred = inputs.find(isAmountFieldInput) || inputs.find(node => isZeroLikeAmountPlaceholder(node.getAttribute?.("placeholder"))) || inputs[0];
+      if (preferred) return preferred;
+      if (current === form) break;
+    }
+    return null;
+  }
+
+  function findAmountInputFallback() {
+    const form = findActiveOrderForm();
+    const nearToggle = amountInputNearModeToggle(form);
+    if (nearToggle) return nearToggle;
+    const roots = [form, findActiveOrderPanelContainer()].filter(Boolean);
+    for (const root of roots) {
+      const inputs = [...queryAll('input[inputmode="numeric"], input[inputmode="decimal"], input[type="text"], input[type="number"], input:not([type]), textarea', root)]
+        .filter(node => isVisible(node) && isFormAmountInput(node) && !isLimitPriceInput(node));
+      const preferred = inputs.find(node => nearbyLooksLikeAmountField(fieldGroupHint(node)))
+        || inputs.find(isAmountFieldInput)
+        || inputs.find(node => !nearbyLooksLikePriceField(fieldGroupHint(node)));
+      if (preferred) return preferred;
+    }
+    return null;
+  }
+
+  function lookupAmountInput(selector, side) {
     const tried = [];
     const consider = value => {
       if (!value || tried.includes(value)) return null;
@@ -1162,25 +1287,41 @@
     }
     if (!node && side === "sell") node = consider(`[id$="-content-sell"] form input[placeholder="0"]`);
     if (!node && side !== "sell") node = consider(`[id$="-content-buy"] form input[placeholder="0"]`);
+    if (!node) node = findAmountInputFallback();
     return node;
   }
 
+  async function resolveAmountInput(selector, side) {
+    let node = lookupAmountInput(selector, side);
+    if (node) return node;
+    await waitMs(80);
+    return lookupAmountInput(selector, side);
+  }
+
   function resolvePriceNode(selector) {
+    const usable = node => {
+      if (!node || !nodeHasPositivePrice(node)) return false;
+      if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") return isVisible(node);
+      return isVisible(node);
+    };
     const direct = querySelectorSafe(selector);
-    if (direct && (direct.tagName === "INPUT" || direct.tagName === "TEXTAREA" || isVisible(direct))) return direct;
+    if (usable(direct)) return direct;
     const chartPrice = querySelectorSafe("[data-chart-instrument-price]");
-    if (chartPrice && isVisible(chartPrice)) return chartPrice;
+    if (usable(chartPrice)) return chartPrice;
     const panel = findActiveOrderPanelContainer();
-    if (!panel) return direct;
-    for (const input of queryAll('form input[inputmode="numeric"], form input[inputmode="decimal"]', panel)) {
-      if (!isVisible(input) || input.getAttribute("placeholder") === "0") continue;
+    const limitRoot = panel || document;
+    for (const input of queryAll('form input[inputmode="numeric"], form input[inputmode="decimal"], form input[inputmode="numeric"]:not([placeholder="0"])', limitRoot)) {
+      if (!usable(input) || isAmountFieldInput(input) || isZeroLikeAmountPlaceholder(input.getAttribute("placeholder"))) continue;
       const hint = normalize(nearbyInputText(input));
-      if (/\blimit\b/.test(hint) || /\bfiyat\b/.test(hint)) return input;
+      if (nearbyLooksLikePriceField(hint) || /\blimit\b/.test(hint) || /\bfiyat\b/.test(hint)) return input;
     }
-    for (const node of collectPanelDescendants(panel)) {
-      if (isVisible(node) && isSingleInstrumentPriceText(cellText(node))) return node;
+    if (panel) {
+      for (const node of collectPanelDescendants(panel)) {
+        const text = cellText(node);
+        if (isVisible(node) && isSingleInstrumentPriceText(text) && hasPositivePriceText(text)) return node;
+      }
     }
-    return direct;
+    return usable(direct) ? direct : (usable(chartPrice) ? chartPrice : null);
   }
 
   function waitMs(ms) {
@@ -1255,7 +1396,7 @@
     trace.push({ step: "side", ok: true, detail: order.side === "sell" ? "Sat seçildi" : "Al seçildi" });
     const modeFailure = await ensureTutarMode(order, trace, reject);
     if (modeFailure?.status === "rejected") return modeFailure;
-    const amountNode = resolveAmountInput(selectors.amountInputSelector, order.side);
+    const amountNode = await resolveAmountInput(selectors.amountInputSelector, order.side);
     if (!amountNode || !isVisible(amountNode)) {
       trace.push({ step: "amount", ok: false, detail: "Tutar alanı yok" });
       return reject("Tutar veya adet alanı bulunamadı");
