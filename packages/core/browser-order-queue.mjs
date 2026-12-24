@@ -80,6 +80,13 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
       target: Number.isFinite(source.intent.target) ? source.intent.target : null,
       reason: clip(source.intent.reason, 180)
     } : null,
+    baseline: Number.isFinite(source.baseline?.quantity) ? {
+      quantity: source.baseline.quantity,
+      count: Number(source.baseline.count) || 0,
+      capturedAt: clip(source.baseline.capturedAt, 40)
+    } : null,
+    filledQuantity: Number(source.filledQuantity) > 0 ? Number(source.filledQuantity) : null,
+    limitPrice: Number(source.limitPrice) > 0 ? Number(source.limitPrice) : null,
     appliedAt: typeof source.appliedAt === "string" ? source.appliedAt : null,
     awaitingReport: source.awaitingReport === true,
     trace: Array.isArray(source.trace) ? source.trace.slice(0, 20).map(step => ({
@@ -240,6 +247,7 @@ export function createBrowserOrderQueue({
       }
       order.status = status;
       order.awaitingReport = false;
+      if (Number(result.limitPrice) > 0) order.limitPrice = Number(result.limitPrice);
       order.completedAt = nowIso(nowFn);
       order.reason = clip(result.reason || result.neden, 220);
       order.neden = clip(result.neden || result.reason, 220);
@@ -289,6 +297,17 @@ export function createBrowserOrderQueue({
       order.neden = order.reason;
       await persist();
       return { ...order, trace: [...order.trace] };
+    },
+    async confirmFill(clientOrderId, quantity, evidence = "Atlas portföyünde adet değişimi görüldü") {
+      const order = find(clientOrderId);
+      if (order?.mode !== "browser_live" || order.status !== "submitted" || !(quantity > 0)) return;
+      order.status = "filled";
+      order.awaitingReport = false;
+      order.filledQuantity = quantity;
+      order.completedAt = nowIso(nowFn);
+      order.reason = evidence;
+      order.neden = order.reason;
+      await persist();
     },
     unresolvedLive(sleeveId) {
       expireStale();

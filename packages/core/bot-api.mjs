@@ -27,7 +27,7 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
     || pathname === "/api/atlas/orders"
     || pathname === "/api/atlas/orders/claim"
     || pathname === "/api/atlas/orders/test-dry-run"
-    || /^\/api\/atlas\/orders\/[^/]+\/result$/.test(pathname);
+    || /^\/api\/atlas\/orders\/[^/]+\/(result|notifications)$/.test(pathname);
   const botPath = pathname === "/api/risk-policy" || pathname.startsWith("/api/bot/") || pathname.startsWith("/api/paper/") || atlasOrderPath;
   if (!botPath) return false;
 
@@ -185,6 +185,11 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
     const resultMatch = pathname.match(/^\/api\/atlas\/orders\/([^/]+)\/result$/);
     if (request.method === "POST" && resultMatch) {
       send(response, 200, await bot.reportBrowserOrder(decodeURIComponent(resultMatch[1]), await readJson(request)));
+      return true;
+    }
+    const notificationMatch = pathname.match(/^\/api\/atlas\/orders\/([^/]+)\/notifications$/);
+    if (request.method === "POST" && notificationMatch) {
+      send(response, 200, await bot.confirmFromNotifications(decodeURIComponent(notificationMatch[1]), await readJson(request)));
       return true;
     }
     send(response, 404, { error: "Not found" });

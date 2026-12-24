@@ -242,6 +242,45 @@ test("putPolicy capital decrease does not produce negative cash", async () => {
   await fs.rm(directory, { recursive: true, force: true });
 });
 
+test("a browser_live fill is confirmed from the portfolio without the user", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-reconcile-"));
+  const files = store(directory);
+  let now = Date.parse("2026-12-21T14:40:00.000Z");
+  let price = 100;
+  let held = [];
+  const bot = createBotService({
+    directory,
+    ...files,
+    nowFn: () => now,
+    loadQuotes: async () => quotesAt(new Date(now).toISOString(), { AAPL: price, NVDA: 150 }),
+    loadPortfolio: async () => ({ connected: true, stale: false, snapshot: { capturedAt: new Date(now).toISOString(), positions: held } }),
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, liveGuardrails: { maxLiveOrderValue: 1000, maxLiveOrdersPerDay: 5, maxSlippagePercent: 0.5, requireDomCalibration: false } });
+  await bot.setMode("momentum");
+  await bot.updateSleeve("sleeve-1", { executionMode: "browser_live" });
+  await bot.start();
+  for (const [at, next] of [["2026-12-21T14:43:00.000Z", 100.4], ["2026-12-21T14:46:00.000Z", 100.9]]) {
+    now = Date.parse(at);
+    price = next;
+    await bot.cycle({ force: true });
+  }
+  const order = (await bot.claimBrowserOrder()).order;
+  await bot.reportBrowserOrder(order.clientOrderId, { status: "submitted" });
+  now += 5_000;
+  await bot.listBrowserOrders();
+  assert.equal((await bot.getLedger()).positions.length, 0);
+  held = [{ symbol: "AAPL", quantity: order.quantity, currency: "USD" }];
+  now += 5_000;
+  await bot.listBrowserOrders();
+  const ledger = await bot.getLedger();
+  assert.equal(ledger.positions[0]?.symbol, "AAPL");
+  assert.equal(ledger.trades.length, 1);
+  await fs.rm(directory, { recursive: true, force: true });
+});
+
 test("a browser_live sleeve records a position only after the fill is confirmed", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-live-"));
   const files = store(directory);

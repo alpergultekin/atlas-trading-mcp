@@ -1,3 +1,4 @@
+import { FILL_QUANTITY_TOLERANCE, filledQuantity, notificationConfirmsFill, portfolioBaseline } from "./live-fill-reconcile.mjs";
 import { atlasObservations, extendedAtlasBars, regularAtlasBars } from "./atlas-observations.mjs";
 import { appendDecision, readDecisions } from "./decision-log.mjs";
 import { evaluateProtectiveExits } from "./evaluate-risk.mjs";
@@ -282,6 +283,16 @@ export function createBotService({
     }, { directory });
   }
 
+  async function reconcileLiveFills() {
+    const waiting = orderQueue.unresolvedLive().filter(order => order.status === "submitted" && order.baseline);
+    if (!waiting.length) return;
+    const portfolio = await loadPortfolioSafe();
+    for (const order of waiting) {
+      const quantity = filledQuantity(order, portfolio);
+      if (quantity) await orderQueue.confirmFill(order.clientOrderId, quantity);
+    }
+  }
+
   // Ledger changes for live sleeves happen only here, after a confirmed fill.
   async function settleLiveFills() {
     let applied = 0;
@@ -289,12 +300,17 @@ export function createBotService({
       const sleeve = sleeves.find(item => item.id === order.sleeveId);
       if (sleeve) {
         try {
+          let quantity = order.filledQuantity || order.quantity || order.notionalUsd / order.expectedPrice;
+          const price = order.filledQuantity ? order.notionalUsd / order.filledQuantity : order.expectedPrice;
+          const held = sleeve.ledger.positions.find(item => item.symbol === order.symbol)?.quantity;
+          // A dollar-sized sell differs slightly from the recorded quantity; close the position instead of leaving dust.
+          if (order.side === "sell" && held && Math.abs(held - quantity) <= held * FILL_QUANTITY_TOLERANCE) quantity = held;
           sleeve.ledger = applyLedgerOrder({
             ledger: sleeve.ledger,
             side: order.side,
             symbol: order.symbol,
-            quantity: order.quantity || order.notionalUsd / order.expectedPrice,
-            price: order.expectedPrice,
+            quantity,
+            price,
             stop: order.intent?.stop,
             target: order.intent?.target,
             reason: order.intent?.reason,
@@ -353,6 +369,7 @@ export function createBotService({
         ledger: sleeve.ledger,
         order: {
           ...order,
+          baseline: mode === "browser_live" ? portfolioBaseline(await loadPortfolioSafe(), order.symbol) : null,
           sleeveId: sleeve.id,
           notionalUsd,
           expectedPrice: order.price,
@@ -869,6 +886,7 @@ export function createBotService({
     const now = nowFn();
     const time = new Date(now).toISOString();
     try {
+      await reconcileLiveFills();
       await settleLiveFills();
       const atlasQuotes = await loadQuotes();
       const phaseInfo = marketPhase(new Date(now));
@@ -1549,6 +1567,9 @@ export function createBotService({
     },
     async listBrowserOrders(limit = 40) {
       await ready;
+      // The extension polls this list, so fills are confirmed even while no sleeve is running.
+      await reconcileLiveFills();
+      if (!runningCycle && await settleLiveFills()) await persist();
       const orders = await orderQueue.list({ limit });
       return {
         killSwitch: policy.killSwitch,
@@ -1570,6 +1591,18 @@ export function createBotService({
       // A running cycle holds a copy of the ledger; it settles this fill itself when it finishes.
       if (!runningCycle && await settleLiveFills()) await persist();
       return order;
+    },
+    async confirmFromNotifications(clientOrderId, body = {}) {
+      await ready;
+      // The portfolio has the real quantity, so it gets the first chance.
+      await reconcileLiveFills();
+      const order = orderQueue.unresolvedLive().find(item => item.clientOrderId === clientOrderId);
+      const confirmed = notificationConfirmsFill(order, body.texts);
+      if (confirmed) {
+        await orderQueue.confirmFill(clientOrderId, order.notionalUsd / order.limitPrice, "Atlas bildirimi: emir gerçekleşti");
+      }
+      if (!runningCycle && await settleLiveFills()) await persist();
+      return { confirmed };
     },
     async resolveBrowserOrder(clientOrderId, body = {}) {
       await ready;

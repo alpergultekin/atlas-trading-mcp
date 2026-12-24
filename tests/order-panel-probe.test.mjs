@@ -1231,7 +1231,7 @@ test("span:has(+ [data-chart-instrument-price]) is never selected as priceSelect
 });
 
 
-function liveDom({ confirmDelayMs, fillMessage }) {
+function liveDom({ confirmDelayMs, oldFillMessage }) {
   const dom = buildMidasOrderPanelDom();
   const attach = node => {
     node.parentElement = dom.root;
@@ -1249,7 +1249,7 @@ function liveDom({ confirmDelayMs, fillMessage }) {
   const confirmClick = state.confirm.click;
   state.confirm.click = () => {
     confirmClick.call(state.confirm);
-    if (fillMessage) attach(midasNode({ tag: "DIV", role: "status", text: fillMessage }));
+    if (oldFillMessage) attach(midasNode({ tag: "DIV", role: "dialog", text: oldFillMessage }));
   };
   return { dom, state };
 }
@@ -1278,18 +1278,46 @@ async function runLiveOrder(dom) {
   return messages.find(message => message.type === "atlas:order-result")?.result;
 }
 
-test("live order waits for a late confirm dialog and reads the fill message", async () => {
-  const { dom, state } = liveDom({ confirmDelayMs: 600, fillMessage: "AAPL alış emriniz gerçekleşti" });
+test("live order waits for a late confirm dialog and leaves the fill unconfirmed", async () => {
+  const { dom, state } = liveDom({ confirmDelayMs: 600, oldFillMessage: "SOXL ve AAPL limit alış emrin gerçekleşti" });
   const result = await runLiveOrder(dom);
   assert.equal(state.confirm.clicks, 1);
   assert.equal(dom.submit.clicks, 1);
   assert.equal(result.clickedConfirm, true);
-  assert.equal(result.status, "filled");
+  assert.equal(result.status, "submitted");
 });
 
-test("live order stays unconfirmed when Atlas only says the order was received", async () => {
-  const { dom } = liveDom({ confirmDelayMs: 200, fillMessage: "AAPL alış emriniz alındı, gerçekleştiğinde bildireceğiz" });
+test("live order without a confirm dialog is submitted once and stays unconfirmed", async () => {
+  const { dom } = liveDom({});
   const result = await runLiveOrder(dom);
+  assert.equal(dom.submit.clicks, 1);
   assert.equal(result.status, "submitted");
-  assert.equal(result.clickedSubmit, true);
+  assert.equal(result.clickedConfirm, false);
+});
+
+test("the market price wins over a limit price field saved as priceSelector", async () => {
+  const dom = buildMidasOrderPanelDom();
+  dom.limitInput.value = "195.00";
+  const { listeners, messages } = runMidasContent(dom);
+  listeners[0]({
+    type: "atlas:execute-order",
+    order: { clientOrderId: "bo_limit", mode: "browser_dry_run", symbol: "AAPL", side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5 },
+    schema: {
+      selectors: {
+        symbolSelector: "span:has(+ [data-chart-instrument-price])",
+        buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+        sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+        amountInputSelector: `[id$="-content-buy"] form input[placeholder="0"]`,
+        priceSelector: 'form input[inputmode="numeric"]:not([placeholder="0"])',
+        submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+        confirmButtonSelector: ""
+      }
+    }
+  });
+  const started = Date.now();
+  while (Date.now() - started < 2000 && !messages.some(message => message.type === "atlas:order-result")) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const result = messages.find(message => message.type === "atlas:order-result")?.result;
+  assert.equal(result?.status, "dry_run_ok", JSON.stringify(result?.trace));
 });

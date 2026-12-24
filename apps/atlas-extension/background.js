@@ -163,9 +163,32 @@ async function localApi(pathname, { method = "GET", body } = {}) {
   return data;
 }
 
+const FILL_CHECK_INTERVAL_MS = 30_000;
+const FILL_CHECK_WINDOW_MS = 15 * 60_000;
+const fillCheckedAt = new Map();
+
+// Several Atlas tabs may be open (chart and portfolio); orders belong to the one showing the order form.
 async function atlasTabForOrders() {
   const tabs = await listAtlasTabs();
+  for (const tab of tabs) {
+    try {
+      if ((await chrome.tabs.sendMessage(tab.id, { type: "atlas:has-order-form" }))?.ready) return tab;
+    } catch {
+      // A tab without the content script cannot take the order yet.
+    }
+  }
   return tabs[0] || null;
+}
+
+async function checkPendingFill(tabId, orders) {
+  const now = Date.now();
+  const order = (orders || []).find(item => item.mode === "browser_live" && item.status === "submitted" && item.limitPrice
+    && now - Date.parse(item.createdAt) < FILL_CHECK_WINDOW_MS
+    && now - (fillCheckedAt.get(item.clientOrderId) || 0) >= FILL_CHECK_INTERVAL_MS);
+  if (!order) return false;
+  fillCheckedAt.set(order.clientOrderId, now);
+  await sendToAtlasTab(tabId, { type: "atlas:check-fill", order: { clientOrderId: order.clientOrderId, symbol: order.symbol } });
+  return true;
 }
 
 function isMissingReceiver(error) {
@@ -279,7 +302,8 @@ async function pollBrowserOrders() {
       }
     }
     const listed = await localApi("/api/atlas/orders");
-    if (listed?.claimed > 0) return;
+    // One action per poll, so reading notifications never overlaps an order being placed.
+    if (await checkPendingFill(tab.id, listed?.orders)) return;
     const claimed = await localApi("/api/atlas/orders/claim", { method: "POST", body: {} });
     if (!claimed?.order) return;
     await sendToAtlasTab(tab.id, {
@@ -401,6 +425,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })().catch(error => {
       sendResponse({ ok: false, error: error?.message || "Emir sonucu yazılamadı" });
     });
+    return true;
+  }
+
+  if (message?.type === "atlas:fill-notifications") {
+    let senderOrigin = "";
+    try { senderOrigin = new URL(sender.url || "").origin; } catch {}
+    if (senderOrigin !== ATLAS_ORIGIN) {
+      sendResponse({ ok: false, error: "Untrusted message sender" });
+      return false;
+    }
+    localApi(`/api/atlas/orders/${encodeURIComponent(message.clientOrderId)}/notifications`, { method: "POST", body: { texts: message.texts } })
+      .then(() => sendResponse({ ok: true }))
+      .catch(error => sendResponse({ ok: false, error: error?.message || "Bildirim yazılamadı" }));
     return true;
   }
 
