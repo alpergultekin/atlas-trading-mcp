@@ -2,10 +2,10 @@ const NATIVE_HOST = "com.alpergultekin.atlas_trading";
 const ATLAS_ORIGIN = "https://atlas.getmidas.com";
 const ATLAS_TAB_URL = "https://atlas.getmidas.com/*";
 const LOCAL_API = "http://127.0.0.1:4173";
-const ORDER_POLL_MS = 1500;
+const ORDER_POLL_MS = 4000;
 const MAX_ROWS = 300;
 const CAPTURE_ALARM = "atlas-visible-quote-refresh";
-const CAPTURE_POLL_MS = 10_000;
+const CAPTURE_POLL_MS = 15_000;
 const NO_TABLE_GRACE_MS = 30_000;
 const PROBE_COOLDOWN_MS = 10_000;
 const SELECTOR_TOTAL = 7;
@@ -464,7 +464,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status !== "complete" || !isAtlasTab(tab)) return;
   readCaptureState().then(state => {
     if (!state.active) return;
-    return ensureCaptureOnTab(tabId).then(() => refreshOpenAtlasTabs({ force: true }));
+    if (state.tabIds.includes(tabId)) {
+      return requestSnapshot(tabId, { force: true });
+    }
+    return ensureCaptureOnTab(tabId);
   }).catch(() => {});
 });
 

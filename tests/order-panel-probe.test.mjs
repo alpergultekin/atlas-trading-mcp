@@ -102,6 +102,8 @@ test("content.js probe catalogs order-panel fields without clicking", () => {
     location: { origin: "https://atlas.getmidas.com" },
     getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
     MutationObserver: class { observe() {} disconnect() {} },
+    requestIdleCallback(callback) { callback({ didTimeout: false, timeRemaining: () => 50 }); return 1; },
+    cancelIdleCallback() {},
     setTimeout: () => 1,
     clearTimeout() {},
     setInterval: () => 1,
@@ -282,6 +284,8 @@ function runProbe(documentNodes, extra = {}) {
       observe(_target, options) { observeCalls.push(options); }
       disconnect() {}
     },
+    requestIdleCallback(callback) { callback({ didTimeout: false, timeRemaining: () => 50 }); return 1; },
+    cancelIdleCallback() {},
     setTimeout: () => 1,
     clearTimeout() {},
     setInterval: () => 1,
@@ -318,7 +322,7 @@ test("content.js probe finds Midas form inputs without scanning generic div/span
   assert.notEqual(selectors.submitButtonSelector, "[data-gtm-handle='chart-buy']");
 });
 
-test("content.js probe reads open shadow roots and skips characterData observation", () => {
+test("content.js probe reads open shadow roots and skips MutationObserver capture", () => {
   const shadowAmount = probeNode({ tag: "INPUT", type: "tel", inputMode: "numeric", ariaLabel: "Tutar" });
   const shadowRoot = {
     querySelectorAll(selector) {
@@ -332,9 +336,9 @@ test("content.js probe reads open shadow roots and skips characterData observati
   listeners[0]({ type: "atlas:probe-order-panel" });
   const report = messages.find(message => message.type === "atlas:order-panel-probe")?.payload;
   assert.equal(report.candidates.some(item => item.kinds.includes("amount")), true);
-  assert.equal(observeCalls[0]?.characterData, undefined);
-  assert.equal(observeCalls[0]?.childList, true);
-  assert.match(contentScript, /CAPTURE_DEBOUNCE_MS = 3000/);
-  assert.match(contentScript, /CAPTURE_MIN_GAP_MS = 2500/);
+  assert.equal(observeCalls.length, 0);
+  assert.equal(contentScript.includes("MutationObserver"), false);
+  assert.match(contentScript, /CAPTURE_MIN_GAP_MS = 8000/);
+  assert.match(contentScript, /requestIdleCallback/);
   assert.match(contentScript, /document\.hidden/);
 });

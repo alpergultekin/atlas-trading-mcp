@@ -31,10 +31,11 @@ test("extension keeps pushing visible Atlas quotes while the dashboard tab is in
   assert.match(background, /atlas-visible-quote-refresh/);
   assert.match(background, /https:\/\/atlas\.getmidas\.com\/\*/);
   assert.match(background, /atlas:request-snapshot/);
-  assert.match(background, /CAPTURE_POLL_MS = 10_000/);
+  assert.match(background, /CAPTURE_POLL_MS = 15_000/);
+  assert.match(background, /ORDER_POLL_MS = 4000/);
   assert.match(content, /atlas:request-snapshot/);
   assert.match(content, /document\.hidden/);
-  assert.match(content, /sendSnapshot\(\{ force: true \}\)/);
+  assert.match(content, /scheduleIdleSnapshot\(\{ force: true/);
   assert.equal(/fetch\(['"]https?:\/\//.test(background), false);
   assert.equal(/fetch\(['"]https?:\/\//.test(content), false);
 });
