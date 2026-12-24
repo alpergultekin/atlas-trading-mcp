@@ -104,7 +104,9 @@ export function createBrowserOrderExecutor({
         notionalUsd,
         quantity: order?.quantity,
         expectedPrice: order?.expectedPrice ?? order?.price,
-        maxSlippagePercent: order?.maxSlippagePercent ?? policy?.liveGuardrails?.maxSlippagePercent ?? 0.5
+        maxSlippagePercent: order?.maxSlippagePercent ?? policy?.liveGuardrails?.maxSlippagePercent ?? 0.5,
+        baseline: order?.baseline,
+        intent: { stop: order?.stop, target: order?.target, reason: order?.reason }
       });
       return {
         ledger,

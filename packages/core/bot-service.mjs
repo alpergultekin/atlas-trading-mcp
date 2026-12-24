@@ -1,3 +1,4 @@
+import { FILL_QUANTITY_TOLERANCE, filledQuantity, notificationConfirmsFill, portfolioBaseline } from "./live-fill-reconcile.mjs";
 import { atlasObservations, extendedAtlasBars, regularAtlasBars } from "./atlas-observations.mjs";
 import { appendDecision, readDecisions } from "./decision-log.mjs";
 import { evaluateProtectiveExits } from "./evaluate-risk.mjs";
@@ -15,7 +16,7 @@ import { usdQuotes } from "./modes/contract.mjs";
 import { bypassedConvictionSummary, isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
 import { MODE_SIGNALS_FILE, runSignalPipeline, signalToDecision } from "./signal-pipeline.mjs";
 import { runRiskGate } from "./risk-gate.mjs";
-import {
+import { applyLedgerOrder,
   applyCapitalDelta,
   closeLedgerPosition,
   createPaperLedger,
@@ -282,6 +283,51 @@ export function createBotService({
     }, { directory });
   }
 
+  async function reconcileLiveFills() {
+    const waiting = orderQueue.unresolvedLive().filter(order => order.status === "submitted" && order.baseline);
+    if (!waiting.length) return;
+    const portfolio = await loadPortfolioSafe();
+    for (const order of waiting) {
+      const quantity = filledQuantity(order, portfolio);
+      if (quantity) await orderQueue.confirmFill(order.clientOrderId, quantity);
+    }
+  }
+
+  // Ledger changes for live sleeves happen only here, after a confirmed fill.
+  async function settleLiveFills() {
+    let applied = 0;
+    for (const order of orderQueue.unappliedFills()) {
+      const sleeve = sleeves.find(item => item.id === order.sleeveId);
+      if (sleeve) {
+        try {
+          let quantity = order.filledQuantity || order.quantity || order.notionalUsd / order.expectedPrice;
+          const price = order.filledQuantity ? order.notionalUsd / order.filledQuantity : order.expectedPrice;
+          const held = sleeve.ledger.positions.find(item => item.symbol === order.symbol)?.quantity;
+          // A dollar-sized sell differs slightly from the recorded quantity; close the position instead of leaving dust.
+          if (order.side === "sell" && held && Math.abs(held - quantity) <= held * FILL_QUANTITY_TOLERANCE) quantity = held;
+          sleeve.ledger = applyLedgerOrder({
+            ledger: sleeve.ledger,
+            side: order.side,
+            symbol: order.symbol,
+            quantity,
+            price,
+            stop: order.intent?.stop,
+            target: order.intent?.target,
+            reason: order.intent?.reason,
+            time: order.completedAt,
+            mode: "browser_live"
+          });
+          sleeve.lastReason = `Canlı emir gerçekleşti · ${order.symbol}`;
+        } catch (error) {
+          sleeve.lastReason = `Canlı emir deftere işlenemedi · ${order.symbol} · ${error.message}`.slice(0, 180);
+        }
+      }
+      await orderQueue.markApplied(order.clientOrderId);
+      applied += 1;
+    }
+    return applied;
+  }
+
   async function enqueueBrowserOrder(sleeve, order) {
     const mode = sleeve?.executionMode || "paper";
     if (mode === "paper") return null;
@@ -292,6 +338,13 @@ export function createBotService({
     }
     const notionalUsd = Number(order.notionalUsd ?? (Number(order.quantity) * Number(order.price)));
     if (mode === "browser_live") {
+      const open = orderQueue.unresolvedLive(sleeve.id)
+        .find(item => order.side === "buy" || item.symbol === order.symbol);
+      if (open) {
+        const neden = `Önceki canlı emir sonuçlanmadı · ${open.symbol} · yeni emir gönderilmedi`;
+        sleeve.lastReason = neden;
+        return { blocked: true, neden };
+      }
       const blocked = liveGuardrailBlock({
         mode,
         notionalUsd,
@@ -316,6 +369,7 @@ export function createBotService({
         ledger: sleeve.ledger,
         order: {
           ...order,
+          baseline: mode === "browser_live" ? portfolioBaseline(await loadPortfolioSafe(), order.symbol) : null,
           sleeveId: sleeve.id,
           notionalUsd,
           expectedPrice: order.price,
@@ -559,22 +613,26 @@ export function createBotService({
         }, sleeve);
         continue;
       }
-      const executed = await executor.execute({
-        ledger,
-        order: { side: exit.reason === "stop" ? "stop" : "sell", symbol: exit.symbol, quantity: verdict.quantity, price: verdict.price, reason: exit.reason, time }
-      });
-      ledger = executed.ledger;
+      const live = sleeve.executionMode === "browser_live";
+      if (!live) {
+        const executed = await executor.execute({
+          ledger,
+          order: { side: exit.reason === "stop" ? "stop" : "sell", symbol: exit.symbol, quantity: verdict.quantity, price: verdict.price, reason: exit.reason, time }
+        });
+        ledger = executed.ledger;
+      }
       const browserExit = await enqueueBrowserOrder(sleeve, {
         side: "sell",
         symbol: exit.symbol,
         quantity: verdict.quantity,
-        price: verdict.price
+        price: verdict.price,
+        reason: exit.reason
       });
       await log({
-        time, mode: sleeve.mode, symbol: exit.symbol, action: "sell",
+        time, mode: sleeve.mode, symbol: exit.symbol, action: live && browserExit?.blocked ? "hold" : "sell",
         reason: browserExit?.blocked
           ? browserExit.neden
-          : (exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı"),
+          : `${exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı"}${live ? " · canlı emir gerçekleşme bekliyor" : ""}`,
         price: verdict.price, quantity: verdict.quantity, checks: verdict.checks, dataAgeMs,
         dataSource, sessionPhase: phaseInfo.phase, riskGate: verdict
       }, sleeve);
@@ -756,30 +814,34 @@ export function createBotService({
         else sleeve.lastReason = decision.reason || "Bekle";
         continue;
       }
-      const executed = await executor.execute({
-        ledger,
-        order: {
-          side: decision.action,
-          symbol: decision.symbol,
-          quantity: verdict.quantity,
-          price: verdict.price,
-          stop: decision.stop ?? verdict.stop,
-          target: decision.target,
-          reason: decision.reason,
-          time
-        }
-      });
-      ledger = executed.ledger;
+      const live = sleeve.executionMode === "browser_live";
+      const intent = { stop: decision.stop ?? verdict.stop, target: decision.target, reason: decision.reason };
+      if (!live) {
+        const executed = await executor.execute({
+          ledger,
+          order: {
+            side: decision.action,
+            symbol: decision.symbol,
+            quantity: verdict.quantity,
+            price: verdict.price,
+            ...intent,
+            time
+          }
+        });
+        ledger = executed.ledger;
+      }
       const browserFill = await enqueueBrowserOrder(sleeve, {
         side: decision.action,
         symbol: decision.symbol,
         quantity: verdict.quantity,
-        price: verdict.price
+        price: verdict.price,
+        ...intent
       });
-      sleeve.lastReason = browserFill?.blocked ? browserFill.neden : decision.reason;
+      const liveNote = live ? "Canlı emir gerçekleşme bekliyor · " : "";
+      sleeve.lastReason = browserFill?.blocked ? browserFill.neden : `${liveNote}${decision.reason}`;
       await log({
-        time, mode: sleeve.mode, symbol: decision.symbol, action: decision.action,
-        reason: browserFill?.blocked ? browserFill.neden : decision.reason, price: verdict.price, quantity: verdict.quantity,
+        time, mode: sleeve.mode, symbol: decision.symbol, action: live && browserFill?.blocked ? "hold" : decision.action,
+        reason: browserFill?.blocked ? browserFill.neden : `${liveNote}${decision.reason}`, price: verdict.price, quantity: verdict.quantity,
         checks: verdict.checks, dataAgeMs,
         dataSource, sessionPhase: phaseInfo.phase,
         regime: pipeline.regime, signal: pipeline.topSignal, riskGate: verdict,
@@ -824,6 +886,8 @@ export function createBotService({
     const now = nowFn();
     const time = new Date(now).toISOString();
     try {
+      await reconcileLiveFills();
+      await settleLiveFills();
       const atlasQuotes = await loadQuotes();
       const phaseInfo = marketPhase(new Date(now));
       const clockNow = marketClock(new Date(now));
@@ -897,6 +961,8 @@ export function createBotService({
           }, sleeve);
         }
       }
+      // Fills reported while this cycle was running are applied now that sleeve ledgers are written back.
+      await settleLiveFills();
       await persist();
       return statusPayload();
     } catch (error) {
@@ -970,7 +1036,7 @@ export function createBotService({
       executionMode: sleeve.executionMode || "paper",
       liveGuardrails: { ...(policy.liveGuardrails || {}) },
       orderPanel: publicOrderPanelSchema(orderPanelSchema),
-      browserOrders: orderQueue.snapshot().slice(-12).reverse(),
+      browserOrders: orderQueue.recent(12),
       policy: publicRiskPolicy(risk),
       regime: lastRegime.regime || "neutral",
       dataSource: lastPipeline?.dataSource || lastDataSource,
@@ -1336,6 +1402,9 @@ export function createBotService({
       if (body.executionMode !== undefined) {
         const nextMode = normalizeExecutionMode(body.executionMode, sleeve.executionMode || "paper");
         if (nextMode === "browser_live") {
+          if (sleeve.executionMode !== "browser_live" && sleeve.ledger.positions.length) {
+            throw new Error("Kovada açık paper pozisyon var · Tarayıcı Canlı için defteri sıfırlayın veya boş kova açın");
+          }
           const otherLive = sleeves.find(item => item.id !== sleeve.id && item.executionMode === "browser_live");
           if (otherLive) throw new Error("Aynı anda yalnızca 1 kova Tarayıcı Canlı olabilir");
           if (policy.liveGuardrails?.requireDomCalibration !== false && !orderPanelSchema?.calibrated) {
@@ -1395,6 +1464,11 @@ export function createBotService({
         }
         const time = new Date(nowFn()).toISOString();
         for (const sleeve of sleeves) {
+          if (sleeve.executionMode === "browser_live") {
+            // Real holdings cannot be closed from the ledger; leave them recorded.
+            if (sleeve.ledger.positions.length) sleeve.lastReason = "Kill Switch açık · canlı pozisyonları Atlas'tan elle kapatın";
+            continue;
+          }
           for (const position of [...sleeve.ledger.positions]) {
             const quote = usdQuotes(quotes).find(item => item.symbol === position.symbol);
             const price = quote?.price || position.lastPrice;
@@ -1493,6 +1567,9 @@ export function createBotService({
     },
     async listBrowserOrders(limit = 40) {
       await ready;
+      // The extension polls this list, so fills are confirmed even while no sleeve is running.
+      await reconcileLiveFills();
+      if (!runningCycle && await settleLiveFills()) await persist();
       const orders = await orderQueue.list({ limit });
       return {
         killSwitch: policy.killSwitch,
@@ -1510,7 +1587,28 @@ export function createBotService({
     },
     async reportBrowserOrder(clientOrderId, body = {}) {
       await ready;
-      return orderQueue.report(clientOrderId, body);
+      const order = await orderQueue.report(clientOrderId, body);
+      // A running cycle holds a copy of the ledger; it settles this fill itself when it finishes.
+      if (!runningCycle && await settleLiveFills()) await persist();
+      return order;
+    },
+    async confirmFromNotifications(clientOrderId, body = {}) {
+      await ready;
+      // The portfolio has the real quantity, so it gets the first chance.
+      await reconcileLiveFills();
+      const order = orderQueue.unresolvedLive().find(item => item.clientOrderId === clientOrderId);
+      const confirmed = notificationConfirmsFill(order, body.texts);
+      if (confirmed) {
+        await orderQueue.confirmFill(clientOrderId, order.notionalUsd / order.limitPrice, "Atlas bildirimi: emir gerçekleşti");
+      }
+      if (!runningCycle && await settleLiveFills()) await persist();
+      return { confirmed };
+    },
+    async resolveBrowserOrder(clientOrderId, body = {}) {
+      await ready;
+      const order = await orderQueue.resolve(clientOrderId, body.outcome);
+      if (!runningCycle && await settleLiveFills()) await persist();
+      return { order };
     },
     async testDryRun(body = {}) {
       await ready;

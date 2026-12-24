@@ -49,6 +49,11 @@
     </section>
 
     <main id="main">
+      <section class="drawer-section" id="live-unresolved" role="alert" hidden>
+        <strong>Sonucu belirsiz canlı emir</strong>
+        <p class="hint">Portföyde adet değişimi görülürse kendiliğinden kapanır. Görülmezse Atlas'taki emir geçmişini kontrol edip sonucu işaretleyin. Emir hâlâ açıksa önce Atlas'ta iptal edin. İşaretlenene kadar bu kova yeni emir göndermez.</p>
+        <div id="live-unresolved-list"></div>
+      </section>
       <section class="view" id="view-bot" aria-labelledby="tab-bot">
         <p class="state-banner" id="bot-state" role="status">Atlas bağlantısı kapalı. Atlas sekmesinde eklentiyi açıp bağlantıyı başlat.</p>
 

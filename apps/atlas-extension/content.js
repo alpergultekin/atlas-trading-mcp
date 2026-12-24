@@ -1310,10 +1310,11 @@
       if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") return isVisible(node);
       return isVisible(node);
     };
-    const direct = querySelectorSafe(selector);
-    if (usable(direct)) return direct;
+    // The market price comes first: a saved selector may point at the limit price field.
     const chartPrice = querySelectorSafe("[data-chart-instrument-price]");
     if (usable(chartPrice)) return chartPrice;
+    const direct = querySelectorSafe(selector);
+    if (usable(direct)) return direct;
     const panel = findActiveOrderPanelContainer();
     const limitRoot = panel || document;
     for (const input of queryAll('form input[inputmode="numeric"], form input[inputmode="decimal"], form input[inputmode="numeric"]:not([placeholder="0"])', limitRoot)) {
@@ -1373,6 +1374,66 @@
     }
     trace.push({ step: "amount-mode", ok: true, detail: "Tutar kipi hazır" });
     return toggle;
+  }
+
+  const CONFIRM_LABELS = new Set(["onayla", "onay", "emri onayla", "confirm"]);
+  const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+  const CONFIRM_TIMEOUT_MS = 3000;
+
+  function visibleNodes(selector, root = document) {
+    try { return [...root.querySelectorAll(selector)].filter(node => isVisible(node)); } catch { return []; }
+  }
+
+  // Only a dialog that opened after the submit click may be confirmed.
+  function findConfirmButton(selector, before) {
+    const configured = selector ? visibleNodes(selector) : [];
+    const fromDialogs = visibleNodes(DIALOG_SELECTOR)
+      .filter(dialog => !before.has(dialog))
+      .flatMap(dialog => visibleNodes("button", dialog))
+      .filter(button => CONFIRM_LABELS.has(normalize(cellText(button))));
+    return [...configured, ...fromDialogs]
+      .find(node => !node.disabled && node.getAttribute?.("aria-disabled") !== "true") || null;
+  }
+
+  async function confirmIfAsked(selectors, before, trace) {
+    const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await waitMs(200);
+      const confirmNode = findConfirmButton(selectors.confirmButtonSelector, before);
+      if (!confirmNode) continue;
+      confirmNode.click();
+      trace.push({ step: "confirm", ok: true, detail: "Onayla tıklandı" });
+      return true;
+    }
+    return false;
+  }
+
+  const NOTIFICATION_BUTTON = '[data-gtm-handle="nav-notification-center-open"]';
+  const NOTIFICATION_TIMEOUT_MS = 2500;
+
+  function visibleLimitPrice() {
+    const form = querySelectorSafe('[data-gtm-handle="order-submit"]')?.closest?.("form");
+    const input = form ? [...queryAll("input", form)].find(node => isVisible(node) && isLimitPriceInput(node)) : null;
+    return input ? parsePrice(String(input.value || "")) : null;
+  }
+
+  // Opens the notification panel only long enough to copy this symbol's fill messages.
+  async function readFillNotifications(symbol) {
+    const bell = visibleNodes(NOTIFICATION_BUTTON)[0];
+    if (!bell) return [];
+    const openedHere = bell.getAttribute("aria-expanded") !== "true";
+    if (openedHere) bell.click();
+    const collect = () => visibleNodes("p")
+      .map(node => fullText(node, 300))
+      .filter(text => textHasSymbolToken(text, symbol) && /gerçekleşti/.test(text));
+    const deadline = Date.now() + NOTIFICATION_TIMEOUT_MS;
+    let texts = [];
+    while (!texts.length && Date.now() < deadline) {
+      await waitMs(150);
+      texts = collect();
+    }
+    if (openedHere) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return texts.slice(0, 10);
   }
 
   async function executeBrowserOrder(order, schema) {
@@ -1450,15 +1511,19 @@
       return { status: "dry_run_ok", reason: "Dry-Run tamam · gönder tuşuna basılmadı", neden: "Dry-Run tamam · gönder tuşuna basılmadı", trace, clickedSubmit: false };
     }
     if (order.mode !== "browser_live") return reject("Tarayıcı emir kipi geçersiz");
+    const before = new Set(visibleNodes(DIALOG_SELECTOR));
+    const limitPrice = visibleLimitPrice();
     submitNode.click();
     trace.push({ step: "live-submit", ok: true, detail: "Emri Gönder tıklandı" });
-    const confirmNode = querySelectorSafe(selectors.confirmButtonSelector);
-    if (confirmNode && isVisible(confirmNode) && !confirmNode.disabled) {
-      confirmNode.click();
-      trace.push({ step: "confirm", ok: true, detail: "Onayla tıklandı" });
+    let clickedConfirm = false;
+    try {
+      clickedConfirm = await confirmIfAsked(selectors, before, trace);
+    } catch {
+      // The submit click already happened, so this can never be reported as rejected.
+      trace.push({ step: "confirm", ok: false, detail: "Onay penceresi okunamadı" });
     }
-    await new Promise(resolve => setTimeout(resolve, 400));
-    return { status: "submitted", reason: "Tarayıcı emri gönderildi", neden: "Tarayıcı emri gönderildi", trace, clickedSubmit: true };
+    const reason = "Emir gönderildi · gerçekleşmeyi Atlas bildirimlerinden kontrol edip işaretleyin";
+    return { status: "submitted", reason, neden: reason, trace, clickedSubmit: true, clickedConfirm, limitPrice };
   }
 
   function sendSnapshot({ force = false, manual = false } = {}) {
@@ -1533,6 +1598,16 @@
           result: { status: "rejected", reason: String(error?.message || "Tarayıcı emri durduruldu"), neden: "Tarayıcı emri durduruldu", trace: [] }
         });
       });
+      return;
+    }
+    if (message?.type === "atlas:has-order-form") {
+      sendResponse({ ready: visibleNodes('[data-gtm-handle="order-submit"]').length > 0 });
+      return;
+    }
+    if (message?.type === "atlas:check-fill") {
+      readFillNotifications(message.order?.symbol).then(texts => {
+        if (texts.length) sendRuntimeMessage({ type: "atlas:fill-notifications", clientOrderId: message.order?.clientOrderId, texts });
+      }).catch(() => {});
       return;
     }
     if (message?.type === "atlas:end-capture") {

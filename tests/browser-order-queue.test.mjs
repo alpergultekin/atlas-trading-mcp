@@ -67,9 +67,11 @@ test("Kill Switch cancels pending and claimed browser orders", async () => {
   await queue.enqueue({ clientOrderId: "bo_claimed", mode: "browser_dry_run", symbol: "NVDA", side: "buy", notionalUsd: 5, expectedPrice: 10 });
   await queue.claim();
   const canceled = await queue.cancelOpen();
-  assert.equal(canceled.length, 2);
+  assert.equal(canceled.length, 1);
   const listed = await queue.list();
-  assert.equal(listed.every(item => item.status === "canceled"), true);
+  // The claimed live order may already have been clicked, so its result stays unknown.
+  assert.equal(listed.find(item => item.clientOrderId === "bo_pending").status, "submitted");
+  assert.equal(listed.find(item => item.clientOrderId === "bo_claimed").status, "canceled");
   assert.equal(await queue.claim(), null);
 });
 
