@@ -131,23 +131,124 @@ test("performance API compares USD positions and keeps TRY separate", async () =
   }
 });
 
-test("performance API fails closed for 24h until snapshot history covers the window", async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-compare-24h-"));
-  const capturedAt = new Date().toISOString();
+function sleeveFixture({ id, name, capital, cash, equity, startedAt, positions, trades }) {
+  return {
+    id,
+    name,
+    mode: "momentum",
+    running: false,
+    capital,
+    maxOrderValue: capital,
+    startedAt,
+    lastReason: "Bot durdu",
+    ledger: {
+      schema: "atlas.paper-ledger.v1",
+      capital,
+      cash,
+      positions,
+      trades,
+      dailyRealizedLoss: 0,
+      equityPeak: Math.max(capital, equity),
+      dayStartEquity: equity,
+      date: new Date().toISOString().slice(0, 10),
+      tradesToday: trades.length,
+      sessions: [],
+      riskBreaches: 0,
+      dataGaps: 0,
+      blockedEntriesOnStaleData: 0
+    }
+  };
+}
+
+test("performance API keeps all five periods comparable when the local series started today", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-compare-today-"));
+  const now = Date.now();
+  const capturedAt = new Date(now).toISOString();
+  const startedAt = new Date(now - 12 * 60 * 1000).toISOString();
+  const openedAt = new Date(now - 8 * 60 * 1000).toISOString();
+  const soldAt = new Date(now - 4 * 60 * 1000).toISOString();
+  const day = 24 * 60 * 60 * 1000;
+  const bars = closes => closes.map((close, index) => ({
+    time: now - (closes.length - 1 - index) * day,
+    close,
+    adjusted: close
+  }));
   await fs.writeFile(path.join(directory, "latest-atlas-snapshot.json"), JSON.stringify(snapshotPayload({
     capturedAt,
     positions: [
-      { symbol: "AAPL", quantity: 2, price: 120, currency: "USD", averageCost: 100, positionValue: 240 }
+      { symbol: "AAPL", quantity: 2, price: 120, currency: "USD", averageCost: 100, positionValue: 240, dailyPnl: 20, dailyReturn: 20 },
+      { symbol: "NVDA", quantity: 1, price: 80, currency: "USD", averageCost: 100, positionValue: 80, dailyPnl: -10, dailyReturn: -10 },
+      { symbol: "THYAO", quantity: 10, price: 300, currency: "TRY", averageCost: 250, positionValue: 3000 }
     ]
   })));
+  await fs.writeFile(path.join(directory, "daily-history.json"), JSON.stringify({
+    AAPL: bars(Array.from({ length: 35 }, (_, index) => 86 + index)),
+    NVDA: bars(Array.from({ length: 35 }, (_, index) => 114 - index))
+  }));
+  await fs.writeFile(path.join(directory, "performance-series.json"), JSON.stringify({
+    schema: "atlas.performance-series.v1",
+    bot: [
+      { at: new Date(now - 30 * 60 * 1000).toISOString(), sleeves: { "sleeve-1": { equity: 1110, capital: 1000 }, "sleeve-2": { equity: 1010, capital: 1000 } }, totalEquity: 2120, totalCapital: 2000 }
+    ],
+    portfolio: [
+      { at: capturedAt, capturedAt, marketValue: 320, costBasis: 300, currency: "USD", positionCount: 2 }
+    ]
+  }));
+  await fs.writeFile(path.join(directory, "paper-sleeves.json"), JSON.stringify({
+    schema: "atlas.paper-sleeves.v1",
+    activeSleeveId: "sleeve-1",
+    sleeves: [
+      sleeveFixture({
+        id: "sleeve-1",
+        name: "Kova 1",
+        capital: 1000,
+        cash: 1110,
+        equity: 1110,
+        startedAt,
+        positions: [],
+        trades: [
+          { side: "sell", symbol: "AAPL", quantity: 1, price: 210, value: 210, realizedPnl: 110, at: soldAt, mode: "paper", execution: "paper" },
+          { side: "buy", symbol: "AAPL", quantity: 1, price: 100, value: 100, realizedPnl: 0, at: openedAt, mode: "paper", execution: "paper" }
+        ]
+      }),
+      sleeveFixture({
+        id: "sleeve-2",
+        name: "Kova 2",
+        capital: 1000,
+        cash: 1010,
+        equity: 1010,
+        startedAt,
+        positions: [],
+        trades: [
+          { side: "sell", symbol: "MSFT", quantity: 1, price: 20, value: 20, realizedPnl: 10, at: soldAt, mode: "paper", execution: "paper" },
+          { side: "buy", symbol: "MSFT", quantity: 1, price: 10, value: 10, realizedPnl: 0, at: openedAt, mode: "paper", execution: "paper" }
+        ]
+      })
+    ]
+  }));
   try {
     await withServer(directory, async ({ url }) => {
-      const comparison = (await (await fetch(`${url}/api/bot/performance?period=24h`)).json()).portfolioComparison;
-      assert.equal(comparison.available, false);
-      assert.equal(comparison.period, "24h");
-      assert.equal(comparison.periodLabel, "Son 24 saat");
-      assert.match(comparison.reason, /Son 24 saat karşılaştırması için henüz yeterli geçmiş birikmedi/);
-      assert.equal(comparison.vsTotal, null);
+      for (const period of ["24h", "1d", "1w", "1m", "since_cost"]) {
+        const comparison = (await (await fetch(`${url}/api/bot/performance?period=${period}`)).json()).portfolioComparison;
+        assert.equal(comparison.available, true, period);
+        assert.equal(comparison.period, period);
+        assert.equal(Array.isArray(comparison.vsSleeves), true, period);
+        assert.equal(comparison.vsSleeves.length, 2, period);
+        assert.equal(Number.isFinite(comparison.portfolio.returnPct), true, period);
+        assert.equal(Number.isFinite(comparison.vsTotal.alphaPctPoints), true, period);
+        assert.equal(comparison.sleeves.length, 2, period);
+        assert.notEqual(comparison.sleeves[0].returnPct, 0, period);
+        assert.equal(comparison.sleeves[0].returnPct, 11, period);
+        assert.equal(comparison.sleeves[1].returnPct, 1, period);
+        assert.equal(JSON.stringify(comparison.portfolio).includes("THYAO"), false, period);
+        if (period === "24h") {
+          assert.equal(typeof comparison.portfolio.topWinner.symbol, "string");
+          assert.equal(typeof comparison.portfolio.topLoser.symbol, "string");
+          assert.equal(Number.isFinite(comparison.portfolio.topWinner.periodReturnPct), true);
+          assert.equal(Number.isFinite(comparison.portfolio.topLoser.periodReturnPct), true);
+          assert.equal(comparison.portfolio.topWinner.periodReturnPct >= comparison.portfolio.topLoser.periodReturnPct, true);
+        }
+      }
     });
   } finally {
     await fs.rm(directory, { recursive: true, force: true });

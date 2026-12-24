@@ -1,6 +1,11 @@
 import { ATLAS_QUOTE_MAX_AGE_MS, evaluateSnapshotFreshness } from "./snapshot-status.mjs";
 import { getStrategyMode } from "./strategy-modes.mjs";
 import {
+  combineSleeveWindowReturns,
+  sleeveWindowReturn
+} from "./bot-window-return.mjs";
+import {
+  DAILY_PNL_24H_METHOD_LABEL,
   DEFAULT_PERFORMANCE_PERIOD,
   firstSeriesAt,
   formatPeriodWindow,
@@ -8,9 +13,12 @@ import {
   positionDailyPnl,
   positionDailyReturnPct,
   resolvePerformancePeriod,
+  SERIES_24H_MIN_SPAN_MS,
+  snapshotSpanReturn,
   snapshotWindowReturn,
   usdDailyPnlReturn,
   weightedUsdHistoryReturn,
+  weightedUsdHourlyReturn,
   weightedUsdPeriodChange
 } from "./performance-series.mjs";
 
@@ -333,41 +341,25 @@ function applyPeriodReturn(metrics, periodReturn) {
   };
 }
 
-function nyDate(now) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).format(new Date(now));
-}
-
-function botDayReturn(metrics, now) {
-  if (!metrics || !finitePositive(metrics.dayStartEquity) || !Number.isFinite(metrics.equity)) return null;
-  if (metrics.ledgerDate && metrics.ledgerDate !== nyDate(now)) return null;
-  const pnl = metrics.equity - metrics.dayStartEquity;
-  return {
-    available: true,
-    startAt: metrics.ledgerDate ? `${metrics.ledgerDate}T00:00:00.000-05:00` : null,
-    endAt: new Date(now).toISOString(),
-    startValue: metrics.dayStartEquity,
-    endValue: metrics.equity,
-    pnl: cents(pnl),
-    returnPct: pctRound((pnl / metrics.dayStartEquity) * 100),
-    methodLabel: "Paper defterinin gün başı özsermayesi"
-  };
-}
-
-function botSnapshotReturn(series, sleeveId, now, durationMs) {
+function botSnapshotReturn(series, sleeveId, now, durationMs, specId = null) {
   const points = Array.isArray(series?.bot) ? series.bot : [];
-  return snapshotWindowReturn(points, point => {
+  const valueOf = point => {
     if (!sleeveId) return point.totalEquity;
     return point.sleeves?.[sleeveId]?.equity;
-  }, now, durationMs);
+  };
+  const windowed = snapshotWindowReturn(points, valueOf, now, durationMs);
+  if (windowed.available || specId !== "24h") return windowed;
+  return snapshotSpanReturn(points, valueOf, SERIES_24H_MIN_SPAN_MS);
 }
 
-function portfolioSnapshotReturn(series, now, durationMs) {
-  return snapshotWindowReturn(series?.portfolio, point => point.marketValue, now, durationMs);
+function portfolioSnapshotReturn(series, now, durationMs, specId = null) {
+  const windowed = snapshotWindowReturn(series?.portfolio, point => point.marketValue, now, durationMs);
+  if (windowed.available || specId !== "24h") return windowed;
+  return snapshotSpanReturn(series?.portfolio, point => point.marketValue, SERIES_24H_MIN_SPAN_MS);
+}
+
+function sleeveSource(list, sleeveId) {
+  return (Array.isArray(list) ? list : []).find(item => item?.id === sleeveId) || null;
 }
 
 function emptyComparison({ reason, freshness, tryNote, sleeve, total, sleeves, spec, extra = {} }) {
@@ -400,9 +392,11 @@ function resolvePeriodReturns({
   total,
   portfolio,
   usdPositions,
+  sleeves,
   series,
   quotes,
   dailyHistory,
+  hourlyHistory,
   now
 }) {
   if (spec.id === "since_cost") {
@@ -440,33 +434,88 @@ function resolvePeriodReturns({
     };
   }
 
-  const portfolioSnap = portfolioSnapshotReturn(series, now, spec.durationMs);
-  const botTotalSnap = botSnapshotReturn(series, null, now, spec.durationMs);
-  const botSleeveSnaps = Object.fromEntries(sleeveRows.map(row => [row.sleeveId, botSnapshotReturn(series, row.sleeveId, now, spec.durationMs)]));
+  const portfolioSnap = portfolioSnapshotReturn(series, now, spec.durationMs, spec.id);
+  const botSleeveSnaps = Object.fromEntries(sleeveRows.map(row => [row.sleeveId, botSnapshotReturn(series, row.sleeveId, now, spec.durationMs, spec.id)]));
 
-  let botMethod = botTotalSnap.available && sleeveRows.every(row => botSleeveSnaps[row.sleeveId]?.available)
-    ? "snapshots"
-    : null;
-  let botById = botSleeveSnaps;
-  let botTotal = botTotalSnap;
-  let botStartAt = botTotalSnap.startAt;
-  let botEndAt = botTotalSnap.endAt;
-  let botMethodLabel = SNAPSHOT_METHOD_LABEL;
+  const botById = {};
+  for (const row of sleeveRows) {
+    const source = sleeveSource(sleeves, row.sleeveId) || row;
+    botById[row.sleeveId] = sleeveWindowReturn({
+      sleeve: {
+        ...source,
+        capital: source.capital ?? row.capital,
+        equity: source.equity ?? row.equity,
+        cash: source.cash ?? source.ledger?.cash,
+        positions: source.positions || source.ledger?.positions || row.positions,
+        trades: source.trades || source.ledger?.trades || [],
+        startedAt: source.startedAt || null
+      },
+      spec,
+      now,
+      seriesReturn: botSleeveSnaps[row.sleeveId],
+      hourlyHistory,
+      dailyHistory
+    });
+  }
+  const reconstructedTotal = combineSleeveWindowReturns(sleeveRows.map(row => botById[row.sleeveId]), now);
+  const botTotalSnap = botSnapshotReturn(series, null, now, spec.durationMs, spec.id);
+  const botTotal = reconstructedTotal.available ? reconstructedTotal : botTotalSnap;
+  const botMethod = sleeveRows.length && sleeveRows.every(row => botById[row.sleeveId]?.available)
+    ? (sleeveRows.every(row => botById[row.sleeveId]?.method === "snapshots") ? "snapshots" : (botTotal.method || "ledger"))
+    : (botTotalSnap.available ? "snapshots" : null);
+  const botStartAt = botTotal.startAt;
+  const botEndAt = botTotal.endAt;
+  const botMethodLabel = botTotal.methodLabel || SNAPSHOT_METHOD_LABEL;
+  const botWindowNote = botTotal.windowNote || sleeveRows.map(row => botById[row.sleeveId]?.windowNote).find(Boolean) || null;
 
-  if (!botMethod && spec.id === "1d") {
-    const dayTotal = botDayReturn(total, now);
-    const daySleeves = Object.fromEntries(sleeveRows.map(row => [row.sleeveId, botDayReturn(row, now)]));
-    if (dayTotal?.available && sleeveRows.every(row => daySleeves[row.sleeveId]?.available)) {
-      botMethod = "ledger_day";
-      botById = daySleeves;
-      botTotal = dayTotal;
-      botStartAt = dayTotal.startAt;
-      botEndAt = dayTotal.endAt;
-      botMethodLabel = dayTotal.methodLabel;
+  let portfolioReturn = null;
+  if (spec.id === "24h" && portfolioSnap.available) {
+    const hourly = weightedUsdHourlyReturn({ positions: usdPositions, hourlyHistory, now });
+    const daily = usdDailyPnlReturn(usdPositions, { methodLabel: DAILY_PNL_24H_METHOD_LABEL });
+    portfolioReturn = {
+      ...portfolioSnap,
+      method: "snapshots",
+      methodLabel: SNAPSHOT_METHOD_LABEL,
+      positions: hourly?.positions || daily?.positions || null
+    };
+  }
+
+  if (!portfolioReturn && spec.id === "24h") {
+    const hourly = weightedUsdHourlyReturn({ positions: usdPositions, hourlyHistory, now });
+    if (hourly) {
+      portfolioReturn = {
+        available: true,
+        startAt: hourly.startAt,
+        endAt: hourly.endAt || new Date(now).toISOString(),
+        startValue: hourly.startValue,
+        endValue: hourly.endValue,
+        pnl: hourly.pnl,
+        returnPct: hourly.returnPct,
+        positions: hourly.positions,
+        method: hourly.method,
+        methodLabel: hourly.methodLabel
+      };
     }
   }
 
-  let portfolioReturn = null;
+  if (!portfolioReturn && spec.id === "24h") {
+    const daily = usdDailyPnlReturn(usdPositions, { methodLabel: DAILY_PNL_24H_METHOD_LABEL });
+    if (daily) {
+      portfolioReturn = {
+        available: true,
+        startAt: null,
+        endAt: new Date(now).toISOString(),
+        startValue: daily.startValue,
+        endValue: daily.endValue,
+        pnl: daily.pnl,
+        returnPct: daily.returnPct,
+        positions: daily.positions,
+        method: "daily_pnl",
+        methodLabel: DAILY_PNL_24H_METHOD_LABEL
+      };
+    }
+  }
+
   if (spec.allowWeightedFallback) {
     const history = weightedUsdHistoryReturn({
       positions: usdPositions,
@@ -543,10 +592,6 @@ function resolvePeriodReturns({
     }
   }
 
-  if (!portfolioReturn && spec.id === "24h") {
-    portfolioReturn = null;
-  }
-
   if (!botMethod || !portfolioReturn) {
     const firstAt = firstSeriesAt(series?.portfolio) || firstSeriesAt(series?.bot);
     return {
@@ -561,10 +606,11 @@ function resolvePeriodReturns({
   const method = portfolioReturn.method === "snapshots" && botMethod === "snapshots"
     ? "snapshots"
     : portfolioReturn.method;
-  const methodLabel = portfolioReturn.method === "snapshots" && botMethod === "ledger_day"
-    ? `${botMethodLabel} · ${portfolioReturn.methodLabel}`
-    : portfolioReturn.methodLabel || botMethodLabel;
-  const usePortfolioWindow = portfolioReturn.method === "history_prices" || portfolioReturn.method === "weighted_change" || portfolioReturn.method === "daily_pnl";
+  const methodParts = [portfolioReturn.methodLabel || botMethodLabel, botWindowNote]
+    .filter(Boolean)
+    .filter((value, index, list) => list.indexOf(value) === index);
+  const methodLabel = methodParts.join(" · ");
+  const usePortfolioWindow = ["history_prices", "weighted_change", "daily_pnl", "hourly_prices"].includes(portfolioReturn.method);
 
   return {
     available: true,
@@ -587,7 +633,8 @@ export function compareBotToPortfolio({
   period = DEFAULT_PERFORMANCE_PERIOD,
   series = null,
   quotes = null,
-  dailyHistory = null
+  dailyHistory = null,
+  hourlyHistory = null
 } = {}) {
   const spec = resolvePerformancePeriod(period);
   const list = Array.isArray(sleeves) ? sleeves : [];
@@ -646,9 +693,11 @@ export function compareBotToPortfolio({
     total,
     portfolio: metrics,
     usdPositions: usd,
+    sleeves: list,
     series,
     quotes,
     dailyHistory,
+    hourlyHistory,
     now
   });
 

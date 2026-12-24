@@ -7,6 +7,8 @@ export const SERIES_MAX_AGE_MS = 40 * DAY_MS;
 export const BOT_MIN_INTERVAL_MS = 60_000;
 export const MAX_SERIES_POINTS = 4000;
 export const DEFAULT_PERFORMANCE_PERIOD = "since_cost";
+export const SERIES_24H_MIN_SPAN_MS = 20 * HOUR_MS;
+export const DAILY_PNL_24H_METHOD_LABEL = "Son 24s / günlük K/Z";
 
 export const PERFORMANCE_PERIODS = Object.freeze({
   "24h": Object.freeze({
@@ -337,8 +339,7 @@ function findWindowPoints(points, now, durationMs) {
   return { ok: true, firstAt: list[0]?.at || start.at, start, end };
 }
 
-export function snapshotWindowReturn(points, valueOf, now, durationMs) {
-  const window = findWindowPoints(points, now, durationMs);
+function windowReturnFromPoints(window, valueOf) {
   if (!window.ok) {
     return { available: false, firstAt: window.firstAt, startAt: null, endAt: null, startValue: null, endValue: null, pnl: null, returnPct: null };
   }
@@ -358,6 +359,25 @@ export function snapshotWindowReturn(points, valueOf, now, durationMs) {
     pnl: cents(pnl),
     returnPct: pctRound((pnl / startValue) * 100)
   };
+}
+
+export function snapshotWindowReturn(points, valueOf, now, durationMs) {
+  return windowReturnFromPoints(findWindowPoints(points, now, durationMs), valueOf);
+}
+
+export function snapshotSpanReturn(points, valueOf, minSpanMs) {
+  const list = Array.isArray(points) ? points : [];
+  if (list.length < 2) {
+    return { available: false, firstAt: list[0]?.at || null, startAt: null, endAt: null, startValue: null, endValue: null, pnl: null, returnPct: null };
+  }
+  const start = list[0];
+  const end = list.at(-1);
+  const startAt = timeMs(start?.at);
+  const endAt = timeMs(end?.at);
+  if (startAt == null || endAt == null || !(endAt - startAt >= minSpanMs) || !(endAt > startAt)) {
+    return { available: false, firstAt: start?.at || null, startAt: null, endAt: null, startValue: null, endValue: null, pnl: null, returnPct: null };
+  }
+  return windowReturnFromPoints({ ok: true, firstAt: start.at, start, end }, valueOf);
 }
 
 export function firstSeriesAt(points) {
@@ -441,7 +461,7 @@ export function positionDailyReturnPct(position) {
   return pctRound((dailyPnl / prevValue) * 100);
 }
 
-export function usdDailyPnlReturn(positions) {
+export function usdDailyPnlReturn(positions, { methodLabel = null } = {}) {
   const usd = (Array.isArray(positions) ? positions : []).filter(position => position?.currency === "USD");
   if (!usd.length) return null;
   let totalDailyPnl = 0;
@@ -476,7 +496,133 @@ export function usdDailyPnlReturn(positions) {
     endAt: null,
     positions: rows,
     sources: ["daily_pnl"],
-    methodLabel: `Mevcut ${usd.length} USD hissenin 1 Gün Atlas günlük K/Z getirisi`
+    methodLabel: methodLabel || `Mevcut ${usd.length} USD hissenin 1 Gün Atlas günlük K/Z getirisi`
+  };
+}
+
+function hourlyBars(hourlyHistory, symbol) {
+  const saved = hourlyHistory?.[symbol];
+  if (Array.isArray(saved)) return saved;
+  if (Array.isArray(saved?.bars)) return saved.bars;
+  return [];
+}
+
+export function hourlyPeriodReturn(bars, { now = Date.now(), currentPrice = null, durationMs = DAY_MS } = {}) {
+  const list = (Array.isArray(bars) ? bars : [])
+    .map(bar => ({ time: barTimeMs(bar), close: barClose(bar) }))
+    .filter(bar => bar.time != null && finitePositive(bar.close))
+    .sort((a, b) => a.time - b.time);
+  if (!list.length) return null;
+  const latest = list.at(-1);
+  const liveEnd = finitePositive(currentPrice);
+  const endPrice = liveEnd ? currentPrice : latest.close;
+  const endAtMs = liveEnd ? now : latest.time;
+  const target = endAtMs - durationMs;
+  let base = list.findLast(bar => bar.time <= target);
+  if (!base) {
+    const priorSession = list.findLast(bar => bar.time < latest.time && bar.time <= target + 6 * HOUR_MS);
+    base = priorSession || null;
+  }
+  if (!base) {
+    const previous = list.findLast(bar => bar.time < endAtMs - 12 * HOUR_MS);
+    base = previous || null;
+  }
+  if (!base || !finitePositive(base.close) || !finitePositive(endPrice)) return null;
+  if (base.time > target + 6 * HOUR_MS) return null;
+  return {
+    returnPct: pctRound((endPrice / base.close - 1) * 100),
+    startPrice: base.close,
+    endPrice,
+    startAt: new Date(base.time).toISOString(),
+    endAt: new Date(endAtMs).toISOString()
+  };
+}
+
+export function weightedUsdHourlyReturn({
+  positions = [],
+  hourlyHistory = null,
+  now = Date.now()
+} = {}) {
+  const usd = (Array.isArray(positions) ? positions : []).filter(position => position?.currency === "USD");
+  if (!usd.length) return null;
+  let startValue = 0;
+  let endValue = 0;
+  let startAt = null;
+  let endAt = null;
+  const rows = [];
+  const sources = new Set();
+  for (const position of usd) {
+    const quantity = Number(position.quantity);
+    const marketValue = positionMarketValue(position);
+    const hourly = hourlyPeriodReturn(hourlyBars(hourlyHistory, position.symbol), {
+      now,
+      currentPrice: Number.isFinite(position.price) ? position.price : null
+    });
+    let rowStart;
+    let rowEnd;
+    let periodReturnPct;
+    let startPrice = null;
+    let endPrice = null;
+    if (hourly) {
+      periodReturnPct = hourly.returnPct;
+      startPrice = hourly.startPrice;
+      endPrice = hourly.endPrice;
+      if (finitePositive(quantity) && finitePositive(hourly.startPrice) && finitePositive(hourly.endPrice)) {
+        rowStart = quantity * hourly.startPrice;
+        rowEnd = quantity * hourly.endPrice;
+      } else if (finitePositive(marketValue)) {
+        const derived = periodPnlFromReturn(marketValue, hourly.returnPct);
+        if (!derived) return null;
+        rowStart = derived.startValue;
+        rowEnd = derived.endValue;
+      } else {
+        return null;
+      }
+      sources.add("hourly");
+      if (!startAt || hourly.startAt < startAt) startAt = hourly.startAt;
+      if (!endAt || hourly.endAt > endAt) endAt = hourly.endAt;
+    } else {
+      const dailyPnl = positionDailyPnl(position);
+      if (!Number.isFinite(marketValue) || !Number.isFinite(dailyPnl)) return null;
+      const prevValue = marketValue - dailyPnl;
+      if (!(prevValue > 0)) return null;
+      rowStart = prevValue;
+      rowEnd = marketValue;
+      periodReturnPct = pctRound((dailyPnl / prevValue) * 100);
+      sources.add("daily_pnl");
+    }
+    startValue += rowStart;
+    endValue += rowEnd;
+    rows.push({
+      symbol: position.symbol,
+      marketValue: finitePositive(marketValue) ? cents(marketValue) : cents(rowEnd),
+      periodPnl: cents(rowEnd - rowStart),
+      periodReturnPct,
+      startValue: cents(rowStart),
+      endValue: cents(rowEnd),
+      startPrice,
+      endPrice
+    });
+  }
+  if (!(startValue > 0)) return null;
+  const pnl = endValue - startValue;
+  const onlyHourly = sources.size === 1 && sources.has("hourly");
+  const onlyDaily = sources.size === 1 && sources.has("daily_pnl");
+  return {
+    returnPct: pctRound((pnl / startValue) * 100),
+    pnl: cents(pnl),
+    startValue: cents(startValue),
+    endValue: cents(endValue),
+    startAt,
+    endAt,
+    positions: rows,
+    sources: [...sources],
+    method: onlyHourly ? "hourly_prices" : onlyDaily ? "daily_pnl" : "hourly_prices",
+    methodLabel: onlyHourly
+      ? `Mevcut ${usd.length} USD hissenin Son 24 saat ağırlıklı saatlik fiyat getirisi`
+      : onlyDaily
+        ? DAILY_PNL_24H_METHOD_LABEL
+        : `Mevcut ${usd.length} USD hissenin Son 24 saat ağırlıklı getirisi · saatlik fiyat ve günlük K/Z`
   };
 }
 

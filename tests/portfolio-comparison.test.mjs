@@ -394,3 +394,157 @@ test("does not silently fall back to since-cost when 1M history is missing", () 
   assert.match(result.reason, /İlk kayıt:/);
   assert.notEqual(result.portfolio?.returnPct, 20);
 });
+
+function tradedSleeve(overrides = {}) {
+  const trades = [
+    { side: "sell", symbol: "AAPL", quantity: 1, price: 210, value: 210, realizedPnl: 110, at: "2026-12-24T10:00:00.000Z" },
+    { side: "buy", symbol: "AAPL", quantity: 1, price: 100, value: 100, realizedPnl: 0, at: "2026-12-24T09:00:00.000Z" }
+  ];
+  return sleeve({
+    startedAt: "2026-12-24T08:00:00.000Z",
+    cash: 1110,
+    equity: 1110,
+    capital: 1000,
+    dayStartEquity: 1110,
+    ledger: {
+      cash: 1110,
+      dayStartEquity: 1110,
+      date: "2026-12-24",
+      positions: [],
+      trades
+    },
+    positions: [],
+    trades,
+    ...overrides
+  });
+}
+
+test("keeps 24h 1d 1w 1m and since_cost comparable when the local series started today", () => {
+  const hour = 60 * 60 * 1000;
+  const day = 24 * hour;
+  const seriesToday = {
+    bot: [
+      { at: "2026-12-24T10:13:36.000Z", sleeves: { "sleeve-1": { equity: 1110, capital: 1000 }, "sleeve-2": { equity: 1010, capital: 1000 } }, totalEquity: 2120, totalCapital: 2000 },
+      { at: "2026-12-24T12:00:00.000Z", sleeves: { "sleeve-1": { equity: 1110, capital: 1000 }, "sleeve-2": { equity: 1010, capital: 1000 } }, totalEquity: 2120, totalCapital: 2000 }
+    ],
+    portfolio: [
+      { at: "2026-12-24T10:13:36.000Z", capturedAt: "2026-12-24T10:13:36.000Z", marketValue: 320, costBasis: 300, currency: "USD" }
+    ]
+  };
+  const hourlyHistory = {
+    AAPL: [
+      { time: now - 26 * hour, close: 100 },
+      { time: now - 24 * hour, close: 110 },
+      { time: now - hour, close: 120 }
+    ],
+    NVDA: [
+      { time: now - 26 * hour, close: 100 },
+      { time: now - 24 * hour, close: 90 },
+      { time: now - hour, close: 80 }
+    ]
+  };
+  const dailyHistory = {
+    AAPL: Array.from({ length: 30 }, (_, index) => {
+      const close = 100 + index;
+      return { time: now - (29 - index) * day, close, adjusted: close };
+    }),
+    NVDA: Array.from({ length: 30 }, (_, index) => {
+      const close = 110 - index;
+      return { time: now - (29 - index) * day, close, adjusted: close };
+    })
+  };
+  dailyHistory.AAPL[dailyHistory.AAPL.length - 1] = { time: now, close: 120, adjusted: 120 };
+  dailyHistory.NVDA[dailyHistory.NVDA.length - 1] = { time: now, close: 80, adjusted: 80 };
+
+  const sleeves = [
+    tradedSleeve(),
+    tradedSleeve({
+      id: "sleeve-2",
+      name: "Kova 2",
+      equity: 1010,
+      cash: 1010,
+      capital: 1000,
+      dayStartEquity: 1010,
+      positions: [],
+      trades: [
+        { side: "sell", symbol: "MSFT", quantity: 1, price: 20, value: 20, realizedPnl: 10, at: "2026-12-24T10:30:00.000Z" },
+        { side: "buy", symbol: "MSFT", quantity: 1, price: 10, value: 10, realizedPnl: 0, at: "2026-12-24T09:30:00.000Z" }
+      ],
+      ledger: {
+        cash: 1010,
+        dayStartEquity: 1010,
+        date: "2026-12-24",
+        positions: [],
+        trades: [
+          { side: "sell", symbol: "MSFT", quantity: 1, price: 20, value: 20, realizedPnl: 10, at: "2026-12-24T10:30:00.000Z" },
+          { side: "buy", symbol: "MSFT", quantity: 1, price: 10, value: 10, realizedPnl: 0, at: "2026-12-24T09:30:00.000Z" }
+        ]
+      }
+    })
+  ];
+  const portfolio = {
+    snapshot: snapshot([
+      { ...usdWinner, dailyPnl: 20, dailyReturn: 20 },
+      { ...usdLoser, dailyPnl: -10, dailyReturn: -10 }
+    ])
+  };
+
+  const hourly24h = compareBotToPortfolio({
+    sleeves,
+    activeSleeveId: "sleeve-1",
+    combined: { totalCapital: 2000, totalEquity: 2120 },
+    portfolio,
+    now,
+    period: "24h",
+    series: seriesToday,
+    hourlyHistory
+  });
+  assert.equal(hourly24h.available, true);
+  assert.equal(hourly24h.period, "24h");
+  assert.equal(Number.isFinite(hourly24h.portfolio.returnPct), true);
+  assert.equal(hourly24h.vsSleeves.length, 2);
+  assert.equal(Number.isFinite(hourly24h.vsTotal.alphaPctPoints), true);
+  assert.notEqual(hourly24h.sleeves[0].returnPct, 0);
+  assert.notEqual(hourly24h.sleeves[1].returnPct, 0);
+  assert.equal(hourly24h.portfolio.topWinner.symbol, "AAPL");
+  assert.equal(hourly24h.portfolio.topLoser.symbol, "NVDA");
+  assert.equal(Number.isFinite(hourly24h.portfolio.topWinner.periodReturnPct), true);
+  assert.equal(Number.isFinite(hourly24h.portfolio.topLoser.periodReturnPct), true);
+
+  const daily24h = compareBotToPortfolio({
+    sleeves,
+    combined: { totalCapital: 2000, totalEquity: 2120 },
+    portfolio,
+    now,
+    period: "24h",
+    series: seriesToday
+  });
+  assert.equal(daily24h.available, true);
+  assert.match(daily24h.methodLabel, /Son 24s \/ günlük K\/Z/);
+  assert.equal(daily24h.portfolio.topWinner.periodReturnPct, 9.09);
+  assert.equal(daily24h.vsSleeves.length, 2);
+
+  for (const period of ["1d", "1w", "1m", "since_cost"]) {
+    const result = compareBotToPortfolio({
+      sleeves,
+      activeSleeveId: "sleeve-1",
+      combined: { totalCapital: 2000, totalEquity: 2120 },
+      portfolio,
+      now,
+      period,
+      series: seriesToday,
+      dailyHistory
+    });
+    assert.equal(result.available, true, period);
+    assert.equal(result.period, period);
+    assert.equal(result.vsSleeves.length, 2, period);
+    assert.equal(Number.isFinite(result.portfolio.returnPct), true, period);
+    assert.equal(Number.isFinite(result.vsTotal.alphaPctPoints), true, period);
+    assert.notEqual(result.sleeves[0].returnPct, 0, period);
+    assert.equal(result.sleeves[0].returnPct, 11, period);
+    assert.equal(result.sleeves[1].returnPct, 1, period);
+    if (period === "1w" || period === "1m") {
+      assert.match(result.methodLabel, /Bot kovaları bu dönem içinde başladı · kova başlangıcından beri/);
+    }
+  }
+});

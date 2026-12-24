@@ -29,7 +29,7 @@ import {
 import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-qualification.mjs";
 import { marketClock, marketPhase, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
 import { DEFAULT_RISK_POLICY, isConvictionEnabled, isExtendedHoursEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy, normalizeExecutionMode } from "./risk-policy.mjs";
-import { loadDailyBars, loadExtendedHoursMarket } from "./market-history.mjs";
+import { loadDailyBars, loadExtendedHoursMarket, loadHourlyBars } from "./market-history.mjs";
 import { backtestUniverse, PAPER_BACKTEST_FILE, runPaperBacktest } from "./paper-backtest.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
@@ -155,6 +155,7 @@ export function createBotService({
   intervalMs = 10_000,
   nowFn = () => Date.now(),
   loadBars = loadDailyBars,
+  loadHourly = loadHourlyBars,
   loadIntraday,
   loadPortfolio
 } = {}) {
@@ -1027,6 +1028,7 @@ export function createBotService({
   }
 
   const comparisonHistoryCache = { key: "", expires: 0, data: {} };
+  const comparisonHourlyCache = { key: "", expires: 0, data: {} };
   const COMPARISON_HISTORY_TTL_MS = 12 * 60_000;
 
   function barsFromSaved(entry) {
@@ -1074,6 +1076,38 @@ export function createBotService({
     return histories;
   }
 
+  async function loadComparisonHourly(symbols) {
+    const needed = uniqueUsSymbols(symbols).slice(0, 40);
+    const key = needed.slice().sort().join(",");
+    const now = nowFn();
+    if (comparisonHourlyCache.key === key && comparisonHourlyCache.expires > now) {
+      return comparisonHourlyCache.data;
+    }
+    const histories = {};
+    const limit = 6;
+    let index = 0;
+    async function worker() {
+      while (index < needed.length) {
+        const current = index;
+        index += 1;
+        const symbol = needed[current];
+        try {
+          const pending = Promise.resolve(loadHourly(symbol, "US"));
+          const timeout = new Promise(resolve => setTimeout(() => resolve(null), 6000));
+          const bars = await Promise.race([pending, timeout]);
+          if (Array.isArray(bars) && bars.length >= 2) histories[symbol] = bars;
+        } catch {
+          // Yahoo saatlik yoksa günlük K/Z yedeğine düşülür.
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, needed.length) || 0 }, () => worker()));
+    comparisonHourlyCache.key = key;
+    comparisonHourlyCache.expires = now + COMPARISON_HISTORY_TTL_MS;
+    comparisonHourlyCache.data = histories;
+    return histories;
+  }
+
   async function comparisonPayload(period = DEFAULT_PERFORMANCE_PERIOD) {
     const spec = resolvePerformancePeriod(period);
     const base = statusSync();
@@ -1083,9 +1117,16 @@ export function createBotService({
     const usdSymbols = (Array.isArray(snapshot?.positions) ? snapshot.positions : [])
       .filter(position => position?.currency === "USD")
       .map(position => position.symbol);
-    const dailyHistory = spec.allowWeightedFallback
-      ? await loadComparisonHistory(usdSymbols)
+    const botSymbols = (Array.isArray(base.sleeves) ? base.sleeves : [])
+      .flatMap(sleeve => (Array.isArray(sleeve.positions) ? sleeve.positions : []).map(position => position?.symbol))
+      .filter(Boolean);
+    const comparisonSymbols = [...usdSymbols, ...botSymbols];
+    const dailyHistory = spec.allowWeightedFallback || spec.id === "24h" || spec.id === "1d"
+      ? await loadComparisonHistory(comparisonSymbols)
       : await reader("daily-history.json", {});
+    const hourlyHistory = spec.id === "24h" || spec.id === "1d"
+      ? await loadComparisonHourly(comparisonSymbols)
+      : {};
     const now = nowFn();
     const series = await persistPerformanceSeries({
       sleeves: base.sleeves,
@@ -1102,7 +1143,8 @@ export function createBotService({
       period: spec.id,
       series,
       quotes,
-      dailyHistory
+      dailyHistory,
+      hourlyHistory
     });
   }
 
