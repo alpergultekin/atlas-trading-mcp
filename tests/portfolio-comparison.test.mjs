@@ -172,4 +172,126 @@ test("reports stale Atlas portfolio captures without inventing returns", () => {
   assert.equal(result.freshness, "stale");
   assert.equal(result.capturedAt, "2026-12-24T11:50:00.000Z");
   assert.equal(result.portfolio.returnPct, 20);
+  assert.equal(result.period, "since_cost");
+  assert.equal(result.periodLabel, "Maliyet bazlı");
+  assert.match(result.methodLabel, /Maliyet bazlı/);
+});
+
+test("labels since-cost returns and lists every sleeve plus the total", () => {
+  const result = compareBotToPortfolio({
+    sleeves: [
+      sleeve({ mode: "swing", modeLabel: "Swing" }),
+      sleeve({ id: "sleeve-2", name: "Kova 2", mode: "momentum", modeLabel: "Momentum", capital: 1000, equity: 900, positions: [{ symbol: "MSFT" }], trades: [{ side: "buy" }] })
+    ],
+    activeSleeveId: "sleeve-1",
+    combined: { totalCapital: 2000, totalEquity: 2000 },
+    portfolio: { snapshot: snapshot([usdWinner, usdLoser, tryPosition]) },
+    now
+  });
+  assert.equal(result.available, true);
+  assert.equal(result.period, "since_cost");
+  assert.equal(result.sleeves.length, 2);
+  assert.equal(result.sleeves[0].name, "Kova 1");
+  assert.equal(result.sleeves[0].modeLabel, "Swing");
+  assert.equal(result.sleeves[1].name, "Kova 2");
+  assert.equal(result.sleeves[1].modeLabel, "Momentum");
+  assert.equal(result.sleeves[0].returnPct, 10);
+  assert.equal(result.sleeves[1].returnPct, -10);
+  assert.equal(result.total.returnPct, 0);
+  assert.equal(result.vsSleeves.length, 2);
+  assert.equal(result.vsSleeves[0].alphaPctPoints, 3.33);
+  assert.equal(JSON.stringify(result.portfolio).includes("THYAO"), false);
+});
+
+test("computes 24h returns from recorded snapshots and fails closed without history", () => {
+  const missing = compareBotToPortfolio({
+    sleeves: [sleeve()],
+    portfolio: { snapshot: snapshot([usdWinner]) },
+    now,
+    period: "24h",
+    series: { bot: [], portfolio: [] }
+  });
+  assert.equal(missing.available, false);
+  assert.match(missing.reason, /Son 24 saat karşılaştırması için henüz yeterli geçmiş birikmedi/);
+  assert.equal(missing.period, "24h");
+  assert.equal(missing.vsSleeve, null);
+
+  const series = {
+    bot: [
+      { at: "2026-12-23T12:00:00.000Z", sleeves: { "sleeve-1": { equity: 1000, capital: 1000 } }, totalEquity: 1000, totalCapital: 1000 },
+      { at: "2026-12-24T12:00:00.000Z", sleeves: { "sleeve-1": { equity: 1100, capital: 1000 } }, totalEquity: 1100, totalCapital: 1000 }
+    ],
+    portfolio: [
+      { at: "2026-12-23T12:00:00.000Z", capturedAt: "2026-12-23T12:00:00.000Z", marketValue: 200, costBasis: 200, currency: "USD" },
+      { at: "2026-12-24T11:59:30.000Z", capturedAt: "2026-12-24T11:59:30.000Z", marketValue: 240, costBasis: 200, currency: "USD" }
+    ]
+  };
+  const result = compareBotToPortfolio({
+    sleeves: [sleeve()],
+    portfolio: { snapshot: snapshot([usdWinner]) },
+    now,
+    period: "24h",
+    series
+  });
+  assert.equal(result.available, true);
+  assert.equal(result.periodLabel, "Son 24 saat");
+  assert.equal(result.method, "snapshots");
+  assert.equal(result.sleeve.returnPct, 10);
+  assert.equal(result.sleeve.pnl, 100);
+  assert.equal(result.portfolio.returnPct, 20);
+  assert.equal(result.vsSleeve.alphaPctPoints, -10);
+  assert.equal(result.windowStart, "2026-12-23T12:00:00.000Z");
+  assert.match(result.windowLabel, /2026/);
+});
+
+test("uses weighted 1W quote change only with an honest method label", () => {
+  const series = {
+    bot: [
+      { at: "2026-12-17T12:00:00.000Z", sleeves: { "sleeve-1": { equity: 1000, capital: 1000 } }, totalEquity: 1000, totalCapital: 1000 },
+      { at: "2026-12-24T12:00:00.000Z", sleeves: { "sleeve-1": { equity: 1080, capital: 1000 } }, totalEquity: 1080, totalCapital: 1000 }
+    ],
+    portfolio: [
+      { at: "2026-12-24T11:59:30.000Z", capturedAt: "2026-12-24T11:59:30.000Z", marketValue: 240, costBasis: 200, currency: "USD" }
+    ]
+  };
+  const result = compareBotToPortfolio({
+    sleeves: [sleeve({ equity: 1080 })],
+    portfolio: { snapshot: snapshot([usdWinner, tryPosition]) },
+    now,
+    period: "1w",
+    series,
+    quotes: {
+      snapshot: {
+        quotes: [
+          { symbol: "AAPL", currency: "USD", market: "US", price: 120, returns: { "1W": 5 } },
+          { symbol: "THYAO", currency: "TRY", market: "BIST", price: 300, returns: { "1W": 40 } }
+        ]
+      }
+    }
+  });
+  assert.equal(result.available, true);
+  assert.equal(result.period, "1w");
+  assert.equal(result.method, "weighted_change");
+  assert.match(result.methodLabel, /Mevcut USD hisselerin ağırlıklı 1H değişimi/);
+  assert.equal(result.portfolio.returnPct, 5);
+  assert.equal(result.sleeve.returnPct, 8);
+  assert.equal(JSON.stringify(result.portfolio).includes("THYAO"), false);
+  assert.equal(JSON.stringify(result.portfolio).includes("3000"), false);
+});
+
+test("does not silently fall back to since-cost when 1M history is missing", () => {
+  const result = compareBotToPortfolio({
+    sleeves: [sleeve()],
+    portfolio: { snapshot: snapshot([usdWinner]) },
+    now,
+    period: "1m",
+    series: {
+      bot: [{ at: "2026-12-24T11:00:00.000Z", sleeves: { "sleeve-1": { equity: 1100 } }, totalEquity: 1100 }],
+      portfolio: [{ at: "2026-12-24T11:00:00.000Z", capturedAt: "2026-12-24T11:00:00.000Z", marketValue: 240, currency: "USD" }]
+    }
+  });
+  assert.equal(result.available, false);
+  assert.match(result.reason, /1 Ay karşılaştırması için henüz yeterli geçmiş birikmedi/);
+  assert.match(result.reason, /İlk kayıt:/);
+  assert.notEqual(result.portfolio?.returnPct, 20);
 });

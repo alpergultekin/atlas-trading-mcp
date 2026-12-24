@@ -18,7 +18,8 @@ const candidates = [
   "packages/core/atlas-quote-parser.mjs",
   "packages/core/multi-asset-orb-paper.mjs",
   "packages/core/snapshot-status.mjs",
-  "packages/core/portfolio-comparison.mjs"
+  "packages/core/portfolio-comparison.mjs",
+  "packages/core/performance-series.mjs"
 ];
 const failures = [];
 for (const relative of candidates) {

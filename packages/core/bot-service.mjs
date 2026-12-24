@@ -34,7 +34,7 @@ import { backtestUniverse, PAPER_BACKTEST_FILE, runPaperBacktest } from "./paper
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
 import { buildPostmortem } from "./postmortem-service.mjs";
-import { ATLAS_QUOTE_MAX_AGE_MS } from "./snapshot-status.mjs";
+import { ATLAS_QUOTE_MAX_AGE_MS, evaluateSnapshotFreshness } from "./snapshot-status.mjs";
 import {
   createBroadScreener,
   usSymbolsFromPortfolio,
@@ -57,6 +57,14 @@ import {
   sleevePolicy
 } from "./paper-sleeves.mjs";
 import { compareBotToPortfolio } from "./portfolio-comparison.mjs";
+import {
+  DEFAULT_PERFORMANCE_PERIOD,
+  PERFORMANCE_SERIES_FILE,
+  emptyPerformanceSeries,
+  normalizePerformanceSeries,
+  recordPerformanceSeries,
+  resolvePerformancePeriod
+} from "./performance-series.mjs";
 
 const BOT_STATE_FILE = "bot-state.json";
 const MAX_SAMPLES = 80;
@@ -169,6 +177,7 @@ export function createBotService({
     };
   let lastAtlasQuotes = null;
   let lastFallbackReason = null;
+  let performanceSeries = emptyPerformanceSeries();
   const orderQueue = createBrowserOrderQueue({ reader, writer, nowFn });
   let orderPanelSchema = null;
 
@@ -247,6 +256,7 @@ export function createBotService({
     }
     await orderQueue.ready();
     orderPanelSchema = await loadOrderPanelSchema(reader);
+    performanceSeries = normalizePerformanceSeries(await reader(PERFORMANCE_SERIES_FILE, null));
     if (!(await reader(PAPER_LEDGER_FILE, null))) await writer(PAPER_LEDGER_FILE, activeSleeve().ledger);
     if (!(await reader("risk-policy.json", null))) await writer("risk-policy.json", { schema: "atlas.risk-policy.v1", ...policy });
     for (const sleeve of sleeves) {
@@ -986,18 +996,73 @@ export function createBotService({
     }
   }
 
-  async function statusPayload() {
+  async function loadQuotesSafe() {
+    try {
+      return await loadQuotes();
+    } catch {
+      return { connected: false, stale: true, snapshot: null };
+    }
+  }
+
+  function unwrapSnapshot(portfolio) {
+    if (portfolio?.snapshot && typeof portfolio.snapshot === "object") return portfolio.snapshot;
+    if (Array.isArray(portfolio?.positions)) return portfolio;
+    return null;
+  }
+
+  async function persistPerformanceSeries({ sleeves, combined, portfolio, now }) {
+    const snapshot = unwrapSnapshot(portfolio);
+    const freshness = snapshot ? evaluateSnapshotFreshness(snapshot, now, ATLAS_QUOTE_MAX_AGE_MS) : { stale: true };
+    const next = recordPerformanceSeries(performanceSeries, {
+      sleeves,
+      combined,
+      portfolioSnapshot: snapshot,
+      portfolioFresh: Boolean(snapshot) && portfolio?.stale !== true && freshness.stale !== true,
+      now
+    });
+    const changed = JSON.stringify(next) !== JSON.stringify(performanceSeries);
+    performanceSeries = next;
+    if (changed) await writer(PERFORMANCE_SERIES_FILE, performanceSeries);
+    return performanceSeries;
+  }
+
+  async function comparisonPayload(period = DEFAULT_PERFORMANCE_PERIOD) {
+    const spec = resolvePerformancePeriod(period);
     const base = statusSync();
     const portfolio = await loadPortfolioSafe();
+    const quotes = await loadQuotesSafe();
+    const dailyHistory = await reader("daily-history.json", {});
+    const now = nowFn();
+    const series = await persistPerformanceSeries({
+      sleeves: base.sleeves,
+      combined: base.combined,
+      portfolio,
+      now
+    });
+    return compareBotToPortfolio({
+      sleeves: base.sleeves,
+      activeSleeveId: base.activeSleeveId,
+      combined: base.combined,
+      portfolio,
+      now,
+      period: spec.id,
+      series,
+      quotes,
+      dailyHistory
+    });
+  }
+
+  async function statusPayload() {
+    const base = statusSync();
+    const portfolioComparison = await comparisonPayload(DEFAULT_PERFORMANCE_PERIOD);
     return {
       ...base,
-      portfolioComparison: compareBotToPortfolio({
-        sleeves: base.sleeves,
-        activeSleeveId: base.activeSleeveId,
-        combined: base.combined,
-        portfolio,
-        now: nowFn()
-      })
+      portfolioComparison,
+      performancePeriod: {
+        default: DEFAULT_PERFORMANCE_PERIOD,
+        selected: portfolioComparison.period,
+        label: portfolioComparison.periodLabel
+      }
     };
   }
 
@@ -1059,25 +1124,30 @@ export function createBotService({
       };
     },
     async status() { await ready; return statusPayload(); },
-    async performance() {
+    async performance(period = DEFAULT_PERFORMANCE_PERIOD) {
       await ready;
-      const status = await statusPayload();
+      const status = statusSync();
+      const portfolioComparison = await comparisonPayload(period);
       return {
         execution: "paper",
         liveExecution: "locked",
         liveLocked: true,
         activeSleeveId: status.activeSleeveId,
         combined: status.combined,
+        period: portfolioComparison.period,
+        periodLabel: portfolioComparison.periodLabel,
         sleeves: status.sleeves.map(sleeve => ({
           id: sleeve.id,
           name: sleeve.name,
+          mode: sleeve.mode,
+          modeLabel: sleeve.modeLabel,
           capital: sleeve.capital,
           equity: sleeve.equity,
           pnl: sleeve.pnl,
           positionCount: sleeve.positionCount,
           tradeCount: sleeve.tradeCount
         })),
-        portfolioComparison: status.portfolioComparison
+        portfolioComparison
       };
     },
     async listSleeves() {

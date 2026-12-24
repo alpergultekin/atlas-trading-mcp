@@ -52,7 +52,7 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
       return true;
     }
     if (request.method === "GET" && pathname === "/api/bot/performance") {
-      send(response, 200, await bot.performance());
+      send(response, 200, await bot.performance(url.searchParams.get("period")));
       return true;
     }
     if (request.method === "POST" && pathname === "/api/bot/start") {

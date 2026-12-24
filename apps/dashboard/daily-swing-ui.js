@@ -19,7 +19,15 @@ function currentState() {
   return window.AtlasApp?.getState?.() || { policy: { capital: 100 }, ledger: { cash: 100, equity: 100, dailyLoss: 0, positions: [], trades: [] }, quotes: null };
 }
 
-let compareScope = "sleeve";
+let comparePeriod = "since_cost";
+
+const PERIOD_BUTTONS = [
+  ["24h", "compare-period-24h"],
+  ["1d", "compare-period-1d"],
+  ["1w", "compare-period-1w"],
+  ["1m", "compare-period-1m"],
+  ["since_cost", "compare-period-since-cost"]
+];
 
 function signedPct(value) {
   if (!Number.isFinite(value)) return "—";
@@ -55,26 +63,46 @@ function barWidth(value, scale) {
   return Math.max(4, Math.min(100, (Math.abs(value) / scale) * 100));
 }
 
+function periodCaption(comparison) {
+  const label = comparison?.periodLabel || "Maliyet bazlı";
+  const windowLabel = comparison?.windowLabel;
+  const method = comparison?.methodLabel;
+  return [label, windowLabel, method].filter(Boolean).join(" · ");
+}
+
+function paintPeriodButtons() {
+  for (const [period, id] of PERIOD_BUTTONS) {
+    const button = $(`#${id}`);
+    if (button) button.setAttribute("aria-pressed", comparePeriod === period ? "true" : "false");
+  }
+}
+
+function alphaClass(alpha) {
+  if (!Number.isFinite(alpha)) return "badge";
+  if (alpha > 0.005) return "badge alpha-ahead";
+  if (alpha < -0.005) return "badge alpha-behind";
+  return "badge alpha-flat";
+}
+
 function renderPortfolioComparison() {
   const card = $("#portfolio-comparison-card");
   if (!card) return;
+  comparePeriod = currentState().comparePeriod || comparePeriod;
+  paintPeriodButtons();
   const comparison = currentState().portfolioComparison;
   const empty = $("#compare-empty");
   const freshness = $("#compare-freshness");
   const tryNote = $("#compare-try-note");
   const captured = $("#compare-captured");
   const overlap = $("#compare-overlap");
-  const scopeSleeve = $("#compare-scope-sleeve");
-  const scopeTotal = $("#compare-scope-total");
-  if (scopeSleeve) scopeSleeve.setAttribute("aria-pressed", compareScope === "sleeve" ? "true" : "false");
-  if (scopeTotal) scopeTotal.setAttribute("aria-pressed", compareScope === "total" ? "true" : "false");
-
-  const bot = compareScope === "total" ? comparison?.total : comparison?.sleeve;
-  $("#compare-bot-title").textContent = bot?.name ? `Bot · ${bot.name}` : "Bot";
+  const periodLabel = $("#compare-period-label");
+  const bot = comparison?.total;
+  $("#compare-bot-title").textContent = "Bot · Tüm kovalar";
 
   if (!comparison) {
     freshness.textContent = "Portföy bekleniyor";
     freshness.className = "badge";
+    periodLabel.textContent = "Dönem: Maliyet bazlı · bot başlangıcından / portföy ortalama maliyetinden bugüne";
     empty.textContent = "Mevcut portföy verisi bekleniyor · Midas Atlas portföy tablosunu Atlas Connect ile bağla";
     setHidden(empty, false);
     setHidden(tryNote, true);
@@ -86,6 +114,8 @@ function renderPortfolioComparison() {
     captured.textContent = "";
     return;
   }
+
+  periodLabel.textContent = `Dönem: ${periodCaption(comparison)}`;
 
   if (comparison.freshness === "fresh") {
     freshness.textContent = `Taze${comparison.ageMs != null ? ` · ${ageLabel(comparison.ageMs)}` : ""}`;
@@ -123,25 +153,28 @@ function renderPortfolioComparison() {
 
   setHidden(empty, true);
   const portfolio = comparison.portfolio;
-  const vs = compareScope === "total" ? comparison.vsTotal : comparison.vsSleeve;
+  const vs = comparison.vsTotal;
   const alpha = vs?.alphaPctPoints;
   const alphaBadge = $("#compare-alpha");
-  alphaBadge.textContent = vs?.alphaLabel || "—";
-  alphaBadge.className = `badge ${!Number.isFinite(alpha) ? "" : alpha > 0.005 ? "alpha-ahead" : alpha < -0.005 ? "alpha-behind" : "alpha-flat"}`;
-  $("#compare-summary").textContent = vs?.summary || "Karşılaştırma özeti yok.";
+  alphaBadge.textContent = `${vs?.alphaLabel || "—"} · ${comparison.periodLabel || "Maliyet bazlı"}`;
+  alphaBadge.className = alphaClass(alpha);
+  $("#compare-summary").textContent = `${vs?.summary || "Karşılaştırma özeti yok."} · ${periodCaption(comparison)}`;
   setHidden($("#compare-alpha-wrap"), false);
 
+  const periodText = periodCaption(comparison);
+  $("#compare-bot-period").textContent = periodText;
+  $("#compare-port-period").textContent = periodText;
   $("#compare-bot-capital").textContent = money(bot?.capital);
   $("#compare-bot-equity").textContent = money(bot?.equity);
   paintSigned($("#compare-bot-pnl"), bot?.pnl, money(bot?.pnl));
-  paintSigned($("#compare-bot-return"), bot?.returnPct, signedPct(bot?.returnPct));
+  paintSigned($("#compare-bot-return"), bot?.returnPct, `${signedPct(bot?.returnPct)} · ${comparison.periodLabel || "Maliyet bazlı"}`);
   $("#compare-bot-positions").textContent = Number.isFinite(bot?.openPositions) ? String(bot.openPositions) : "—";
   $("#compare-bot-trades").textContent = Number.isFinite(bot?.completedTrades) ? String(bot.completedTrades) : "—";
 
   $("#compare-port-cost").textContent = money(portfolio?.costBasis);
   $("#compare-port-value").textContent = money(portfolio?.marketValue);
-  paintSigned($("#compare-port-pnl"), portfolio?.unrealizedPnl, money(portfolio?.unrealizedPnl));
-  paintSigned($("#compare-port-return"), portfolio?.returnPct, signedPct(portfolio?.returnPct));
+  paintSigned($("#compare-port-pnl"), portfolio?.unrealizedPnl, Number.isFinite(portfolio?.unrealizedPnl) ? money(portfolio.unrealizedPnl) : "—");
+  paintSigned($("#compare-port-return"), portfolio?.returnPct, `${signedPct(portfolio?.returnPct)} · ${comparison.periodLabel || "Maliyet bazlı"}`);
   $("#compare-port-positions").textContent = Number.isFinite(portfolio?.openPositions) ? String(portfolio.openPositions) : "—";
   const winner = portfolio?.topWinner;
   const loser = portfolio?.topLoser;
@@ -161,12 +194,40 @@ function renderPortfolioComparison() {
   $("#compare-bar-port-label").textContent = signedPct(portfolio?.returnPct);
   setHidden($("#compare-bars"), false);
 
+  const sleeveRows = Array.isArray(comparison.sleeves) ? comparison.sleeves : [];
+  const vsById = new Map((comparison.vsSleeves || []).map(item => [item.sleeveId, item]));
   const rows = [
-    ["Getiri", signedPct(bot?.returnPct), signedPct(portfolio?.returnPct), vs?.alphaLabel || "—"],
-    ["Kâr / zarar", money(bot?.pnl), money(portfolio?.unrealizedPnl), "—"],
-    ["Açık pozisyon", String(bot?.openPositions ?? "—"), String(portfolio?.openPositions ?? "—"), "—"]
+    ...sleeveRows.map(row => {
+      const rowVs = vsById.get(row.sleeveId);
+      const mode = row.modeLabel || row.mode || "—";
+      return {
+        name: `${row.name || row.sleeveId} · ${mode}`,
+        bot: `${signedPct(row.returnPct)} · ${money(row.pnl)}`,
+        portfolio: signedPct(portfolio?.returnPct),
+        alpha: rowVs?.alphaLabel || "—",
+        alphaValue: rowVs?.alphaPctPoints,
+        positions: String(row.openPositions ?? "—"),
+        trades: String(row.completedTrades ?? "—")
+      };
+    }),
+    {
+      name: "Tüm kovalar",
+      bot: `${signedPct(bot?.returnPct)} · ${money(bot?.pnl)}`,
+      portfolio: signedPct(portfolio?.returnPct),
+      alpha: vs?.alphaLabel || "—",
+      alphaValue: vs?.alphaPctPoints,
+      positions: String(bot?.openPositions ?? "—"),
+      trades: String(bot?.completedTrades ?? "—")
+    }
   ];
-  $("#compare-table-body").innerHTML = rows.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
+  $("#compare-table-body").innerHTML = rows.map(row => `<tr>
+    <td>${escapeHtml(row.name)}</td>
+    <td>${escapeHtml(row.bot)}</td>
+    <td>${escapeHtml(row.portfolio)}</td>
+    <td><span class="${alphaClass(row.alphaValue)} compare-alpha-badge">${escapeHtml(row.alpha)} · ${escapeHtml(comparison.periodLabel || "Maliyet bazlı")}</span></td>
+    <td>${escapeHtml(row.positions)}</td>
+    <td>${escapeHtml(row.trades)}</td>
+  </tr>`).join("");
   setHidden($("#compare-table-wrap"), false);
 
   const common = Array.isArray(vs?.commonSymbols) ? vs.commonSymbols : [];
@@ -175,14 +236,14 @@ function renderPortfolioComparison() {
     : "Bot ile USD portföyünde ortak açık sembol yok.";
 }
 
-$("#compare-scope-sleeve")?.addEventListener("click", () => {
-  compareScope = "sleeve";
-  renderPortfolioComparison();
-});
-$("#compare-scope-total")?.addEventListener("click", () => {
-  compareScope = "total";
-  renderPortfolioComparison();
-});
+for (const [period, id] of PERIOD_BUTTONS) {
+  $(`#${id}`)?.addEventListener("click", async () => {
+    comparePeriod = period;
+    window.AtlasApp?.setComparePeriod?.(period);
+    paintPeriodButtons();
+    await window.AtlasApp?.refresh?.();
+  });
+}
 
 function closedTrades(trades) {
   return (trades || []).filter(trade => trade.side === "sell" || trade.side === "stop" || Number.isFinite(trade.pnl));

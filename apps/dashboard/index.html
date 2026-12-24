@@ -218,15 +218,19 @@
         <article class="card" id="portfolio-comparison-card">
           <div class="card-head">
             <h2>Bot vs Mevcut Portföy</h2>
-            <p>Paper bot getirisi, Midas Atlas’taki USD pozisyonlarıyla karşılaştırılır. TRY tutarları ayrı tutulur.</p>
+            <p>Paper bot getirisi, Midas Atlas’taki USD pozisyonlarıyla karşılaştırılır. TRY tutarları ayrı tutulur. Getiri yüzdeleri seçili döneme aittir.</p>
           </div>
           <div class="compare-toolbar">
-            <div class="compare-scope" role="group" aria-label="Karşılaştırma kapsamı">
-              <button type="button" class="button secondary" id="compare-scope-sleeve" aria-pressed="true">Seçili kova</button>
-              <button type="button" class="button secondary" id="compare-scope-total" aria-pressed="false">Tüm kovalar</button>
+            <div class="compare-period" role="group" aria-label="Karşılaştırma dönemi">
+              <button type="button" class="button secondary" id="compare-period-24h" data-period="24h" aria-pressed="false">24s</button>
+              <button type="button" class="button secondary" id="compare-period-1d" data-period="1d" aria-pressed="false">1G</button>
+              <button type="button" class="button secondary" id="compare-period-1w" data-period="1w" aria-pressed="false">1H</button>
+              <button type="button" class="button secondary" id="compare-period-1m" data-period="1m" aria-pressed="false">1A</button>
+              <button type="button" class="button secondary" id="compare-period-since-cost" data-period="since_cost" aria-pressed="true">Maliyet</button>
             </div>
             <span class="badge" id="compare-freshness">Portföy bekleniyor</span>
           </div>
+          <p class="hint" id="compare-period-label">Dönem: Maliyet bazlı · bot başlangıcından / portföy ortalama maliyetinden bugüne</p>
           <p class="empty-state" id="compare-empty">Mevcut portföy verisi bekleniyor · Midas Atlas portföy tablosunu Atlas Connect ile bağla</p>
           <p class="hint hidden" id="compare-try-note" hidden></p>
           <div class="compare-alpha hidden" id="compare-alpha-wrap" hidden>
@@ -235,11 +239,12 @@
           </div>
           <div class="compare-grid hidden" id="compare-grid" hidden>
             <article class="compare-side">
-              <h3 id="compare-bot-title">Bot</h3>
+              <h3 id="compare-bot-title">Bot · Tüm kovalar</h3>
+              <p class="hint" id="compare-bot-period">Maliyet bazlı</p>
               <dl class="compare-metrics">
                 <div><dt>Başlangıç sermayesi</dt><dd id="compare-bot-capital">—</dd></div>
                 <div><dt>Güncel özsermaye</dt><dd id="compare-bot-equity">—</dd></div>
-                <div><dt>Toplam K/Z</dt><dd id="compare-bot-pnl">—</dd></div>
+                <div><dt>Dönem K/Z</dt><dd id="compare-bot-pnl">—</dd></div>
                 <div><dt>Getiri</dt><dd id="compare-bot-return">—</dd></div>
                 <div><dt>Açık pozisyon</dt><dd id="compare-bot-positions">—</dd></div>
                 <div><dt>Tamamlanan işlem</dt><dd id="compare-bot-trades">—</dd></div>
@@ -247,10 +252,11 @@
             </article>
             <article class="compare-side">
               <h3>Mevcut Portföy · USD</h3>
+              <p class="hint" id="compare-port-period">Maliyet bazlı</p>
               <dl class="compare-metrics">
                 <div><dt>Maliyet tabanı</dt><dd id="compare-port-cost">—</dd></div>
                 <div><dt>Piyasa değeri</dt><dd id="compare-port-value">—</dd></div>
-                <div><dt>Gerçekleşmemiş K/Z</dt><dd id="compare-port-pnl">—</dd></div>
+                <div><dt>Dönem K/Z</dt><dd id="compare-port-pnl">—</dd></div>
                 <div><dt>Getiri</dt><dd id="compare-port-return">—</dd></div>
                 <div><dt>Açık pozisyon</dt><dd id="compare-port-positions">—</dd></div>
                 <div><dt>Öne çıkan</dt><dd id="compare-port-leaders">—</dd></div>
@@ -259,7 +265,7 @@
           </div>
           <div class="compare-bars hidden" id="compare-bars" hidden>
             <div class="compare-bar-row">
-              <span>Bot getirisi</span>
+              <span>Tüm kovalar</span>
               <div class="compare-bar-track" aria-hidden="true"><span class="compare-bar-fill bot" id="compare-bar-bot"></span></div>
               <strong id="compare-bar-bot-label">—</strong>
             </div>
@@ -272,10 +278,17 @@
           <div class="table-wrap hidden" id="compare-table-wrap" hidden>
             <table>
               <thead>
-                <tr><th>Ölçüt</th><th>Bot</th><th>Mevcut Portföy · USD</th><th>Fark</th></tr>
+                <tr>
+                  <th>Kova</th>
+                  <th>Bot getirisi</th>
+                  <th>USD portföy</th>
+                  <th>Fark / Alfa</th>
+                  <th>Açık pozisyon</th>
+                  <th>Tamamlanan işlem</th>
+                </tr>
               </thead>
               <tbody id="compare-table-body">
-                <tr class="empty-row"><td colspan="4">Karşılaştırma için portföy verisi bekleniyor.</td></tr>
+                <tr class="empty-row"><td colspan="6">Karşılaştırma için portföy verisi bekleniyor.</td></tr>
               </tbody>
             </table>
           </div>
