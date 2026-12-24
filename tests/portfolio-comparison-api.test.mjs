@@ -162,10 +162,17 @@ test("performance API uses recorded 1d history and keeps TRY out of USD totals",
   await fs.writeFile(path.join(directory, "latest-atlas-snapshot.json"), JSON.stringify(snapshotPayload({
     capturedAt,
     positions: [
-      { symbol: "AAPL", quantity: 2, price: 120, currency: "USD", averageCost: 100, positionValue: 240 },
+      { symbol: "AAPL", quantity: 2, price: 120, currency: "USD", averageCost: 100, positionValue: 240, dailyReturn: 40, dailyPnl: 40 },
       { symbol: "THYAO", quantity: 10, price: 300, currency: "TRY", averageCost: 250, positionValue: 3000 }
     ]
   })));
+  await fs.writeFile(path.join(directory, "daily-history.json"), JSON.stringify({
+    AAPL: [
+      { time: now - 2 * 24 * 60 * 60 * 1000, close: 100, adjusted: 100 },
+      { time: now - 24 * 60 * 60 * 1000, close: 110, adjusted: 110 },
+      { time: now, close: 120, adjusted: 120 }
+    ]
+  }));
   await fs.writeFile(path.join(directory, "performance-series.json"), JSON.stringify({
     schema: "atlas.performance-series.v1",
     bot: [
@@ -184,14 +191,65 @@ test("performance API uses recorded 1d history and keeps TRY out of USD totals",
       assert.equal(payload.period, "1d");
       assert.equal(comparison.available, true);
       assert.equal(comparison.periodLabel, "1 Gün");
-      assert.equal(comparison.method, "snapshots");
-      assert.equal(comparison.portfolio.returnPct, 20);
+      assert.equal(comparison.method, "history_prices");
+      assert.equal(comparison.portfolio.returnPct, 9.09);
       assert.equal(comparison.portfolio.marketValue, 240);
+      assert.equal(comparison.portfolio.topWinner.symbol, "AAPL");
+      assert.equal(comparison.portfolio.topWinner.periodReturnPct, 9.09);
       assert.equal(comparison.tryPositionCount, 1);
       assert.equal(JSON.stringify(comparison.portfolio).includes("THYAO"), false);
       assert.equal(Array.isArray(comparison.sleeves), true);
       assert.equal(comparison.sleeves[0].sleeveId, "sleeve-1");
       assert.equal(typeof comparison.windowLabel, "string");
+    });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("performance API computes 1w from daily closes and ranks leaders by percent", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-compare-1w-"));
+  const now = Date.now();
+  const startAt = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const capturedAt = new Date(now).toISOString();
+  const day = 24 * 60 * 60 * 1000;
+  const bars = closes => closes.map((close, index) => ({
+    time: now - (closes.length - 1 - index) * day,
+    close,
+    adjusted: close
+  }));
+  await fs.writeFile(path.join(directory, "latest-atlas-snapshot.json"), JSON.stringify(snapshotPayload({
+    capturedAt,
+    positions: [
+      { symbol: "ANT", quantity: 10, price: 110, currency: "USD", averageCost: 50, positionValue: 1100, dailyPnl: 50, dailyReturn: 50 },
+      { symbol: "NBIS", quantity: 10, price: 70, currency: "USD", averageCost: 90, positionValue: 700, dailyPnl: -50, dailyReturn: -50 },
+      { symbol: "THYAO", quantity: 10, price: 300, currency: "TRY", averageCost: 250, positionValue: 3000 }
+    ]
+  })));
+  await fs.writeFile(path.join(directory, "daily-history.json"), JSON.stringify({
+    ANT: bars([100, 102, 104, 106, 108, 110]),
+    NBIS: bars([80, 78, 76, 74, 72, 70])
+  }));
+  await fs.writeFile(path.join(directory, "performance-series.json"), JSON.stringify({
+    schema: "atlas.performance-series.v1",
+    bot: [
+      { at: startAt, sleeves: { "sleeve-1": { equity: 100, capital: 100 } }, totalEquity: 100, totalCapital: 100 },
+      { at: capturedAt, sleeves: { "sleeve-1": { equity: 100, capital: 100 } }, totalEquity: 100, totalCapital: 100 }
+    ],
+    portfolio: []
+  }));
+  try {
+    await withServer(directory, async ({ url }) => {
+      const comparison = (await (await fetch(`${url}/api/bot/performance?period=1w`)).json()).portfolioComparison;
+      assert.equal(comparison.available, true);
+      assert.equal(comparison.period, "1w");
+      assert.equal(comparison.method, "history_prices");
+      assert.equal(comparison.portfolio.topWinner.symbol, "ANT");
+      assert.equal(comparison.portfolio.topLoser.symbol, "NBIS");
+      assert.equal(comparison.portfolio.topWinner.periodReturnPct, 10);
+      assert.equal(comparison.portfolio.topLoser.periodReturnPct, -12.5);
+      assert.match(comparison.highlightsLabel, /1 Hafta öne çıkanları/);
+      assert.equal(JSON.stringify(comparison.portfolio).includes("THYAO"), false);
     });
   } finally {
     await fs.rm(directory, { recursive: true, force: true });

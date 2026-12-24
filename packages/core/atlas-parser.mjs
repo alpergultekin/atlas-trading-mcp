@@ -48,6 +48,34 @@ export function parseLocaleNumber(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function signedPercentFromText(value) {
+  const text = String(value || "").replace(/[−–]/g, "-");
+  const match = /([+-])?\s*%\s*(\d[\d.,]*)|([+-])?\s*(\d[\d.,]*)\s*%/.exec(text);
+  if (!match) return null;
+  const sign = match[1] || match[3] || "";
+  const raw = match[2] || match[4];
+  const parsed = parseLocaleNumber(raw);
+  if (parsed === null) return null;
+  return sign === "-" ? -Math.abs(parsed) : parsed;
+}
+
+export function parseAtlasReturnCell(value) {
+  if (typeof value !== "string" || !value.trim() || value.length > 128) {
+    return { amount: null, percent: null, unit: null };
+  }
+  const text = value.trim();
+  const currency = currencyFromText(text);
+  const percent = signedPercentFromText(text);
+  const amountSource = text.replace(/\([^)]*%[^)]*\)/g, " ").replace(/[+-]?\s*%\s*\d[\d.,]*|[+-]?\s*\d[\d.,]*\s*%/g, " ");
+  const amount = currency || /[$₺]/.test(text) ? parseLocaleNumber(amountSource) ?? parseLocaleNumber(text) : (percent === null ? parseLocaleNumber(text) : null);
+  if (currency || /[$₺]/.test(text)) {
+    return { amount, percent, unit: currency === "TRY" ? "try" : "usd" };
+  }
+  if (percent !== null) return { amount: null, percent, unit: "percent" };
+  if (amount !== null) return { amount, percent: null, unit: "usd" };
+  return { amount: null, percent: null, unit: null };
+}
+
 function indexFor(headers, field) {
   const aliases = HEADER_ALIASES[field];
   return headers.findIndex(header => {
@@ -82,6 +110,12 @@ export function parseAtlasVisibleTable(payload) {
     if (quantity === null || price === null || positionValue === null) continue;
     seenSymbols.add(symbol);
     const visibleCurrencies = new Set([currencyFromText(row[indices.price]), currencyFromText(row[indices.positionValue])].filter(Boolean));
+    const dailyCell = indices.dailyReturn >= 0 ? parseAtlasReturnCell(row[indices.dailyReturn] || "") : { amount: null, percent: null, unit: null };
+    const totalCell = indices.totalReturn >= 0 ? parseAtlasReturnCell(row[indices.totalReturn] || "") : { amount: null, percent: null, unit: null };
+    const dailyPnl = dailyCell.unit === "percent" ? null : dailyCell.amount;
+    const computedDailyPct = Number.isFinite(dailyPnl) && Number.isFinite(positionValue) && positionValue - dailyPnl > 0
+      ? Math.round((dailyPnl / (positionValue - dailyPnl)) * 10000) / 100
+      : null;
     positions.push({
       symbol,
       quantity,
@@ -90,8 +124,13 @@ export function parseAtlasVisibleTable(payload) {
       averageCost: indices.averageCost >= 0 ? parseLocaleNumber(row[indices.averageCost] || "") : null,
       positionValue,
       allocationPercent: indices.allocation >= 0 ? parseLocaleNumber(row[indices.allocation] || "") : null,
-      dailyReturn: indices.dailyReturn >= 0 ? parseLocaleNumber(row[indices.dailyReturn] || "") : null,
-      totalReturn: indices.totalReturn >= 0 ? parseLocaleNumber(row[indices.totalReturn] || "") : null
+      dailyReturn: dailyPnl ?? (dailyCell.unit === "percent" ? dailyCell.percent : parseLocaleNumber(row[indices.dailyReturn] || "")),
+      dailyPnl,
+      dailyReturnPct: dailyCell.percent ?? computedDailyPct,
+      dailyReturnUnit: dailyCell.unit,
+      totalReturn: totalCell.unit === "percent" ? totalCell.percent : (totalCell.amount ?? parseLocaleNumber(row[indices.totalReturn] || "")),
+      totalPnl: totalCell.unit === "percent" ? null : totalCell.amount,
+      totalReturnPct: totalCell.percent
     });
   }
   if (!positions.length) throw new Error("No valid positions found in visible table");

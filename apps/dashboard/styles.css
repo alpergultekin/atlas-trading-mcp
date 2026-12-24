@@ -661,15 +661,59 @@ td { font-size: 15px; }
   font-size: 13px;
 }
 
-.compare-alpha {
+.compare-alpha,
+.compare-diff {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 14px;
   align-items: center;
   margin: 12px 0 14px;
+  padding: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
 }
 
-.compare-alpha p { font-size: 15px; }
+.compare-alpha p,
+.compare-diff p { font-size: 15px; }
+
+.compare-diff-kicker {
+  width: 100%;
+  margin: 0;
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.compare-diff .badge,
+.compare-alpha .badge {
+  font-size: 20px;
+  padding: 8px 12px;
+}
+
+.compare-hero {
+  margin: 10px 0 0;
+  font-size: 28px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-table-title,
+.compare-highlights h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.compare-highlights {
+  margin: 14px 0;
+  padding: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.compare-highlights p { margin: 0; font-size: 16px; font-weight: 700; }
+.compare-highlights .hint { margin-top: 8px; font-weight: 500; }
 
 .badge.alpha-ahead { background: #16352c; color: #8ee0c4; }
 .badge.alpha-behind { background: #3a1d22; color: #f0b4b4; }

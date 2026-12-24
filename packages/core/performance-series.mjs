@@ -17,6 +17,7 @@ export const PERFORMANCE_PERIODS = Object.freeze({
     allowWeightedFallback: false,
     quotePeriod: null,
     historyDays: null,
+    tradingDays: null,
     insufficientLabel: "Son 24 saat"
   }),
   "1d": Object.freeze({
@@ -27,6 +28,7 @@ export const PERFORMANCE_PERIODS = Object.freeze({
     allowWeightedFallback: true,
     quotePeriod: "1D",
     historyDays: 1,
+    tradingDays: 1,
     insufficientLabel: "1 Gün"
   }),
   "1w": Object.freeze({
@@ -37,6 +39,7 @@ export const PERFORMANCE_PERIODS = Object.freeze({
     allowWeightedFallback: true,
     quotePeriod: "1W",
     historyDays: 7,
+    tradingDays: 5,
     insufficientLabel: "1 Hafta"
   }),
   "1m": Object.freeze({
@@ -47,6 +50,7 @@ export const PERFORMANCE_PERIODS = Object.freeze({
     allowWeightedFallback: true,
     quotePeriod: "1M",
     historyDays: 30,
+    tradingDays: 21,
     insufficientLabel: "1 Ay"
   }),
   since_cost: Object.freeze({
@@ -57,6 +61,7 @@ export const PERFORMANCE_PERIODS = Object.freeze({
     allowWeightedFallback: false,
     quotePeriod: null,
     historyDays: null,
+    tradingDays: null,
     insufficientLabel: "Maliyet bazlı"
   })
 });
@@ -385,22 +390,171 @@ function barClose(bar) {
   return null;
 }
 
-export function historyPeriodReturn(bars, historyDays) {
+export function historyPeriodReturn(bars, historyDays, tradingDays = null, currentPrice = null, now = Date.now()) {
   const list = (Array.isArray(bars) ? bars : [])
     .map(bar => ({ time: barTimeMs(bar), close: barClose(bar) }))
     .filter(bar => bar.time != null && finitePositive(bar.close))
     .sort((a, b) => a.time - b.time);
-  if (list.length < 2) return null;
+  if (list.length < 2 && !(list.length >= 1 && finitePositive(currentPrice))) return null;
   const latest = list.at(-1);
-  const base = historyDays === 1
-    ? list.at(-2)
-    : list.findLast(bar => bar.time <= latest.time - historyDays * DAY_MS);
-  if (!base || !finitePositive(base.close)) return null;
-  if (historyDays !== 1 && base.time < latest.time - (historyDays + 7) * DAY_MS) return null;
+  const liveEnd = finitePositive(currentPrice) && Math.abs(currentPrice - latest.close) / latest.close > 0.0005;
+  const endPrice = liveEnd ? currentPrice : latest.close;
+  const endAtMs = liveEnd ? now : latest.time;
+  let base = null;
+  if (historyDays === 1 || tradingDays === 1) {
+    base = liveEnd ? latest : list.at(-2);
+  } else if (Number.isInteger(tradingDays) && tradingDays > 1) {
+    base = liveEnd
+      ? (list.length >= tradingDays ? list.at(-tradingDays) : null)
+      : (list.length > tradingDays ? list.at(-(tradingDays + 1)) : null);
+  }
+  if (!base && historyDays > 1) {
+    base = list.findLast(bar => bar.time <= endAtMs - historyDays * DAY_MS);
+  }
+  if (!base || !finitePositive(base.close) || !finitePositive(endPrice)) return null;
+  if (historyDays !== 1 && tradingDays !== 1 && base.time < endAtMs - ((historyDays || 0) + 7) * DAY_MS) return null;
   return {
-    returnPct: pctRound((latest.close / base.close - 1) * 100),
+    returnPct: pctRound((endPrice / base.close - 1) * 100),
+    startPrice: base.close,
+    endPrice,
     startAt: new Date(base.time).toISOString(),
-    endAt: new Date(latest.time).toISOString()
+    endAt: new Date(endAtMs).toISOString()
+  };
+}
+
+export function positionDailyPnl(position) {
+  if (Number.isFinite(position?.dailyPnl)) return position.dailyPnl;
+  if (position?.dailyReturnUnit === "percent") return null;
+  if (Number.isFinite(position?.dailyReturn) && position?.dailyReturnUnit !== "percent") {
+    return position.dailyReturn;
+  }
+  return null;
+}
+
+export function positionDailyReturnPct(position) {
+  if (Number.isFinite(position?.dailyReturnPct)) return position.dailyReturnPct;
+  const marketValue = positionMarketValue(position);
+  const dailyPnl = positionDailyPnl(position);
+  if (!Number.isFinite(marketValue) || !Number.isFinite(dailyPnl)) return null;
+  const prevValue = marketValue - dailyPnl;
+  if (!(prevValue > 0)) return null;
+  return pctRound((dailyPnl / prevValue) * 100);
+}
+
+export function usdDailyPnlReturn(positions) {
+  const usd = (Array.isArray(positions) ? positions : []).filter(position => position?.currency === "USD");
+  if (!usd.length) return null;
+  let totalDailyPnl = 0;
+  let totalPrevValue = 0;
+  let endValue = 0;
+  const rows = [];
+  for (const position of usd) {
+    const marketValue = positionMarketValue(position);
+    const dailyPnl = positionDailyPnl(position);
+    if (!Number.isFinite(marketValue) || !Number.isFinite(dailyPnl)) return null;
+    const prevValue = marketValue - dailyPnl;
+    if (!(prevValue > 0)) return null;
+    totalDailyPnl += dailyPnl;
+    totalPrevValue += prevValue;
+    endValue += marketValue;
+    rows.push({
+      symbol: position.symbol,
+      marketValue: cents(marketValue),
+      periodPnl: cents(dailyPnl),
+      periodReturnPct: pctRound((dailyPnl / prevValue) * 100),
+      startValue: cents(prevValue),
+      endValue: cents(marketValue)
+    });
+  }
+  if (!(totalPrevValue > 0)) return null;
+  return {
+    returnPct: pctRound((totalDailyPnl / totalPrevValue) * 100),
+    pnl: cents(totalDailyPnl),
+    startValue: cents(totalPrevValue),
+    endValue: cents(endValue),
+    startAt: null,
+    endAt: null,
+    positions: rows,
+    sources: ["daily_pnl"],
+    methodLabel: `Mevcut ${usd.length} USD hissenin 1 Gün Atlas günlük K/Z getirisi`
+  };
+}
+
+function periodPnlFromReturn(marketValue, returnPct) {
+  if (!Number.isFinite(marketValue) || !Number.isFinite(returnPct) || returnPct <= -100) return null;
+  const startValue = marketValue / (1 + returnPct / 100);
+  if (!(startValue > 0)) return null;
+  return {
+    startValue: cents(startValue),
+    endValue: cents(marketValue),
+    pnl: cents(marketValue - startValue)
+  };
+}
+
+export function weightedUsdHistoryReturn({
+  positions = [],
+  dailyHistory = null,
+  period
+} = {}) {
+  const spec = resolvePerformancePeriod(period);
+  if (!spec.allowWeightedFallback) return null;
+  const usd = (Array.isArray(positions) ? positions : []).filter(position => position?.currency === "USD");
+  if (!usd.length) return null;
+  let startValue = 0;
+  let endValue = 0;
+  let startAt = null;
+  let endAt = null;
+  const rows = [];
+  for (const position of usd) {
+    const history = historyPeriodReturn(
+      historyBars(dailyHistory, position.symbol),
+      spec.historyDays,
+      spec.tradingDays,
+      Number.isFinite(position.price) ? position.price : null
+    );
+    if (!history) return null;
+    const quantity = Number(position.quantity);
+    const marketValue = positionMarketValue(position);
+    let rowStart;
+    let rowEnd;
+    if (finitePositive(quantity) && finitePositive(history.startPrice) && finitePositive(history.endPrice)) {
+      rowStart = quantity * history.startPrice;
+      rowEnd = quantity * history.endPrice;
+    } else if (finitePositive(marketValue)) {
+      const derived = periodPnlFromReturn(marketValue, history.returnPct);
+      if (!derived) return null;
+      rowStart = derived.startValue;
+      rowEnd = derived.endValue;
+    } else {
+      return null;
+    }
+    startValue += rowStart;
+    endValue += rowEnd;
+    rows.push({
+      symbol: position.symbol,
+      marketValue: finitePositive(marketValue) ? cents(marketValue) : cents(rowEnd),
+      periodPnl: cents(rowEnd - rowStart),
+      periodReturnPct: history.returnPct,
+      startValue: cents(rowStart),
+      endValue: cents(rowEnd),
+      startPrice: history.startPrice,
+      endPrice: history.endPrice
+    });
+    if (!startAt || history.startAt < startAt) startAt = history.startAt;
+    if (!endAt || history.endAt > endAt) endAt = history.endAt;
+  }
+  if (!(startValue > 0)) return null;
+  const pnl = endValue - startValue;
+  return {
+    returnPct: pctRound((pnl / startValue) * 100),
+    pnl: cents(pnl),
+    startValue: cents(startValue),
+    endValue: cents(endValue),
+    startAt,
+    endAt,
+    positions: rows,
+    sources: ["history"],
+    methodLabel: `Mevcut ${usd.length} USD hissenin ${spec.label} ağırlıklı fiyat getirisi`
   };
 }
 
@@ -430,62 +584,84 @@ export function weightedUsdPeriodChange({
     quotesBySymbol.set(quote.symbol, quote);
   }
 
+  const historyWeighted = weightedUsdHistoryReturn({ positions: usd, dailyHistory, period });
+  if (historyWeighted) return historyWeighted;
+
   let weightSum = 0;
-  let weighted = 0;
+  let startValue = 0;
+  let endValue = 0;
   let startAt = null;
   let endAt = null;
   const sources = new Set();
+  const rows = [];
 
   for (const position of usd) {
     const weight = positionMarketValue(position);
     if (!finitePositive(weight)) return null;
     let change = null;
     let source = null;
+    let rowPnl = null;
+    let rowStartValue = null;
     let rowStart = null;
     let rowEnd = null;
 
-    if (spec.id === "1d" && Number.isFinite(position.dailyReturn)) {
-      change = position.dailyReturn;
-      source = "position";
+    const quoteChange = quotePeriodReturn(quotesBySymbol.get(position.symbol), spec.quotePeriod);
+    if (Number.isFinite(quoteChange)) {
+      change = quoteChange;
+      source = "quote";
     }
-    if (change === null) {
-      const quoteChange = quotePeriodReturn(quotesBySymbol.get(position.symbol), spec.quotePeriod);
-      if (Number.isFinite(quoteChange)) {
-        change = quoteChange;
-        source = "quote";
-      }
-    }
-    if (change === null) {
-      const history = historyPeriodReturn(historyBars(dailyHistory, position.symbol), spec.historyDays);
-      if (history) {
-        change = history.returnPct;
-        source = "history";
-        rowStart = history.startAt;
-        rowEnd = history.endAt;
+    if (change === null && spec.id === "1d") {
+      const dailyPct = positionDailyReturnPct(position);
+      const dailyPnl = positionDailyPnl(position);
+      if (Number.isFinite(dailyPct) && Number.isFinite(dailyPnl)) {
+        change = dailyPct;
+        source = "daily_pnl";
+        rowPnl = dailyPnl;
+        rowStartValue = weight - dailyPnl;
       }
     }
     if (!Number.isFinite(change)) return null;
+    const derived = rowPnl === null ? periodPnlFromReturn(weight, change) : {
+      startValue: cents(rowStartValue),
+      endValue: cents(weight),
+      pnl: cents(rowPnl)
+    };
+    if (!derived) return null;
     weightSum += weight;
-    weighted += weight * change;
+    startValue += derived.startValue;
+    endValue += derived.endValue;
     sources.add(source);
+    rows.push({
+      symbol: position.symbol,
+      marketValue: cents(weight),
+      periodPnl: derived.pnl,
+      periodReturnPct: pctRound(change),
+      startValue: derived.startValue,
+      endValue: derived.endValue
+    });
     if (rowStart && (!startAt || rowStart < startAt)) startAt = rowStart;
     if (rowEnd && (!endAt || rowEnd > endAt)) endAt = rowEnd;
   }
 
-  if (!(weightSum > 0)) return null;
-  const sourceLabel = sources.size === 1 && sources.has("history")
-    ? "günlük fiyat geçmişi"
-    : sources.size === 1 && sources.has("quote")
-      ? "Atlas kotasyon"
-      : sources.size === 1 && sources.has("position")
-        ? "Atlas pozisyon günlük getirisi"
-        : "Atlas ve yerel geçmiş";
+  if (!(weightSum > 0) || !(startValue > 0)) return null;
+  const pnl = endValue - startValue;
+  const sourceLabel = sources.size === 1 && sources.has("quote")
+    ? "Atlas kotasyon"
+    : sources.size === 1 && sources.has("daily_pnl")
+      ? "Atlas günlük K/Z tutarı"
+      : "Atlas kotasyon ve günlük K/Z";
   return {
-    returnPct: pctRound(weighted / weightSum),
+    returnPct: pctRound((pnl / startValue) * 100),
+    pnl: cents(pnl),
+    startValue: cents(startValue),
+    endValue: cents(endValue),
     startAt,
     endAt,
+    positions: rows,
     sources: [...sources],
-    methodLabel: `Mevcut USD hisselerin ağırlıklı ${spec.shortLabel} değişimi · ${sourceLabel}`
+    methodLabel: sources.size === 1 && sources.has("daily_pnl")
+      ? `Mevcut ${usd.length} USD hissenin 1 Gün Atlas günlük K/Z getirisi`
+      : `Mevcut ${usd.length} USD hissenin ${spec.label} ağırlıklı fiyat getirisi · ${sourceLabel}`
   };
 }
 

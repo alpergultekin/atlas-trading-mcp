@@ -162,7 +162,10 @@ test("dashboard removes dead controls and keeps readable empty states", async ()
   assert.match(html, /id="compare-period-label"/);
   assert.match(html, /Maliyet bazlı/);
   assert.match(html, /Tüm kovalar/);
-  assert.match(html, /Fark \/ Alfa/);
+  assert.match(html, /Fark \(Bot − Portföy\)/);
+  assert.match(html, /Mevcut USD Portföyün/);
+  assert.match(html, /Bot Toplamı/);
+  assert.match(html, /id="compare-highlights"/);
   assert.match(html, /Mevcut portföy verisi bekleniyor/);
   assert.match(html, /Midas Atlas portföy tablosunu Atlas Connect ile bağla/);
 });
@@ -251,6 +254,8 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.match(performance, /Ortak semboller/);
   assert.match(performance, /Tüm kovalar/);
   assert.match(performance, /periodLabel/);
+  assert.match(performance, /periodReturnPct/);
+  assert.match(performance, /En çok yükselen/);
   assert.match(app, /\/api\/bot\/performance\?period=/);
   assert.match(app, /setComparePeriod/);
 });

@@ -1026,12 +1026,66 @@ export function createBotService({
     return performanceSeries;
   }
 
+  const comparisonHistoryCache = { key: "", expires: 0, data: {} };
+  const COMPARISON_HISTORY_TTL_MS = 12 * 60_000;
+
+  function barsFromSaved(entry) {
+    if (Array.isArray(entry)) return entry;
+    if (Array.isArray(entry?.bars)) return entry.bars;
+    return [];
+  }
+
+  async function loadComparisonHistory(symbols) {
+    const needed = uniqueUsSymbols(symbols).slice(0, 40);
+    const key = needed.slice().sort().join(",");
+    const now = nowFn();
+    if (comparisonHistoryCache.key === key && comparisonHistoryCache.expires > now) {
+      return comparisonHistoryCache.data;
+    }
+    const local = await reader("daily-history.json", {});
+    const histories = {};
+    const missing = [];
+    for (const symbol of needed) {
+      const saved = barsFromSaved(local?.[symbol]);
+      if (saved.length >= 2) histories[symbol] = saved;
+      else missing.push(symbol);
+    }
+    const limit = 6;
+    let index = 0;
+    async function worker() {
+      while (index < missing.length) {
+        const current = index;
+        index += 1;
+        const symbol = missing[current];
+        try {
+          const pending = Promise.resolve(loadBars(symbol, "US"));
+          const timeout = new Promise(resolve => setTimeout(() => resolve(null), 6000));
+          const bars = await Promise.race([pending, timeout]);
+          if (Array.isArray(bars) && bars.length >= 2) histories[symbol] = bars;
+        } catch {
+          // Yahoo yoksa yerel geçmiş veya günlük K/Z yedeğine düşülür.
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, missing.length) || 0 }, () => worker()));
+    comparisonHistoryCache.key = key;
+    comparisonHistoryCache.expires = now + COMPARISON_HISTORY_TTL_MS;
+    comparisonHistoryCache.data = histories;
+    return histories;
+  }
+
   async function comparisonPayload(period = DEFAULT_PERFORMANCE_PERIOD) {
     const spec = resolvePerformancePeriod(period);
     const base = statusSync();
     const portfolio = await loadPortfolioSafe();
     const quotes = await loadQuotesSafe();
-    const dailyHistory = await reader("daily-history.json", {});
+    const snapshot = unwrapSnapshot(portfolio);
+    const usdSymbols = (Array.isArray(snapshot?.positions) ? snapshot.positions : [])
+      .filter(position => position?.currency === "USD")
+      .map(position => position.symbol);
+    const dailyHistory = spec.allowWeightedFallback
+      ? await loadComparisonHistory(usdSymbols)
+      : await reader("daily-history.json", {});
     const now = nowFn();
     const series = await persistPerformanceSeries({
       sleeves: base.sleeves,

@@ -5,8 +5,12 @@ import {
   firstSeriesAt,
   formatPeriodWindow,
   insufficientHistoryReason,
+  positionDailyPnl,
+  positionDailyReturnPct,
   resolvePerformancePeriod,
   snapshotWindowReturn,
+  usdDailyPnlReturn,
+  weightedUsdHistoryReturn,
   weightedUsdPeriodChange
 } from "./performance-series.mjs";
 
@@ -120,6 +124,50 @@ function summarizeUsdPortfolio(positions) {
   return { usd, tryCount, unknownCurrencyCount };
 }
 
+function highlightLabel(spec) {
+  if (spec.id === "since_cost") return "Maliyet bazlı öne çıkanlar";
+  if (spec.id === "24h") return "Son 24 saat öne çıkanları";
+  return `${spec.label} öne çıkanları`;
+}
+
+function rankPeriodLeaders(rows, spec) {
+  const ranked = [...(rows || [])]
+    .filter(row => Number.isFinite(row?.periodReturnPct))
+    .sort((a, b) => b.periodReturnPct - a.periodReturnPct || String(a.symbol).localeCompare(String(b.symbol)));
+  const pack = row => row ? {
+    symbol: row.symbol,
+    periodReturnPct: row.periodReturnPct,
+    periodPnl: Number.isFinite(row.periodPnl) ? row.periodPnl : null,
+    returnPct: row.periodReturnPct,
+    unrealizedPnl: Number.isFinite(row.periodPnl) ? row.periodPnl : row.unrealizedPnl ?? null
+  } : null;
+  return {
+    highlightsLabel: highlightLabel(spec),
+    topWinner: pack(ranked[0] || null),
+    topLoser: pack(ranked.length ? ranked.at(-1) : null)
+  };
+}
+
+function applyPositionPeriod(rows, periodRows, spec) {
+  const bySymbol = new Map((periodRows || []).map(row => [row.symbol, row]));
+  return (rows || []).map(row => {
+    const period = bySymbol.get(row.symbol);
+    if (spec.id === "since_cost") {
+      return {
+        ...row,
+        periodReturnPct: row.returnPct,
+        periodPnl: row.unrealizedPnl
+      };
+    }
+    if (!period) return { ...row, periodReturnPct: null, periodPnl: null };
+    return {
+      ...row,
+      periodReturnPct: period.periodReturnPct,
+      periodPnl: period.periodPnl
+    };
+  });
+}
+
 function portfolioMetrics(usdPositions) {
   let costBasis = 0;
   let marketValue = 0;
@@ -131,6 +179,7 @@ function portfolioMetrics(usdPositions) {
     costBasis += cost;
     marketValue += value;
     const pnl = value - cost;
+    const dailyPnl = positionDailyPnl(position);
     rows.push({
       symbol: position.symbol,
       quantity: position.quantity,
@@ -140,12 +189,15 @@ function portfolioMetrics(usdPositions) {
       marketValue: cents(value),
       unrealizedPnl: cents(pnl),
       returnPct: cost > 0 ? pctRound((pnl / cost) * 100) : null,
+      dailyPnl: Number.isFinite(dailyPnl) ? cents(dailyPnl) : null,
+      dailyReturnPct: positionDailyReturnPct(position),
       dailyReturn: Number.isFinite(position.dailyReturn) ? position.dailyReturn : null
     });
   }
   if (!(costBasis > 0)) return null;
   const unrealizedPnl = marketValue - costBasis;
-  const ranked = [...rows].sort((a, b) => b.unrealizedPnl - a.unrealizedPnl);
+  const sinceCostRows = rows.map(row => ({ ...row, periodReturnPct: row.returnPct, periodPnl: row.unrealizedPnl }));
+  const leaders = rankPeriodLeaders(sinceCostRows, { id: "since_cost", label: "Maliyet bazlı" });
   return {
     currency: "USD",
     costBasis: cents(costBasis),
@@ -155,9 +207,10 @@ function portfolioMetrics(usdPositions) {
     sinceCostReturnPct: pctRound((unrealizedPnl / costBasis) * 100),
     sinceCostPnl: cents(unrealizedPnl),
     openPositions: rows.length,
-    topWinner: ranked[0] ? { symbol: ranked[0].symbol, unrealizedPnl: ranked[0].unrealizedPnl, returnPct: ranked[0].returnPct } : null,
-    topLoser: ranked.length ? { symbol: ranked.at(-1).symbol, unrealizedPnl: ranked.at(-1).unrealizedPnl, returnPct: ranked.at(-1).returnPct } : null,
-    positions: rows
+    highlightsLabel: leaders.highlightsLabel,
+    topWinner: leaders.topWinner,
+    topLoser: leaders.topLoser,
+    positions: sinceCostRows
   };
 }
 
@@ -381,7 +434,8 @@ function resolvePeriodReturns({
         startValue: portfolio.costBasis,
         endValue: portfolio.marketValue,
         pnl: portfolio.sinceCostPnl,
-        returnPct: portfolio.sinceCostReturnPct
+        returnPct: portfolio.sinceCostReturnPct,
+        positions: portfolio.positions
       }
     };
   }
@@ -412,9 +466,28 @@ function resolvePeriodReturns({
     }
   }
 
-  let portfolioReturn = portfolioSnap.available
-    ? { ...portfolioSnap, method: "snapshots", methodLabel: SNAPSHOT_METHOD_LABEL }
-    : null;
+  let portfolioReturn = null;
+  if (spec.allowWeightedFallback) {
+    const history = weightedUsdHistoryReturn({
+      positions: usdPositions,
+      dailyHistory,
+      period: spec.id
+    });
+    if (history) {
+      portfolioReturn = {
+        available: true,
+        startAt: history.startAt,
+        endAt: history.endAt || new Date(now).toISOString(),
+        startValue: history.startValue,
+        endValue: history.endValue,
+        pnl: history.pnl,
+        returnPct: history.returnPct,
+        positions: history.positions,
+        method: "history_prices",
+        methodLabel: history.methodLabel
+      };
+    }
+  }
 
   if (!portfolioReturn && spec.allowWeightedFallback) {
     const weighted = weightedUsdPeriodChange({
@@ -428,14 +501,50 @@ function resolvePeriodReturns({
         available: true,
         startAt: weighted.startAt,
         endAt: weighted.endAt || new Date(now).toISOString(),
-        startValue: null,
-        endValue: portfolio.marketValue,
-        pnl: null,
+        startValue: weighted.startValue ?? null,
+        endValue: weighted.endValue ?? portfolio.marketValue,
+        pnl: Number.isFinite(weighted.pnl) ? weighted.pnl : null,
         returnPct: weighted.returnPct,
-        method: "weighted_change",
+        positions: weighted.positions || null,
+        method: weighted.sources?.includes("history") ? "history_prices" : "weighted_change",
         methodLabel: weighted.methodLabel
       };
     }
+  }
+
+  if (!portfolioReturn && portfolioSnap.available) {
+    const history = spec.allowWeightedFallback
+      ? weightedUsdHistoryReturn({ positions: usdPositions, dailyHistory, period: spec.id })
+      : null;
+    const daily = spec.id === "1d" || spec.id === "24h" ? usdDailyPnlReturn(usdPositions) : null;
+    portfolioReturn = {
+      ...portfolioSnap,
+      method: "snapshots",
+      methodLabel: SNAPSHOT_METHOD_LABEL,
+      positions: history?.positions || daily?.positions || null
+    };
+  }
+
+  if (!portfolioReturn && spec.id === "1d") {
+    const daily = usdDailyPnlReturn(usdPositions);
+    if (daily) {
+      portfolioReturn = {
+        available: true,
+        startAt: null,
+        endAt: new Date(now).toISOString(),
+        startValue: daily.startValue,
+        endValue: daily.endValue,
+        pnl: daily.pnl,
+        returnPct: daily.returnPct,
+        positions: daily.positions,
+        method: "daily_pnl",
+        methodLabel: daily.methodLabel
+      };
+    }
+  }
+
+  if (!portfolioReturn && spec.id === "24h") {
+    portfolioReturn = null;
   }
 
   if (!botMethod || !portfolioReturn) {
@@ -443,27 +552,26 @@ function resolvePeriodReturns({
     return {
       available: false,
       reason: insufficientHistoryReason(spec.id, firstAt),
-      firstAt
+      firstAt,
+      portfolio: portfolioReturn,
+      botAvailable: Boolean(botMethod)
     };
   }
 
-  const startCandidates = [botStartAt, portfolioReturn.startAt].filter(Boolean).sort();
-  const endCandidates = [botEndAt, portfolioReturn.endAt].filter(Boolean).sort();
-  const method = portfolioReturn.method === "weighted_change" || botMethod !== "snapshots"
-    ? (portfolioReturn.method === "weighted_change" ? "weighted_change" : botMethod)
-    : "snapshots";
-  const methodLabel = portfolioReturn.method === "weighted_change"
-    ? portfolioReturn.methodLabel
-    : botMethod === "ledger_day"
-      ? `${botMethodLabel} · ${portfolioReturn.methodLabel}`
-      : SNAPSHOT_METHOD_LABEL;
+  const method = portfolioReturn.method === "snapshots" && botMethod === "snapshots"
+    ? "snapshots"
+    : portfolioReturn.method;
+  const methodLabel = portfolioReturn.method === "snapshots" && botMethod === "ledger_day"
+    ? `${botMethodLabel} · ${portfolioReturn.methodLabel}`
+    : portfolioReturn.methodLabel || botMethodLabel;
+  const usePortfolioWindow = portfolioReturn.method === "history_prices" || portfolioReturn.method === "weighted_change" || portfolioReturn.method === "daily_pnl";
 
   return {
     available: true,
     method,
     methodLabel,
-    startAt: startCandidates[0] || portfolioReturn.startAt || botStartAt,
-    endAt: endCandidates.at(-1) || portfolioReturn.endAt || botEndAt,
+    startAt: usePortfolioWindow ? (portfolioReturn.startAt || botStartAt) : ([botStartAt, portfolioReturn.startAt].filter(Boolean).sort()[0] || portfolioReturn.startAt || botStartAt),
+    endAt: usePortfolioWindow ? (portfolioReturn.endAt || botEndAt) : ([botEndAt, portfolioReturn.endAt].filter(Boolean).sort().at(-1) || portfolioReturn.endAt || botEndAt),
     botById,
     botTotal,
     portfolio: portfolioReturn
@@ -545,6 +653,8 @@ export function compareBotToPortfolio({
   });
 
   if (!resolved.available) {
+    const partialPositions = applyPositionPeriod(metrics.positions, resolved.portfolio?.positions, spec);
+    const partialLeaders = rankPeriodLeaders(partialPositions, spec);
     return emptyComparison({
       reason: resolved.reason,
       freshness,
@@ -555,11 +665,20 @@ export function compareBotToPortfolio({
       spec,
       extra: {
         firstRecordedAt: resolved.firstAt || null,
+        highlightsLabel: partialLeaders.highlightsLabel,
         portfolio: {
           currency: "USD",
           costBasis: metrics.costBasis,
           marketValue: metrics.marketValue,
-          openPositions: metrics.openPositions
+          openPositions: metrics.openPositions,
+          returnPct: resolved.portfolio?.available ? resolved.portfolio.returnPct : null,
+          unrealizedPnl: resolved.portfolio?.available && Number.isFinite(resolved.portfolio.pnl) ? resolved.portfolio.pnl : null,
+          periodStartValue: resolved.portfolio?.startValue ?? null,
+          periodEndValue: resolved.portfolio?.endValue ?? metrics.marketValue,
+          highlightsLabel: partialLeaders.highlightsLabel,
+          topWinner: resolved.portfolio?.available ? partialLeaders.topWinner : null,
+          topLoser: resolved.portfolio?.available ? partialLeaders.topLoser : null,
+          positions: resolved.portfolio?.available ? partialPositions : metrics.positions
         }
       }
     });
@@ -568,12 +687,19 @@ export function compareBotToPortfolio({
   const periodSleeves = sleeveRows.map(row => applyPeriodReturn(row, resolved.botById[row.sleeveId]));
   const periodSleeve = periodSleeves.find(row => row.sleeveId === sleeve?.sleeveId) || periodSleeves[0] || applyPeriodReturn(sleeve, resolved.botById[sleeve?.sleeveId]);
   const periodTotal = applyPeriodReturn(total, resolved.botTotal);
+  const periodPositions = applyPositionPeriod(metrics.positions, resolved.portfolio.positions, spec);
+  const leaders = rankPeriodLeaders(periodPositions, spec);
+  const bestSleeve = [...periodSleeves].sort((a, b) => (b.returnPct ?? -Infinity) - (a.returnPct ?? -Infinity))[0] || null;
   const periodPortfolio = {
     ...metrics,
     unrealizedPnl: Number.isFinite(resolved.portfolio.pnl) ? resolved.portfolio.pnl : metrics.unrealizedPnl,
     returnPct: resolved.portfolio.returnPct,
     periodStartValue: resolved.portfolio.startValue,
-    periodEndValue: resolved.portfolio.endValue ?? metrics.marketValue
+    periodEndValue: resolved.portfolio.endValue ?? metrics.marketValue,
+    highlightsLabel: leaders.highlightsLabel,
+    topWinner: leaders.topWinner,
+    topLoser: leaders.topLoser,
+    positions: periodPositions
   };
   const vsSleeves = periodSleeves.map(row => ({
     sleeveId: row.sleeveId,
@@ -597,6 +723,8 @@ export function compareBotToPortfolio({
     vsSleeve: vsPortfolio(periodSleeve, periodPortfolio, periodSleeve?.name ? `Bot (${periodSleeve.name})` : "Bot"),
     vsTotal: vsPortfolio(periodTotal, periodPortfolio, "Bot (tüm kovalar)"),
     vsSleeves,
+    bestSleeve: bestSleeve ? { sleeveId: bestSleeve.sleeveId, name: bestSleeve.name, modeLabel: bestSleeve.modeLabel, returnPct: bestSleeve.returnPct, pnl: bestSleeve.pnl } : null,
+    highlightsLabel: leaders.highlightsLabel,
     ...periodMeta(spec, resolved),
     defaultPeriod: DEFAULT_PERFORMANCE_PERIOD
   };

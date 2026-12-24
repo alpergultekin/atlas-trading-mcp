@@ -10,6 +10,9 @@ import {
   recordPerformanceSeries,
   snapshotWindowReturn,
   usdPortfolioTotals,
+  positionDailyReturnPct,
+  usdDailyPnlReturn,
+  weightedUsdHistoryReturn,
   weightedUsdPeriodChange
 } from "../packages/core/performance-series.mjs";
 
@@ -124,6 +127,63 @@ test("weighted change requires every USD symbol and never uses TRY quotes", () =
     },
     period: "1w"
   });
-  assert.equal(weighted.returnPct, 5);
-  assert.match(weighted.methodLabel, /ağırlıklı 1H değişimi/);
+  assert.equal(weighted.returnPct, 4.97);
+  assert.equal(weighted.pnl, 15.16);
+  assert.match(weighted.methodLabel, /2 USD hissenin 1 Hafta ağırlıklı fiyat getirisi/);
+});
+
+test("converts Atlas daily dollar PnL into a true 1d percent", () => {
+  const ant = { symbol: "ANT", currency: "USD", quantity: 15.2, price: 152.92, positionValue: 2324.4, dailyReturn: 30.75, dailyPnl: 30.75 };
+  assert.equal(positionDailyReturnPct(ant), 1.34);
+  assert.notEqual(positionDailyReturnPct(ant), 30.75);
+  const soxl = { symbol: "SOXL", currency: "USD", quantity: 50, price: 42.61, positionValue: 2130.29, dailyReturn: -32.41, dailyPnl: -32.41 };
+  const daily = usdDailyPnlReturn([ant, soxl]);
+  const prev = (2324.4 - 30.75) + (2130.29 - (-32.41));
+  const pnl = 30.75 - 32.41;
+  assert.equal(daily.pnl, -1.66);
+  assert.equal(daily.returnPct, Math.round((pnl / prev) * 10000) / 100);
+  assert.equal(daily.positions[0].periodReturnPct, 1.34);
+});
+
+test("computes weighted 1d 1w and 1m returns from daily closes", () => {
+  const day = 86_400_000;
+  const end = Date.parse("2026-12-24T20:00:00.000Z");
+  const bars = (start, step) => Array.from({ length: 30 }, (_, index) => {
+    const close = start + index * step;
+    return { time: end - (29 - index) * day, close, adjusted: close };
+  });
+  const history = {
+    ANT: bars(100, 1),
+    SOXL: bars(50, -0.2)
+  };
+  const positions = [
+    { symbol: "ANT", currency: "USD", quantity: 10, price: 129, positionValue: 1290 },
+    { symbol: "SOXL", currency: "USD", quantity: 10, price: 44.2, positionValue: 442 },
+    { symbol: "THYAO", currency: "TRY", quantity: 10, price: 300, positionValue: 3000 }
+  ];
+  const oneDay = weightedUsdHistoryReturn({ positions, dailyHistory: history, period: "1d" });
+  const oneWeek = weightedUsdHistoryReturn({ positions, dailyHistory: history, period: "1w" });
+  const oneMonth = weightedUsdHistoryReturn({ positions, dailyHistory: history, period: "1m" });
+  assert.equal(oneDay.positions.find(row => row.symbol === "ANT").periodReturnPct, 0.78);
+  assert.equal(oneWeek.positions.find(row => row.symbol === "ANT").startPrice, 124);
+  assert.equal(oneMonth.positions.find(row => row.symbol === "ANT").startPrice, 108);
+  const liveDay = weightedUsdHistoryReturn({
+    positions: [{ symbol: "ANT", currency: "USD", quantity: 10, price: 152.91, positionValue: 1529.1 }],
+    dailyHistory: { ANT: [
+      { time: end - 2 * day, close: 148.5, adjusted: 148.5 },
+      { time: end - day, close: 137.85, adjusted: 137.85 }
+    ] },
+    period: "1d"
+  });
+  assert.equal(liveDay.positions[0].startPrice, 137.85);
+  assert.equal(liveDay.positions[0].endPrice, 152.91);
+  assert.equal(liveDay.positions[0].periodReturnPct, 10.92);
+  assert.equal(JSON.stringify(oneDay).includes("THYAO"), false);
+  assert.match(oneWeek.methodLabel, /Mevcut 2 USD hissenin 1 Hafta ağırlıklı fiyat getirisi/);
+  const missing = weightedUsdHistoryReturn({
+    positions,
+    dailyHistory: { ANT: history.ANT },
+    period: "1w"
+  });
+  assert.equal(missing, null);
 });
