@@ -260,6 +260,29 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.match(app, /setComparePeriod/);
 });
 
+test("settings drawer keeps dirty live guardrail and sleeve inputs across background refresh", async () => {
+  const app = await readDashboard("app.js");
+  assert.match(app, /settingsSleeveDirty/);
+  assert.match(app, /liveGuardrailsDirty/);
+  assert.match(app, /shouldSyncSettingsSleeveForm/);
+  assert.match(app, /shouldSyncLiveGuardrailForm/);
+  assert.match(app, /bindSettingsFormDirtyTracking/);
+  assert.match(app, /if \(shouldSyncSettingsSleeveForm\(\)\) populateSettingsSleeveForm\(\)/);
+  assert.match(app, /if \(shouldSyncLiveGuardrailForm\(\)\) populateLiveGuardrailForm\(\)/);
+  assert.equal(app.includes('if ($("#sleeve-execution-mode") && sleeve) $("#sleeve-execution-mode").value = sleeve.executionMode || "paper";'), false);
+  assert.equal(app.includes('document.activeElement !== $("#live-max-order")'), false);
+  assert.match(app, /requestSleeveFormSync\(\)/);
+  assert.match(app, /requestLiveGuardrailSync\(\)/);
+  assert.match(app, /state\.policy = \{ \.\.\.state\.policy, \.\.\.savedPolicy/);
+  assert.match(app, /result\.data\?\.policy \|\| result\.data \|\| state\.policy/);
+  assert.match(app, /executionMode: \$\("#sleeve-execution-mode"\)\?\.value \|\| "paper"/);
+  assert.match(app, /if \(Array\.isArray\(result\.data\?\.sleeves\)\) state\.sleeves = result\.data\.sleeves/);
+  const saveGuardrails = app.slice(app.indexOf('$("#save-live-guardrails")'));
+  assert.ok(saveGuardrails.indexOf("savedPolicy") < saveGuardrails.indexOf("await refresh()"));
+  assert.match(app, /function openSettings\(\) \{[\s\S]*requestSleeveFormSync\(\);[\s\S]*requestLiveGuardrailSync\(\);/);
+  assert.match(app, /setInterval\(refresh, 2500\)/);
+});
+
 test("local server serves the minimal dashboard shell", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-dashboard-"));
   const port = await availablePort();
