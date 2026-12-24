@@ -175,12 +175,28 @@ function isSafeSymbolCandidate(candidate = {}) {
   return isOrderPanelTicker(candidate?.text);
 }
 
+function isChartInstrumentPriceSelector(selector) {
+  return String(selector || "") === "[data-chart-instrument-price]";
+}
+
+function hasHasPseudoSelector(selector) {
+  return String(selector || "").includes(":has(");
+}
+
+function hasPositiveNumericPrice(text) {
+  const price = parseOrderPanelPrice(text);
+  return Number.isFinite(price) && price > 0;
+}
+
 function isSafePriceCandidate(candidate = {}) {
+  const selector = String(candidate?.selector || "");
+  if (hasHasPseudoSelector(selector)) return false;
   if (isPortfolioSummaryText(candidate?.text)) return false;
   if (isCommissionOrSummaryPrice(candidate)) return false;
   if (isNonPositivePriceText(candidate?.text)) return false;
-  if (/data-chart-instrument-price/.test(String(candidate?.selector || ""))) return true;
+  if (isChartInstrumentPriceSelector(selector)) return hasPositiveNumericPrice(candidate?.text);
   if (isLimitPriceSelector(candidate)) return true;
+  if (!hasPositiveNumericPrice(candidate?.text)) return false;
   if (isSingleInstrumentPriceText(candidate?.text) && parseOrderPanelPrice(candidate?.text) > 0) return true;
   return false;
 }
@@ -232,7 +248,7 @@ export function classifyOrderPanelCandidate(candidate = {}) {
   if (/\bpiyasa\b/.test(blob) || blob === "market") kinds.push("marketType");
   if (blob === "limit" || /\blimit\b/.test(blob) && blob.length <= 24) kinds.push("limitType");
   const amountHint = !priceLikeInput && (AMOUNT_HINT.test(blob) || blob === "$" || candidate.placeholder === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || ""));
-  const priceHint = priceLikeInput || /\b(fiyat|price|son fiyat)\b/.test(blob) || /data-chart-instrument-price/.test(String(candidate.selector || ""));
+  const priceHint = priceLikeInput || /\b(fiyat|price|son fiyat)\b/.test(blob) || String(candidate.selector || "") === "[data-chart-instrument-price]";
   if (amountHint) kinds.push("amount");
   if (!priceLikeInput && isNumericOrderInput(candidate) && (amountHint || candidate.inOrderPanel === true || ["decimal", "numeric"].includes(String(candidate.inputMode || "").toLowerCase()))) {
     if (priceHint && !amountHint && candidate.inOrderPanel !== true) kinds.push("price");
@@ -245,7 +261,7 @@ export function classifyOrderPanelCandidate(candidate = {}) {
       kinds.push("amount");
     }
   }
-  const chartPriceNode = /data-chart-instrument-price/.test(String(candidate.selector || ""));
+  const chartPriceNode = String(candidate.selector || "") === "[data-chart-instrument-price]";
   if (chartPriceNode || (!isPortfolioSummaryText(text) && !isNonPositivePriceText(text) && (priceLikeInput || (isSingleInstrumentPriceText(text) && parseOrderPanelPrice(text) > 0) || (priceHint && !isPortfolioSummaryText(text))))) {
     kinds.push("price");
   }
@@ -362,7 +378,7 @@ export function mapProbeToSelectors(candidates = []) {
       || firstSelector(list, "sell", item => item.inOrderPanel)
       || firstSelector(list, "sell"),
     amountInputSelector: amountSelector,
-    priceSelector: firstSelector(list, "price", item => /data-chart-instrument-price/.test(item.selector || "") && isSafePriceCandidate(item))
+    priceSelector: firstSelector(list, "price", item => item.selector === "[data-chart-instrument-price]" && isSafePriceCandidate(item))
       || firstSelector(list, "price", item => isLimitPriceSelector(item) && isSafePriceCandidate(item))
       || firstSelector(list, "price", item => item.inOrderPanel && !isFormControl(item) && isSafePriceCandidate(item) && item.selector !== "button")
       || firstSelector(list, "price", item => isSafePriceCandidate(item) && item.selector !== "button"),

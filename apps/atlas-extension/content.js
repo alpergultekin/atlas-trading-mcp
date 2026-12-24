@@ -105,7 +105,7 @@
   }
 
   function queryAllFrom(root, selector) {
-    try { return root?.querySelectorAll?.(selector) || []; } catch { return []; }
+    try { return Array.from(root?.querySelectorAll?.(selector) || []); } catch { return []; }
   }
 
   function forEachNode(list, visit, cap = Number.POSITIVE_INFINITY) {
@@ -863,7 +863,7 @@
   const ORDER_SIDE_LABEL = /^(al|sat|alis|satis|piyasa|limit|buy|sell|market)$/;
 
   function queryAll(selector, root = document) {
-    try { return root.querySelectorAll?.(selector) || []; } catch { return []; }
+    try { return Array.from(root?.querySelectorAll?.(selector) || []); } catch { return []; }
   }
 
   function collectOpenShadowRoots(scope) {
@@ -1025,7 +1025,7 @@
     if (/\bpiyasa\b/.test(blob) || blob === "market") kinds.push("marketType");
     if (blob === "limit" || (/\blimit\b/.test(blob) && blob.length <= 24)) kinds.push("limitType");
     const amountHint = !priceLikeInput && (/\b(tutar|adet|miktar|lot|usd|amount|quantity|qty)\b/.test(blob) || blob === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || ""));
-    const priceHint = priceLikeInput || /\b(fiyat|price)\b/.test(blob) || /data-chart-instrument-price/.test(String(candidate.selector || ""));
+    const priceHint = priceLikeInput || /\b(fiyat|price)\b/.test(blob) || String(candidate.selector || "") === "[data-chart-instrument-price]";
     const numericInput = (candidate.tag === "input" || candidate.role === "textbox" || candidate.role === "spinbutton")
       && (["", "text", "number", "tel"].includes(String(candidate.type || "text").toLowerCase()) || candidate.inputMode === "decimal" || candidate.inputMode === "numeric");
     if (amountHint) kinds.push("amount");
@@ -1036,7 +1036,7 @@
         kinds.push("amount");
       }
     }
-    const chartPriceNode = /data-chart-instrument-price/.test(String(candidate.selector || ""));
+    const chartPriceNode = String(candidate.selector || "") === "[data-chart-instrument-price]";
     if (chartPriceNode || (!isPortfolioSummaryText(candidate.text) && (priceLikeInput || (isSingleInstrumentPriceText(candidate.text) && hasPositivePriceText(candidate.text)) || (priceHint && candidate.inOrderPanel && hasPositivePriceText(candidate.text))))) {
       kinds.push("price");
     }
@@ -1084,7 +1084,8 @@
       candidates.push({ ...candidate, kinds });
     };
     const addChartInstrumentPrice = priceNode => {
-      if (candidates.length >= 80 || !priceNode || !isVisible(priceNode)) return;
+      if (candidates.length >= 80 || !priceNode) return;
+      if (!isVisible(priceNode) && !(parsePrice(cellText(priceNode)) > 0)) return;
       const tag = priceNode.tagName.toLowerCase();
       const candidate = {
         tag,
@@ -1108,7 +1109,12 @@
       seen.add(key);
       candidates.push({ ...candidate, kinds });
     };
-    for (const priceNode of queryAllScopes("[data-chart-instrument-price]", scopes)) {
+    const chartPriceNodes = queryAllScopes("[data-chart-instrument-price]", scopes);
+    if (!chartPriceNodes.length) {
+      const fallbackPrice = querySelectorSafe("[data-chart-instrument-price]");
+      if (fallbackPrice) chartPriceNodes.push(fallbackPrice);
+    }
+    for (const priceNode of chartPriceNodes) {
       addChartInstrumentPrice(priceNode);
       const header = priceNode.parentElement;
       if (!header) continue;
