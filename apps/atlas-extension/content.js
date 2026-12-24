@@ -709,29 +709,77 @@
     return String(value || "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   }
 
+  function isDynamicDomId(id) {
+    const value = String(id || "");
+    return /^radix[-_]/i.test(value) || /(?:^|[\s"'#])radix-/i.test(value) || /^_r_/i.test(value) || /_r_[a-z0-9]+_/i.test(value);
+  }
+
+  function isGenericSelector(selector) {
+    return /^(button|input|span|div|a|form|label|textarea|select)$/i.test(String(selector || "").trim());
+  }
+
+  function adjacentChartSymbolSelector(element) {
+    const parent = element.parentElement;
+    if (!parent?.children) return "";
+    const kids = [...parent.children];
+    const index = kids.indexOf(element);
+    if (index < 0) return "";
+    const tag = element.tagName.toLowerCase();
+    const next = kids[index + 1];
+    const prev = kids[index - 1];
+    if (next?.getAttribute?.("data-chart-instrument-price") != null) return `${tag}:has(+ [data-chart-instrument-price])`;
+    if (prev?.getAttribute?.("data-chart-instrument-price") != null) return `[data-chart-instrument-price] + ${tag}`;
+    return "";
+  }
+
+  function amountInputSelectorFor(element) {
+    if (element.getAttribute("placeholder") !== "0") return "";
+    const form = element.closest?.("form");
+    if (!form) return `input[placeholder="0"]`;
+    if (form.closest?.('[id$="-content-buy"]')) return `[id$="-content-buy"] form input[placeholder="0"]`;
+    if (form.closest?.('[id$="-content-sell"]')) return `[id$="-content-sell"] form input[placeholder="0"]`;
+    if (form.querySelector?.('[data-gtm-handle="order-submit"]')) {
+      return `form:has([data-gtm-handle="order-submit"]) input[placeholder="0"]`;
+    }
+    return `form input[placeholder="0"]`;
+  }
+
   function stableSelector(element) {
     const testId = element.getAttribute("data-testid") || element.getAttribute("data-test-id");
     if (testId) return `[data-testid="${cssEscape(testId)}"]`;
+    if (element.getAttribute("data-chart-instrument-price") != null) return `[data-chart-instrument-price]`;
     const gtm = element.getAttribute("data-gtm-handle");
-    if (gtm) return `[data-gtm-handle="${cssEscape(gtm)}"]`;
-    if (element.id && /^[A-Za-z][\w:-]*$/.test(element.id)) return `#${element.id}`;
+    if (gtm === "order-side-switch") {
+      const id = String(element.id || "");
+      const label = normalize(cellText(element) || element.getAttribute("aria-label") || "");
+      if (id.endsWith("-trigger-buy") || label === "al") return `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`;
+      if (id.endsWith("-trigger-sell") || label === "sat") return `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`;
+    }
+    if (gtm === "order-submit") return `[data-gtm-handle="order-submit"]`;
+    if (gtm === "multi-mode-input-cycle") return `[data-gtm-handle="multi-mode-input-cycle"]`;
+    if (gtm && gtm !== "global-search-open") return `[data-gtm-handle="${cssEscape(gtm)}"]`;
+    const amountSelector = element.tagName === "INPUT" || element.tagName === "TEXTAREA" ? amountInputSelectorFor(element) : "";
+    if (amountSelector) return amountSelector;
+    const chartSymbol = adjacentChartSymbolSelector(element);
+    if (chartSymbol) return chartSymbol;
+    if (element.id && !isDynamicDomId(element.id) && /^[A-Za-z][\w:-]*$/.test(element.id)) return `#${element.id}`;
     const tag = element.tagName.toLowerCase();
     const aria = element.getAttribute("aria-label");
     if (aria) return `${tag}[aria-label="${cssEscape(aria)}"]`;
     const placeholder = element.getAttribute("placeholder");
     if (placeholder) return `${tag}[placeholder="${cssEscape(placeholder)}"]`;
-    const text = cellText(element);
-    if (text && text.length <= 32 && (tag === "button" || element.getAttribute("role") === "tab" || element.getAttribute("role") === "button")) {
-      return `${tag}`;
-    }
     const parent = element.parentElement;
-    if (!parent) return tag;
+    if (!parent) return `${tag}:nth-of-type(1)`;
     const siblings = [...parent.children].filter(child => child.tagName === element.tagName);
     const index = siblings.indexOf(element) + 1;
-    return `${stableSelector(parent)} > ${tag}:nth-of-type(${Math.max(1, index)})`;
+    const parentSelector = stableSelector(parent);
+    if (!parentSelector || isGenericSelector(parentSelector) || isDynamicDomId(parent.id)) {
+      return `${tag}:nth-of-type(${Math.max(1, index)})`;
+    }
+    return `${parentSelector} > ${tag}:nth-of-type(${Math.max(1, index)})`;
   }
 
-  const PROBE_INTERACTIVE_SELECTOR = "button, input, textarea, select, [role='tab'], [role='button'], [role='textbox'], [role='spinbutton'], [data-testid], [data-gtm-handle], [role='status'], [role='alert']";
+  const PROBE_INTERACTIVE_SELECTOR = "button, input, textarea, select, [role='tab'], [role='button'], [role='textbox'], [role='spinbutton'], [data-testid], [data-gtm-handle], [data-chart-instrument-price], [role='status'], [role='alert']";
   const PROBE_PANEL_SELECTOR = "form, [role='dialog'], [aria-modal='true']";
   const PROBE_PANEL_HEADER_SELECTOR = "label, h1, h2, h3, [role='heading'], [data-testid], [data-gtm-handle], [data-chart-instrument-price]";
   const ORDER_SIDE_LABEL = /^(al|sat|alis|satis|piyasa|limit|buy|sell|market)$/;
@@ -819,6 +867,7 @@
         if (node) bits.push(cellText(node));
       }
     }
+    if (element.previousElementSibling) bits.push(cellText(element.previousElementSibling).slice(0, 80));
     if (element.parentElement) bits.push(cellText(element.parentElement).slice(0, 80));
     return bits.filter(Boolean).join(" ").slice(0, 128);
   }
@@ -827,29 +876,45 @@
     return panels.some(panel => panel === element || panel.contains?.(element));
   }
 
+  function fieldHintText(candidate) {
+    return normalize([candidate.nearbyText, candidate.ariaLabel, candidate.placeholder, candidate.name, candidate.text].filter(Boolean).join(" "));
+  }
+
+  function isPriceLikeOrderInput(candidate) {
+    const numericInput = candidate.tag === "input" || candidate.role === "textbox" || candidate.role === "spinbutton";
+    return numericInput && /\b(limit|fiyat|price|stop)\b/.test(fieldHintText(candidate));
+  }
+
   function classifyProbeCandidate(candidate) {
-    const blob = normalize([candidate.text, candidate.ariaLabel, candidate.placeholder, candidate.dataTestId, candidate.dataGtmHandle, candidate.nearbyText, candidate.name, candidate.id, candidate.inputMode, candidate.type].filter(Boolean).join(" "));
+    const stableId = candidate.id && !isDynamicDomId(candidate.id) ? candidate.id : "";
+    const blob = normalize([candidate.text, candidate.ariaLabel, candidate.placeholder, candidate.dataTestId, candidate.dataGtmHandle, candidate.nearbyText, candidate.name, stableId, candidate.inputMode, candidate.type].filter(Boolean).join(" "));
     const kinds = [];
     const chartTrigger = candidate.dataGtmHandle === "chart-buy" || candidate.dataGtmHandle === "chart-sell";
-    if (/^[A-Z][A-Z0-9.-]{0,11}$/.test(String(candidate.text || "").trim().toUpperCase())) kinds.push("symbol");
+    const priceLikeInput = isPriceLikeOrderInput(candidate);
+    const text = String(candidate.text || "").trim();
+    const reserved = /^(al|sat|alis|satis|buy|sell|adet|tutar|limit|piyasa|emir|ara|usd|lot)$/.test(normalize(text));
+    if (candidate.dataGtmHandle !== "global-search-open" && !reserved && /^[A-Z][A-Z0-9.-]{0,11}$/.test(text.toUpperCase()) && text.length <= 12) kinds.push("symbol");
+    const sideId = String(candidate.id || "");
+    if (candidate.dataGtmHandle === "order-side-switch" && (sideId.endsWith("-trigger-buy") || normalize(text) === "al")) kinds.push("buy");
+    if (candidate.dataGtmHandle === "order-side-switch" && (sideId.endsWith("-trigger-sell") || normalize(text) === "sat")) kinds.push("sell");
     if (blob === "al" || blob === "alis" || blob === "buy" || (/\bal\b/.test(blob) && blob.length <= 24 && !/\bsat\b/.test(blob))) kinds.push("buy");
     if (blob === "sat" || blob === "satis" || blob === "sell" || (/\bsat\b/.test(blob) && blob.length <= 24)) kinds.push("sell");
     if (/\bpiyasa\b/.test(blob) || blob === "market") kinds.push("marketType");
     if (blob === "limit" || (/\blimit\b/.test(blob) && blob.length <= 24)) kinds.push("limitType");
-    const amountHint = /\b(tutar|adet|miktar|lot|usd|amount|quantity|qty)\b/.test(blob) || blob === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || "");
-    const priceHint = /\b(fiyat|price)\b/.test(blob);
+    const amountHint = !priceLikeInput && (/\b(tutar|adet|miktar|lot|usd|amount|quantity|qty)\b/.test(blob) || blob === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || ""));
+    const priceHint = priceLikeInput || /\b(fiyat|price)\b/.test(blob) || /data-chart-instrument-price/.test(String(candidate.selector || ""));
     const numericInput = (candidate.tag === "input" || candidate.role === "textbox" || candidate.role === "spinbutton")
       && (["", "text", "number", "tel"].includes(String(candidate.type || "text").toLowerCase()) || candidate.inputMode === "decimal" || candidate.inputMode === "numeric");
     if (amountHint) kinds.push("amount");
-    if (numericInput && (amountHint || candidate.inOrderPanel || candidate.inputMode === "decimal" || candidate.inputMode === "numeric")) {
+    if (!priceLikeInput && numericInput && (amountHint || candidate.inOrderPanel || candidate.inputMode === "decimal" || candidate.inputMode === "numeric")) {
       if (priceHint && !amountHint && !candidate.inOrderPanel) {
         if (!kinds.includes("price")) kinds.push("price");
       } else if (!kinds.includes("amount")) {
         kinds.push("amount");
       }
     }
-    if (/\$\s*\d/.test(candidate.text || "") || priceHint) kinds.push("price");
-    if (/\b(emri gonder|emir gonder|gonder|submit|alis emri|satis emri|devam)\b/.test(blob)) kinds.push("submit");
+    if (priceLikeInput || /\$\s*\d/.test(candidate.text || "") || priceHint) kinds.push("price");
+    if (candidate.dataGtmHandle === "order-submit" || /\b(emri gonder|emir gonder|emir ver|gonder|submit|alis emri|satis emri|devam)\b/.test(blob)) kinds.push("submit");
     if (/\b(onayla|onay|confirm)\b/.test(blob)) kinds.push("confirm");
     if (candidate.role === "status" || candidate.role === "alert" || /\b(toast|durum|status)\b/.test(blob)) kinds.push("status");
     if (!chartTrigger && (blob === "al" || blob === "sat" || blob === "alis emri" || blob === "satis emri" || blob === "devam") && (candidate.tag === "button" || candidate.role === "button") && !kinds.includes("submit")) {
@@ -895,6 +960,15 @@
     for (const panel of panels) {
       for (const element of queryAll(PROBE_PANEL_HEADER_SELECTOR, panel)) visitProbeNode(element);
     }
+    for (const priceNode of queryAllScopes("[data-chart-instrument-price]", scopes)) {
+      visitProbeNode(priceNode);
+      const header = priceNode.parentElement;
+      if (!header) continue;
+      for (const node of [header, ...header.children || []]) {
+        const text = cellText(node).trim();
+        if (/^[A-Z][A-Z0-9.-]{0,11}$/.test(text) && !/^(AL|SAT|BUY|SELL)$/.test(text)) visitProbeNode(node);
+      }
+    }
     return {
       schema: "atlas.order-panel-probe.v1",
       pageOrigin: location.origin,
@@ -923,6 +997,51 @@
     return Number.isFinite(price) && price > 0 ? price : null;
   }
 
+  function waitMs(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  function visibleModeToggle() {
+    const nodes = [];
+    try { nodes.push(...document.querySelectorAll('[data-gtm-handle="multi-mode-input-cycle"]')); } catch {}
+    return nodes.find(node => isVisible(node)) || null;
+  }
+
+  function amountModeSnapshot(toggle) {
+    const aria = normalize(toggle?.getAttribute?.("aria-label") || "");
+    const text = normalize(cellText(toggle));
+    return {
+      aria,
+      text,
+      adet: aria.includes("tutar") || text === "adet" || /\badet\b/.test(text),
+      tutar: aria.includes("adet") || text === "tutar" || /\btutar\b/.test(text)
+    };
+  }
+
+  async function ensureTutarMode(order, trace, reject) {
+    if (!(Number(order?.notionalUsd) > 0)) return null;
+    const toggle = visibleModeToggle();
+    if (!toggle) {
+      trace.push({ step: "amount-mode", ok: true, detail: "Adet/Tutar anahtarı yok" });
+      return null;
+    }
+    const before = amountModeSnapshot(toggle);
+    if (before.adet && !before.tutar) {
+      toggle.click();
+      await waitMs(150);
+      const afterToggle = visibleModeToggle() || toggle;
+      const after = amountModeSnapshot(afterToggle);
+      if (!(after.tutar && !after.adet) && after.text !== "tutar" && !after.aria.includes("adet")) {
+        trace.push({ step: "amount-mode", ok: false, detail: after.text || after.aria || "Tutar kipine geçilemedi" });
+        return reject("Tutar kipine geçilemedi");
+      }
+      trace.push({ step: "amount-mode", ok: true, detail: "Adet → Tutar" });
+      return afterToggle;
+    }
+    trace.push({ step: "amount-mode", ok: true, detail: "Tutar kipi hazır" });
+    return toggle;
+  }
+
   async function executeBrowserOrder(order, schema) {
     const trace = [];
     const reject = reason => ({ status: "rejected", reason, neden: reason, trace, clickedSubmit: false });
@@ -947,6 +1066,8 @@
     }
     sideNode.click();
     trace.push({ step: "side", ok: true, detail: order.side === "sell" ? "Sat seçildi" : "Al seçildi" });
+    const modeFailure = await ensureTutarMode(order, trace, reject);
+    if (modeFailure?.status === "rejected") return modeFailure;
     const amountNode = querySelectorSafe(selectors.amountInputSelector);
     if (!amountNode || !isVisible(amountNode)) {
       trace.push({ step: "amount", ok: false, detail: "Tutar alanı yok" });
@@ -1054,10 +1175,10 @@
     if (message?.type === "atlas:probe-order-panel") {
       try {
         const report = probeOrderPanel();
-        sendRuntimeMessage({ type: "atlas:order-panel-probe", payload: report });
-        sendResponse?.({ ok: true, report });
+        if (typeof sendResponse === "function") sendResponse({ ok: true, report });
+        else sendRuntimeMessage({ type: "atlas:order-panel-probe", payload: report });
       } catch (error) {
-        sendResponse?.({ ok: false, error: String(error?.message || "Al/Sat paneli taranamadı") });
+        if (typeof sendResponse === "function") sendResponse({ ok: false, error: String(error?.message || "Al/Sat paneli taranamadı") });
       }
       return true;
     }

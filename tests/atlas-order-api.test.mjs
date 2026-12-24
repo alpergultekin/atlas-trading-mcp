@@ -157,9 +157,11 @@ test("only one sleeve may be browser_live and existing sleeves stay paper", asyn
     capturedAt: "2026-12-23T12:00:00.000Z",
     confirmed: true,
     selectors: {
+      symbolSelector: "#symbol",
       buyTabSelector: "#al",
       sellTabSelector: "#sat",
       amountInputSelector: "#tutar",
+      priceSelector: "#price",
       submitButtonSelector: "#gonder"
     }
   });
@@ -176,6 +178,50 @@ test("only one sleeve may be browser_live and existing sleeves stay paper", asyn
     error => assert.match(String(error.message), /Kill Switch/)
   );
   await fs.rm(directory, { recursive: true, force: true });
+});
+
+test("concurrent order-panel schema POSTs never hit ENOENT rename races", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-order-schema-race-"));
+  const port = await availablePort();
+  const url = `http://127.0.0.1:${port}`;
+  const env = { ...process.env, PORT: String(port), ATLAS_TRADING_HOME: directory };
+  const child = spawn(process.execPath, [serverPath], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const headers = { "Content-Type": "application/json", Origin: url };
+  const payload = index => ({
+    pageOrigin: "https://atlas.getmidas.com",
+    capturedAt: "2026-12-24T09:34:08.000Z",
+    candidates: [
+      { tag: "span", text: "AAPL", selector: "[data-testid='symbol']", kinds: ["symbol"] },
+      { tag: "button", text: "Al", selector: "[data-gtm-handle='order-side-switch'][id$='-trigger-buy']", kinds: ["buy"] },
+      { tag: "button", text: "Sat", selector: "[data-gtm-handle='order-side-switch'][id$='-trigger-sell']", kinds: ["sell"] },
+      { tag: "input", placeholder: "0", nearbyText: "Adet", selector: "form input[placeholder='0']", kinds: ["amount"] },
+      { tag: "span", text: "$190.25", selector: "[data-chart-instrument-price]", kinds: ["price"] },
+      { tag: "button", text: "Emir ver", selector: "[data-gtm-handle='order-submit']", kinds: ["submit"] }
+    ],
+    probeRequested: index % 2 === 0
+  });
+  try {
+    await waitForServer(url, child);
+    const responses = await Promise.all(Array.from({ length: 16 }, (_, index) => fetch(`${url}/api/atlas/order-panel-schema`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload(index))
+    })));
+    const bodies = await Promise.all(responses.map(async response => ({ status: response.status, body: await response.json() })));
+    assert.equal(bodies.every(item => item.status === 200), true, JSON.stringify(bodies.map(item => item.body)));
+    assert.equal(bodies.some(item => /ENOENT|order-panel-schema\.json\.tmp/.test(JSON.stringify(item.body))), false);
+    const disk = JSON.parse(await fs.readFile(path.join(directory, "order-panel-schema.json"), "utf8"));
+    assert.equal(disk.schema, "atlas.order-panel-probe.v1");
+    const leftovers = (await fs.readdir(directory)).filter(name => name.includes(".tmp"));
+    assert.deepEqual(leftovers, []);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const closed = new Promise(resolve => child.once("close", resolve));
+      child.kill("SIGTERM");
+      await closed;
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 });
 
 test("risk policy defaults keep live guardrails conservative", async () => {

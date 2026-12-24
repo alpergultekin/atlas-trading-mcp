@@ -74,8 +74,34 @@ export function researchFile(name) {return path.join(getDataDirectory(),name);}
 export async function readResearchFile(name,fallback) {
   try{return JSON.parse(await fs.readFile(researchFile(name),"utf8"));}catch{return fallback;}
 }
-export async function writeResearchFile(name,value) {
-  const dir=getDataDirectory();await fs.mkdir(dir,{recursive:true,mode:0o700});
-  const file=researchFile(name),tmp=file+".tmp";
-  await fs.writeFile(tmp,JSON.stringify(value,null,2),{mode:0o600});await fs.rename(tmp,file);
+const researchWriteChains = new Map();
+
+function uniqueTempPath(filePath) {
+  return `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+}
+
+async function writeResearchFileAtomic(name, value) {
+  const dir = getDataDirectory();
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = researchFile(name);
+  const tmp = uniqueTempPath(file);
+  try {
+    await fs.writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+    await fs.rename(tmp, file);
+  } catch (error) {
+    await fs.unlink(tmp).catch(() => {});
+    throw error;
+  }
+}
+
+export async function writeResearchFile(name, value) {
+  const file = researchFile(name);
+  const previous = researchWriteChains.get(file) || Promise.resolve();
+  const next = previous.catch(() => {}).then(() => writeResearchFileAtomic(name, value));
+  researchWriteChains.set(file, next);
+  try {
+    await next;
+  } finally {
+    if (researchWriteChains.get(file) === next) researchWriteChains.delete(file);
+  }
 }
