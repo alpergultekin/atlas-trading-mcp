@@ -1414,3 +1414,20 @@ test("a swallowed first click on the chart button is retried once", async () => 
   assert.equal(buy.clicks, 2);
   assert.equal(result.status, "dry_run_ok", JSON.stringify(result.trace));
 });
+
+test("a live order closes the card once Atlas empties the amount", async () => {
+  for (const accepted of [true, false]) {
+    const { dom } = liveDom({});
+    const close = midasNode({ tag: "BUTTON", dataGtmHandle: "order-popover-close" });
+    close.parentElement = dom.root;
+    dom.root.children.push(close);
+    const submitClick = dom.submit.click;
+    dom.submit.click = () => {
+      submitClick.call(dom.submit);
+      if (accepted) dom.amount.value = "";
+    };
+    const result = await runLiveOrder(dom);
+    assert.equal(result.status, "submitted");
+    assert.equal(close.clicks, accepted ? 1 : 0);
+  }
+});

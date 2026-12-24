@@ -1408,6 +1408,16 @@
     return false;
   }
 
+  // Atlas empties the amount once it takes an order; a card that keeps it may be showing an error.
+  async function closeSubmittedCard(amountNode, trace) {
+    const emptied = () => !(Number(String(amountNode.value || "").replace(/[^\d.]/g, "")) > 0);
+    if (!await waitFor(emptied, CONFIRM_TIMEOUT_MS)) return;
+    const close = visibleNodes('[data-gtm-handle="order-popover-close"]')[0];
+    if (!close) return;
+    close.click();
+    trace.push({ step: "close-card", ok: true, detail: "Emir kartı kapatıldı" });
+  }
+
   const NOTIFICATION_BUTTON = '[data-gtm-handle="nav-notification-center-open"]';
   const NOTIFICATION_TIMEOUT_MS = 2500;
 
@@ -1614,6 +1624,11 @@
     } catch {
       // The submit click already happened, so this can never be reported as rejected.
       trace.push({ step: "confirm", ok: false, detail: "Onay penceresi okunamadı" });
+    }
+    try {
+      await closeSubmittedCard(amountNode, trace);
+    } catch {
+      // Closing is cosmetic; the order result must still be reported.
     }
     const reason = "Emir gönderildi · gerçekleşmeyi Atlas bildirimlerinden kontrol edip işaretleyin";
     return { status: "submitted", reason, neden: reason, trace, clickedSubmit: true, clickedConfirm, limitPrice };

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Canlı emir gönderildikten sonra Atlas tutar alanını boşaltırsa eklenti emir kartını kapatır. Dry-Run kartı açık kalır.
 - Canlı ve Dry-Run kovalarında alım, hedefteki beklenen kazanç al-sat ücretini (emir başı `$1,50`, `liveGuardrails.feePerOrderUsd`) aşmıyorsa veya hedef yoksa veto edilir. Paper kovası değişmez; defter kâr/zararı ücret düşmez.
 - Canlı emir tutar limiti artık yalnızca alımları keser; değer kazanan pozisyon limit yüzünden satılamaz hâle gelmez. Satış, botun defterindeki adedi aşamaz. Günlük limit de yalnızca alımları sayar ve keser; Kill Switch satışlar için de geçerlidir.
 - Emrin sembolü grafikte açık değilse eklenti Atlas aramasında birebir sembollü ABD sonucunu seçer, grafiğin geçtiğini ve Al/Sat düğmesinin enstrüman kimliğinin eşleştiğini doğrulayıp emir formunu açar. Benzer semboller, BIST sonuçları ve belirsiz eşleşmeler reddedilir.
