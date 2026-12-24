@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ayarlar çekmecesi, 2.5 sn arka plan yenilemesinde kullanıcının yazdığı **Maks. Canlı Emir** ve kova **Yürütme Modu** değerlerini geri yazmaz. Canlı limit kaydı `state.policy` içine işlenir; kova `browser_live` kaydı seçili kova durumunda hemen görünür.
 - Al/Sat Dry-Run gerçek Chrome’da `querySelectorAll` NodeList’inin `.find` taşımamasından düşmez: `queryAll` / `queryAllFrom` her zaman dizi döner. `priceSelector` yalnızca tam `[data-chart-instrument-price]` eşleşmesini alır; `span:has(+ [data-chart-instrument-price])` sembol span’i ve pozitif sayısal fiyatı olmayan adaylar fiyat seçicisi olmaz.
 - Al/Sat fiyat seçimi `$0,00` / `$1,50` özet span’lerini yok sayar: probe `[data-chart-instrument-price]` düğümünü fiyat adayı olarak yazar, şema önce grafik fiyatını sonra `Limit fiyatı` girişini seçer, çalışma anında görünür ama sıfır fiyatlı seçici atlanır. `Adet` → `Tutar` geçişinde `placeholder="0"` değeri `0,00` olsa da tutar alanı panel içinden bulunur; Dry-Run `$5` yazar ve `Emir ver` düğmesine basmaz.
 - Al/Sat kalibrasyonu Portföy ve Grafik ekranlarında çalışır: `Gizle` / `feedback-dismiss` sembol sayılmaz, ticker büyük harf ASCII olarak doğrulanır, portföy toplamı fiyat seçilmez, tutar alanı Al ve Sat sekmelerinde `[data-state="active"]` ile çözülür. Dry-Run grafik yokken Limit fiyatı input değerini okur, `$10` yazar ve `Emir ver` düğmesine basmaz.

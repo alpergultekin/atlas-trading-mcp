@@ -95,8 +95,26 @@ const state = {
   portfolioComparison: null,
   comparePeriod: "since_cost",
   orderPanel: null,
-  browserOrders: []
+  browserOrders: [],
+  settingsSleeveDirty: false,
+  liveGuardrailsDirty: false,
+  settingsFormsHydrated: false,
+  forceSleeveFormSync: false,
+  forceLiveGuardrailSync: false
 };
+
+const SETTINGS_SLEEVE_FIELD_IDS = Object.freeze([
+  "sleeve-name",
+  "sleeve-mode",
+  "sleeve-capital",
+  "sleeve-order",
+  "sleeve-execution-mode"
+]);
+const LIVE_GUARDRAIL_FIELD_IDS = Object.freeze([
+  "live-max-order",
+  "live-max-daily",
+  "live-max-slippage"
+]);
 
 const EXECUTION_LABELS = Object.freeze({
   paper: "Paper",
@@ -169,6 +187,86 @@ function jsonDelete() {
 
 function selectedSleeve() {
   return (state.sleeves || []).find(item => item.id === state.activeSleeveId) || state.sleeves[0] || null;
+}
+
+function settingsDrawerOpen() {
+  const drawer = $("#settings-drawer");
+  return Boolean(drawer && drawer.hidden === false);
+}
+
+function isEditingSettingsFields(ids) {
+  const active = document.activeElement;
+  return Boolean(active && ids.includes(active.id));
+}
+
+function shouldSyncSettingsSleeveForm() {
+  if (state.forceSleeveFormSync) return true;
+  if (state.settingsSleeveDirty) return false;
+  if (isEditingSettingsFields(SETTINGS_SLEEVE_FIELD_IDS)) return false;
+  if (!state.settingsFormsHydrated) return true;
+  if (settingsDrawerOpen()) return false;
+  return true;
+}
+
+function shouldSyncLiveGuardrailForm() {
+  if (state.forceLiveGuardrailSync) return true;
+  if (state.liveGuardrailsDirty) return false;
+  if (isEditingSettingsFields(LIVE_GUARDRAIL_FIELD_IDS)) return false;
+  if (!state.settingsFormsHydrated) return true;
+  if (settingsDrawerOpen()) return false;
+  return true;
+}
+
+function populateSettingsSleeveForm() {
+  const sleeve = selectedSleeve();
+  if (!sleeve) return false;
+  if ($("#sleeve-name")) $("#sleeve-name").value = sleeve.name || "";
+  if ($("#sleeve-mode") && ACTIVE_MODES.has(sleeve.mode)) $("#sleeve-mode").value = sleeve.mode;
+  if ($("#sleeve-capital")) $("#sleeve-capital").value = sleeve.capital;
+  if ($("#sleeve-order")) $("#sleeve-order").value = sleeve.maxOrderValue;
+  if ($("#sleeve-execution-mode")) $("#sleeve-execution-mode").value = sleeve.executionMode || "paper";
+  state.settingsSleeveDirty = false;
+  return true;
+}
+
+function populateLiveGuardrailForm() {
+  const rails = state.policy.liveGuardrails || {};
+  if ($("#live-max-order")) $("#live-max-order").value = rails.maxLiveOrderValue ?? 10;
+  if ($("#live-max-daily")) $("#live-max-daily").value = rails.maxLiveOrdersPerDay ?? 3;
+  if ($("#live-max-slippage")) $("#live-max-slippage").value = rails.maxSlippagePercent ?? 0.5;
+  state.liveGuardrailsDirty = false;
+  return true;
+}
+
+function markSettingsFormsHydrated() {
+  if (selectedSleeve() && $("#live-max-order")) state.settingsFormsHydrated = true;
+}
+
+function requestSleeveFormSync() {
+  state.forceSleeveFormSync = true;
+  state.settingsSleeveDirty = false;
+}
+
+function requestLiveGuardrailSync() {
+  state.forceLiveGuardrailSync = true;
+  state.liveGuardrailsDirty = false;
+}
+
+function bindSettingsFormDirtyTracking() {
+  for (const id of SETTINGS_SLEEVE_FIELD_IDS) {
+    const field = $(`#${id}`);
+    if (!field) continue;
+    const markDirty = () => { state.settingsSleeveDirty = true; };
+    field.addEventListener("input", markDirty);
+    field.addEventListener("change", markDirty);
+  }
+  for (const id of LIVE_GUARDRAIL_FIELD_IDS) {
+    const field = $(`#${id}`);
+    if (!field) continue;
+    const markDirty = () => { state.liveGuardrailsDirty = true; };
+    field.addEventListener("input", markDirty);
+    field.addEventListener("change", markDirty);
+  }
 }
 
 function numberOr(value, fallback) {
@@ -390,12 +488,7 @@ function renderSleeves() {
   }
   const add = $("#sleeve-add");
   if (add) add.disabled = sleeves.length >= 4;
-  const sleeve = selectedSleeve();
-  if ($("#sleeve-name") && sleeve) $("#sleeve-name").value = sleeve.name || "";
-  if ($("#sleeve-mode") && sleeve && ACTIVE_MODES.has(sleeve.mode)) $("#sleeve-mode").value = sleeve.mode;
-  if ($("#sleeve-capital") && sleeve) $("#sleeve-capital").value = sleeve.capital;
-  if ($("#sleeve-order") && sleeve) $("#sleeve-order").value = sleeve.maxOrderValue;
-  if ($("#sleeve-execution-mode") && sleeve) $("#sleeve-execution-mode").value = sleeve.executionMode || "paper";
+  if (shouldSyncSettingsSleeveForm()) populateSettingsSleeveForm();
   if ($("#sleeve-delete")) $("#sleeve-delete").hidden = sleeves.length <= 1;
 }
 
@@ -653,10 +746,7 @@ function renderSettings() {
   $("#settings-health").textContent = health?.ok
     ? "Yerel sunucu çalışıyor. Broker API canlı yolu kapalı; tarayıcı yürütme opt-in."
     : "Yerel sunucuya ulaşılamadı. Uygulamayı yeniden başlat.";
-  const rails = state.policy.liveGuardrails || {};
-  if ($("#live-max-order") && document.activeElement !== $("#live-max-order")) $("#live-max-order").value = rails.maxLiveOrderValue ?? 10;
-  if ($("#live-max-daily") && document.activeElement !== $("#live-max-daily")) $("#live-max-daily").value = rails.maxLiveOrdersPerDay ?? 3;
-  if ($("#live-max-slippage") && document.activeElement !== $("#live-max-slippage")) $("#live-max-slippage").value = rails.maxSlippagePercent ?? 0.5;
+  if (shouldSyncLiveGuardrailForm()) populateLiveGuardrailForm();
   const panel = state.orderPanel;
   if ($("#dom-calibration-status")) {
     $("#dom-calibration-status").textContent = panel?.calibrated
@@ -678,6 +768,9 @@ function renderAll() {
   renderDecisions();
   renderControls();
   renderSettings();
+  markSettingsFormsHydrated();
+  state.forceSleeveFormSync = false;
+  state.forceLiveGuardrailSync = false;
   window.dispatchEvent(new CustomEvent("atlas:state", { detail: getPublicState() }));
 }
 
@@ -904,6 +997,13 @@ function openSettings() {
   $("#settings-backdrop").hidden = false;
   $("#settings-backdrop").classList.remove("hidden");
   $("#settings-open").setAttribute("aria-expanded", "true");
+  requestSleeveFormSync();
+  requestLiveGuardrailSync();
+  renderSleeves();
+  renderSettings();
+  markSettingsFormsHydrated();
+  state.forceSleeveFormSync = false;
+  state.forceLiveGuardrailSync = false;
   $("#settings-close").focus();
 }
 
@@ -1077,6 +1177,9 @@ $("#sleeve-pills")?.addEventListener("click", async event => {
   try {
     const result = await request(`/api/bot/sleeves/${encodeURIComponent(button.dataset.sleeveId)}/select`, jsonPost({}));
     if (!result.ok) throw new Error(result.data?.error || "Kova seçilemedi.");
+    if (Array.isArray(result.data?.sleeves)) state.sleeves = result.data.sleeves;
+    if (result.data?.activeSleeveId) state.activeSleeveId = result.data.activeSleeveId;
+    requestSleeveFormSync();
     await refresh();
   } catch (error) {
     showToast(error.message);
@@ -1115,6 +1218,9 @@ $("#sleeve-add-form")?.addEventListener("submit", async event => {
     if (!result.ok) throw new Error(result.data?.error || "Kova eklenemedi.");
     toggleSleeveForm(false);
     showToast("Yeni kova eklendi.");
+    if (Array.isArray(result.data?.sleeves)) state.sleeves = result.data.sleeves;
+    if (result.data?.activeSleeveId) state.activeSleeveId = result.data.activeSleeveId;
+    requestSleeveFormSync();
     await refresh();
   } catch (error) {
     showToast(error.message);
@@ -1133,6 +1239,10 @@ $("#sleeve-save")?.addEventListener("click", async () => {
       executionMode: $("#sleeve-execution-mode")?.value || "paper"
     }));
     if (!result.ok) throw new Error(result.data?.error || "Kova kaydedilemedi.");
+    if (Array.isArray(result.data?.sleeves)) state.sleeves = result.data.sleeves;
+    if (result.data?.activeSleeveId) state.activeSleeveId = result.data.activeSleeveId;
+    if (result.data?.policy) state.policy = { ...state.policy, ...result.data.policy };
+    requestSleeveFormSync();
     if ($("#sleeve-settings-message")) $("#sleeve-settings-message").textContent = "Seçili kova kaydedildi.";
     showToast("Seçili kova kaydedildi.");
     await refresh();
@@ -1150,6 +1260,9 @@ $("#sleeve-delete")?.addEventListener("click", async () => {
   try {
     const result = await request(`/api/bot/sleeves/${encodeURIComponent(sleeve.id)}`, jsonDelete());
     if (!result.ok) throw new Error(result.data?.error || "Kova silinemedi.");
+    if (Array.isArray(result.data?.sleeves)) state.sleeves = result.data.sleeves;
+    if (result.data?.activeSleeveId) state.activeSleeveId = result.data.activeSleeveId;
+    requestSleeveFormSync();
     showToast("Kova silindi.");
     await refresh();
   } catch (error) {
@@ -1168,6 +1281,10 @@ $("#save-live-guardrails")?.addEventListener("click", async () => {
       }
     }));
     if (!result.ok) throw new Error(result.data?.error || "Canlı limitler kaydedilemedi.");
+    const savedPolicy = result.data?.policy || result.data || state.policy;
+    state.policy = { ...state.policy, ...savedPolicy, mode: savedPolicy.mode || state.policy.mode };
+    requestLiveGuardrailSync();
+    populateLiveGuardrailForm();
     if ($("#live-guardrails-message")) $("#live-guardrails-message").textContent = "Canlı tarayıcı limitleri kaydedildi.";
     showToast("Canlı tarayıcı limitleri kaydedildi.");
     await refresh();
@@ -1220,6 +1337,7 @@ window.AtlasApp = {
 
 initTradeAlerts();
 fillPolicyForm(state.policy);
+bindSettingsFormDirtyTracking();
 $("#risk-conviction-enabled")?.addEventListener("change", () => {
   const enabled = Boolean($("#risk-conviction-enabled").checked);
   state.policy.convictionEnabled = enabled;
