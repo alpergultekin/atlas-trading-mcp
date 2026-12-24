@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Canlı ve Dry-Run kovalarında alım, hedefteki beklenen kazanç al-sat ücretini (emir başı `$1,50`, `liveGuardrails.feePerOrderUsd`) aşmıyorsa veya hedef yoksa veto edilir. Paper kovası değişmez; defter kâr/zararı ücret düşmez.
 - Canlı emir tutar limiti artık yalnızca alımları keser; değer kazanan pozisyon limit yüzünden satılamaz hâle gelmez. Satış, botun defterindeki adedi aşamaz. Günlük limit de yalnızca alımları sayar ve keser; Kill Switch satışlar için de geçerlidir.
 - Emrin sembolü grafikte açık değilse eklenti Atlas aramasında birebir sembollü ABD sonucunu seçer, grafiğin geçtiğini ve Al/Sat düğmesinin enstrüman kimliğinin eşleştiğini doğrulayıp emir formunu açar. Benzer semboller, BIST sonuçları ve belirsiz eşleşmeler reddedilir.
 - Sonucu belirsiz canlı emir için eklenti 30 saniyede bir (en fazla 15 dakika) bildirim panelini açıp okur. “… tarihinde $X fiyattan verdiğin SEMBOL limit alış/satış emrin gerçekleşti” kaydı, emrin verilme saati, limit fiyatı, sembol ve yön eşleşirse dolum doğrulanır. Birden fazla Atlas sekmesi açıksa emir, Al/Sat formu görünen sekmeye gönderilir.

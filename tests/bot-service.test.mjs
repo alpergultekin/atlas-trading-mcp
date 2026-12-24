@@ -258,7 +258,7 @@ test("a browser_live fill is confirmed from the portfolio without the user", asy
     loadBars: async () => []
   });
   await bot.ready();
-  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, liveGuardrails: { maxLiveOrderValue: 1000, maxLiveOrdersPerDay: 5, maxSlippagePercent: 0.5, requireDomCalibration: false } });
+  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, liveGuardrails: { maxLiveOrderValue: 1000, maxLiveOrdersPerDay: 5, maxSlippagePercent: 0.5, requireDomCalibration: false, feePerOrderUsd: 0 } });
   await bot.setMode("momentum");
   await bot.updateSleeve("sleeve-1", { executionMode: "browser_live" });
   await bot.start();
@@ -302,7 +302,7 @@ test("a browser_live sleeve records a position only after the fill is confirmed"
     loadBars: async () => []
   });
   await bot.ready();
-  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, liveGuardrails: { maxLiveOrderValue: 1000, maxLiveOrdersPerDay: 5, maxSlippagePercent: 0.5, requireDomCalibration: false } });
+  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, liveGuardrails: { maxLiveOrderValue: 1000, maxLiveOrdersPerDay: 5, maxSlippagePercent: 0.5, requireDomCalibration: false, feePerOrderUsd: 0 } });
   await bot.setMode("momentum");
   await bot.updateSleeve("sleeve-1", { executionMode: "browser_live" });
   await bot.start();

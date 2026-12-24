@@ -807,7 +807,9 @@ export function createBotService({
         decision.dataFresh = dataFresh;
       }
       if (decision.action === "hold") ledger = applyTrailingStop(ledger, decision);
-      const verdict = runRiskGate({ decision, ledger, policy: risk, quotes, clock, regime: pipeline.regime });
+      // Only sleeves that reach Atlas pay its order fee.
+      const orderFeeUsd = (sleeve.executionMode || "paper") === "paper" ? 0 : policy.liveGuardrails?.feePerOrderUsd;
+      const verdict = runRiskGate({ decision, ledger, policy: { ...risk, orderFeeUsd }, quotes, clock, regime: pipeline.regime });
       lastGate = verdict;
       if (decision.action === "hold" || !verdict.allowed) {
         await log({
