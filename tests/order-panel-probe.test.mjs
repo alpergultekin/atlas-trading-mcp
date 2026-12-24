@@ -352,9 +352,15 @@ function attrSelectorMatch(node, raw) {
   const not = selector.match(/:not\((.+)\)$/);
   const withoutPseudo = has ? selector.slice(0, has.index) : not ? selector.slice(0, not.index) : selector;
   const base = withoutPseudo;
-  const tagMatch = base.match(/^([a-z0-9-]+)/i);
+  const nth = base.match(/:nth-of-type\((\d+)\)/);
+  const withoutNth = nth ? base.replace(/:nth-of-type\(\d+\)/, "") : base;
+  const tagMatch = withoutNth.match(/^([a-z0-9-]+)/i);
   if (tagMatch && node.tagName !== tagMatch[1].toUpperCase()) return false;
-  if (/^[a-z0-9-]+$/i.test(base) && !has && !not) return node.tagName === base.toUpperCase();
+  if (nth) {
+    const siblings = [...(node.parentElement?.children || [])].filter(child => child.tagName === node.tagName);
+    if (siblings.indexOf(node) + 1 !== Number(nth[1])) return false;
+  }
+  if (/^[a-z0-9-]+$/i.test(withoutNth) && !has && !not) return node.tagName === withoutNth.toUpperCase();
   if (base.startsWith("#") && !base.includes("[")) return node.id === base.slice(1);
   const idEnds = base.match(/\[id\$=["']([^"']+)["']\]/);
   if (idEnds && !String(node.id || "").endsWith(idEnds[1])) return false;
@@ -402,8 +408,15 @@ function splitSelector(selector, delimiter) {
 function matchesComplexSelector(node, selector) {
   return splitSelector(selector, ",").some(part => {
     if (part.includes(" > ")) {
-      const [parentSel, childSel] = part.split(" > ").map(item => item.trim());
-      return attrSelectorMatch(node, childSel) && node.parentElement && matchesComplexSelector(node.parentElement, parentSel);
+      const chain = splitSelector(part, ">").map(item => item.trim()).filter(Boolean);
+      if (!attrSelectorMatch(node, chain[chain.length - 1]) && !matchesProbeSelector(node, chain[chain.length - 1])) return false;
+      let current = node.parentElement;
+      for (let index = chain.length - 2; index >= 0; index -= 1) {
+        if (!current) return false;
+        if (!matchesComplexSelector(current, chain[index]) && !matchesProbeSelector(current, chain[index]) && !attrSelectorMatch(current, chain[index])) return false;
+        current = current.parentElement;
+      }
+      return true;
     }
     const bits = splitSelector(part, " ");
     if (bits.length > 1) {
@@ -922,4 +935,174 @@ test("executeBrowserOrder dry-run succeeds for buy and sell on the Portfolio scr
     assert.equal(result.trace.some(step => step.step === "submit" && step.ok), true);
     assert.equal(result.trace.some(step => step.step === "dry-run" && step.ok), true);
   }
+});
+
+const LIVE_ZERO_FOOTER_SELECTOR = `form:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(1)`;
+
+function buildLiveSoxlChartOrderPanelDom({ includeChartPrice = true, switchPlaceholder = false } = {}) {
+  const search = midasNode({ tag: "BUTTON", text: "Ara", dataGtmHandle: "global-search-open" });
+  const symbol = midasNode({ tag: "SPAN", text: "SOXL" });
+  const price = includeChartPrice ? midasNode({ tag: "SPAN", text: "$32,45", chartPrice: true }) : null;
+  const header = midasNode({ tag: "DIV", children: price ? [symbol, price] : [symbol] });
+  const buy = midasNode({
+    tag: "BUTTON",
+    text: "Al",
+    role: "tab",
+    id: "radix-_r_88_-trigger-buy",
+    dataGtmHandle: "order-side-switch"
+  });
+  const sell = midasNode({
+    tag: "BUTTON",
+    text: "Sat",
+    role: "tab",
+    id: "radix-_r_88_-trigger-sell",
+    dataGtmHandle: "order-side-switch"
+  });
+  const amount = midasNode({
+    tag: "INPUT",
+    type: "text",
+    inputMode: "numeric",
+    placeholder: "0",
+    value: ""
+  });
+  const qtyLabel = midasNode({ tag: "LABEL", text: "Adet" });
+  const qtyHint = midasNode({ tag: "SPAN", text: "12 adet alınabilir" });
+  const qtyField = midasNode({ tag: "DIV", text: "Adet 12 adet alınabilir", children: [qtyLabel, qtyHint, amount] });
+  const mode = midasNode({
+    tag: "BUTTON",
+    text: "Adet",
+    ariaLabel: "Switch to Tutar",
+    dataGtmHandle: "multi-mode-input-cycle",
+    onClick(node) {
+      node.fields.text = "Tutar";
+      node.fields.ariaLabel = "Switch to Adet";
+      qtyLabel.fields.text = "Tutar";
+      qtyField.fields.text = "Tutar";
+      if (switchPlaceholder) amount.fields.placeholder = "0,00";
+    }
+  });
+  const limitLabel = midasNode({ tag: "LABEL", text: "Limit fiyatı" });
+  const limitInput = midasNode({
+    tag: "INPUT",
+    type: "text",
+    inputMode: "numeric",
+    value: "32,45"
+  });
+  const limitField = midasNode({ tag: "DIV", text: "Limit fiyatı", children: [limitLabel, limitInput] });
+  const submit = midasNode({
+    tag: "BUTTON",
+    text: "Emir ver",
+    type: "submit",
+    dataGtmHandle: "order-submit"
+  });
+  const fields = midasNode({ tag: "DIV", children: [mode, limitField, qtyField, submit] });
+  const zeroTotal = midasNode({ tag: "SPAN", text: "$0,00" });
+  const fee = midasNode({ tag: "SPAN", text: "$1,50" });
+  const footerInner = midasNode({ tag: "DIV", children: [zeroTotal, fee] });
+  const footerWrap = midasNode({ tag: "DIV", children: [footerInner] });
+  const footer = midasNode({ tag: "DIV", children: [footerWrap] });
+  const form = midasNode({ tag: "FORM", children: [fields, footer] });
+  const buyPanel = midasNode({ tag: "DIV", id: "radix-_r_88_-content-buy", role: "tabpanel", dataState: "active", children: [form] });
+  const panelSymbol = includeChartPrice ? null : midasNode({ tag: "SPAN", text: "SOXL" });
+  const panel = midasNode({ tag: "DIV", children: panelSymbol ? [panelSymbol, buy, sell, buyPanel] : [buy, sell, buyPanel] });
+  const root = midasNode({ tag: "DIV", children: [search, header, panel] });
+  return { root, symbol, panelSymbol, price, buy, sell, mode, limitInput, amount, submit, form, zeroTotal, fee };
+}
+
+test("probeOrderPanel captures chart price and ignores $0,00 / $1,50 footer summary spans", () => {
+  const dom = buildLiveSoxlChartOrderPanelDom();
+  const { listeners, responses, sendResponse } = runMidasContent(dom, { respond: true });
+  listeners[0]({ type: "atlas:probe-order-panel" }, {}, sendResponse);
+  const report = responses[0]?.report;
+  assert.equal(responses[0]?.ok, true);
+  assert.equal(report.candidates.some(item => item.selector === "[data-chart-instrument-price]" && (item.kinds || []).includes("price")), true);
+  const selectors = mapProbeToSelectors(report.candidates);
+  assert.equal(selectors.symbolSelector, "span:has(+ [data-chart-instrument-price])");
+  assert.equal(selectors.buyTabSelector, `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`);
+  assert.equal(selectors.sellTabSelector, `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`);
+  assert.equal(selectors.amountInputSelector, `[data-state="active"] form input[placeholder="0"]`);
+  assert.equal(selectors.submitButtonSelector, `[data-gtm-handle="order-submit"]`);
+  assert.equal(selectors.priceSelector, `[data-chart-instrument-price]`);
+  assert.notEqual(selectors.priceSelector, LIVE_ZERO_FOOTER_SELECTOR);
+  const mapped = mapProbeToSelectors([
+    { tag: "span", text: "$0,00", inOrderPanel: true, selector: LIVE_ZERO_FOOTER_SELECTOR, kinds: ["price"] },
+    { tag: "span", text: "$1,50", inOrderPanel: true, nearbyText: "Komisyon", selector: "form span.fee", kinds: ["price"] },
+    { tag: "span", text: "$32,45", selector: "[data-chart-instrument-price]", kinds: ["price"] },
+    { tag: "input", type: "text", inputMode: "numeric", nearbyText: "Limit fiyatı", inOrderPanel: true, selector: `form input[inputmode="numeric"]:not([placeholder="0"])`, kinds: ["price"] }
+  ]);
+  assert.equal(mapped.priceSelector, "[data-chart-instrument-price]");
+  const withoutChart = mapProbeToSelectors([
+    { tag: "span", text: "$0,00", inOrderPanel: true, selector: LIVE_ZERO_FOOTER_SELECTOR, kinds: ["price"] },
+    { tag: "span", text: "$1,50", inOrderPanel: true, nearbyText: "Komisyon", selector: "form span.fee", kinds: ["price"] },
+    { tag: "input", type: "text", inputMode: "numeric", nearbyText: "Limit fiyatı", inOrderPanel: true, selector: `form input[inputmode="numeric"]:not([placeholder="0"])`, kinds: ["price"] }
+  ]);
+  assert.equal(withoutChart.priceSelector, `form input[inputmode="numeric"]:not([placeholder="0"])`);
+});
+
+test("resolvePriceNode skips a visible $0,00 footer selector and falls back to chart price or Limit fiyatı", async () => {
+  for (const includeChartPrice of [true, false]) {
+    const dom = buildLiveSoxlChartOrderPanelDom({ includeChartPrice });
+    const { listeners, messages } = runMidasContent(dom);
+    listeners[0]({
+      type: "atlas:execute-order",
+      order: {
+        clientOrderId: `bo_zero_footer_${includeChartPrice ? "chart" : "limit"}`,
+        mode: "browser_dry_run",
+        symbol: "SOXL",
+        side: "buy",
+        notionalUsd: 5,
+        expectedPrice: 32.45,
+        maxSlippagePercent: 0.5
+      },
+      schema: {
+        selectors: {
+          symbolSelector: includeChartPrice ? "span:has(+ [data-chart-instrument-price])" : "[data-testid='missing-symbol']",
+          buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+          sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+          amountInputSelector: `[data-state="active"] form input[placeholder="0"]`,
+          priceSelector: LIVE_ZERO_FOOTER_SELECTOR,
+          submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+          confirmButtonSelector: ""
+        }
+      }
+    });
+    const result = await waitForOrderResult(messages);
+    assert.equal(result?.status, "dry_run_ok", `${includeChartPrice ? "chart" : "limit"}: ${result?.reason || "no result"} · ${JSON.stringify(result?.trace || [])}`);
+    assert.equal(result.clickedSubmit, false);
+    assert.equal(dom.submit.clicks, 0);
+    assert.equal(String(dom.amount.value), "5");
+    assert.equal(result.trace.some(step => step.step === "price" && step.ok), true);
+  }
+});
+
+test("browser_dry_run finds the Tutar input after Adet placeholder changes from 0 to 0,00", async () => {
+  const dom = buildLiveSoxlChartOrderPanelDom({ switchPlaceholder: true });
+  const { listeners, messages, responses, sendResponse } = runMidasContent(dom, { respond: true });
+  listeners[0]({ type: "atlas:probe-order-panel" }, {}, sendResponse);
+  const selectors = mapProbeToSelectors(responses[0].report.candidates);
+  assert.equal(selectors.amountInputSelector.includes("placeholder=\"0\"") || selectors.amountInputSelector.includes("placeholder='0'"), true);
+  listeners[0]({
+    type: "atlas:execute-order",
+    order: {
+      clientOrderId: "bo_tutar_placeholder",
+      mode: "browser_dry_run",
+      symbol: "SOXL",
+      side: "buy",
+      notionalUsd: 5,
+      expectedPrice: 32.45,
+      maxSlippagePercent: 0.5
+    },
+    schema: { selectors: { ...selectors, confirmButtonSelector: "" } }
+  });
+  const result = await waitForOrderResult(messages);
+  assert.equal(dom.amount.fields.placeholder, "0,00");
+  assert.equal(result?.status, "dry_run_ok", `${result?.reason || "no result"} · ${JSON.stringify(result?.trace || [])}`);
+  assert.equal(result.clickedSubmit, false);
+  assert.equal(dom.submit.clicks, 0);
+  assert.equal(dom.mode.fields.text, "Tutar");
+  assert.equal(String(dom.amount.value), "5");
+  assert.equal(result.trace.some(step => step.step === "amount-mode" && /Tutar/.test(step.detail)), true);
+  assert.equal(result.trace.some(step => step.step === "amount" && step.ok), true);
+  assert.equal(result.trace.some(step => step.step === "price" && step.ok), true);
+  assert.equal(result.trace.some(step => step.step === "dry-run" && step.ok), true);
 });

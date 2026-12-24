@@ -133,6 +133,33 @@ export function isSingleInstrumentPriceText(text) {
   return /^\$?\s*\d+(?:[.,]\d+)?$/.test(value);
 }
 
+export function parseOrderPanelPrice(value) {
+  const match = String(value || "").replace(",", ".").match(/(\d+(?:\.\d+)?)/);
+  const price = match ? Number(match[1]) : NaN;
+  return Number.isFinite(price) ? price : NaN;
+}
+
+export function isNonPositivePriceText(text) {
+  const value = String(text || "").replace(/\s+/g, " ").trim();
+  if (!value || !/\d/.test(value)) return false;
+  if (!/^\$?\s*\d+(?:[.,]\d+)?$/.test(value) && !/^\$?\s*0(?:[.,]0+)?$/.test(value)) return false;
+  const price = parseOrderPanelPrice(value);
+  return !Number.isFinite(price) || price <= 0;
+}
+
+function isLimitPriceSelector(candidate = {}) {
+  const selector = String(candidate?.selector || "");
+  if (/form input\[inputmode=["']numeric["']\]:not\(\[placeholder=["']0["']\]\)/.test(selector)) return true;
+  if (/form input\[inputmode=["']decimal["']\]:not\(\[placeholder=["']0["']\]\)/.test(selector)) return true;
+  return isPriceLikeOrderInput(candidate);
+}
+
+function isCommissionOrSummaryPrice(candidate = {}) {
+  if (isPortfolioSummaryText(candidate?.text)) return true;
+  const hint = normalizeAtlasText([candidate?.nearbyText, candidate?.ariaLabel, candidate?.text].filter(Boolean).join(" "));
+  return /\b(komisyon|commission|ucret|fee|masraf|toplam|total|ozet|summary)\b/.test(hint);
+}
+
 function isBlockedSymbolCandidate(candidate = {}) {
   const handle = String(candidate?.dataGtmHandle || "");
   const selector = String(candidate?.selector || "");
@@ -150,9 +177,11 @@ function isSafeSymbolCandidate(candidate = {}) {
 
 function isSafePriceCandidate(candidate = {}) {
   if (isPortfolioSummaryText(candidate?.text)) return false;
+  if (isCommissionOrSummaryPrice(candidate)) return false;
+  if (isNonPositivePriceText(candidate?.text)) return false;
   if (/data-chart-instrument-price/.test(String(candidate?.selector || ""))) return true;
-  if (isPriceLikeOrderInput(candidate)) return true;
-  if (isSingleInstrumentPriceText(candidate?.text)) return true;
+  if (isLimitPriceSelector(candidate)) return true;
+  if (isSingleInstrumentPriceText(candidate?.text) && parseOrderPanelPrice(candidate?.text) > 0) return true;
   return false;
 }
 
@@ -216,7 +245,8 @@ export function classifyOrderPanelCandidate(candidate = {}) {
       kinds.push("amount");
     }
   }
-  if (!isPortfolioSummaryText(text) && (priceLikeInput || isSingleInstrumentPriceText(text) || (priceHint && !isPortfolioSummaryText(text)))) {
+  const chartPriceNode = /data-chart-instrument-price/.test(String(candidate.selector || ""));
+  if (chartPriceNode || (!isPortfolioSummaryText(text) && !isNonPositivePriceText(text) && (priceLikeInput || (isSingleInstrumentPriceText(text) && parseOrderPanelPrice(text) > 0) || (priceHint && !isPortfolioSummaryText(text))))) {
     kinds.push("price");
   }
   if (candidate.dataGtmHandle === "order-submit" || SUBMIT_HINT.test(blob)) kinds.push("submit");
@@ -333,8 +363,8 @@ export function mapProbeToSelectors(candidates = []) {
       || firstSelector(list, "sell"),
     amountInputSelector: amountSelector,
     priceSelector: firstSelector(list, "price", item => /data-chart-instrument-price/.test(item.selector || "") && isSafePriceCandidate(item))
+      || firstSelector(list, "price", item => isLimitPriceSelector(item) && isSafePriceCandidate(item))
       || firstSelector(list, "price", item => item.inOrderPanel && !isFormControl(item) && isSafePriceCandidate(item) && item.selector !== "button")
-      || firstSelector(list, "price", item => isPriceLikeOrderInput(item) && isSafePriceCandidate(item))
       || firstSelector(list, "price", item => isSafePriceCandidate(item) && item.selector !== "button"),
     submitButtonSelector,
     confirmButtonSelector: firstSelector(list, "confirm")
