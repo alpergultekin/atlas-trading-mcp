@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.
+- Canlı alım tutarı, canlı emir sınırını aşıyorsa reddedilmek yerine sınıra küçültülür.
+- Canlı kovada $5 altındaki hisseler taranmaz ve alınmaz; elde tutulanlar satılabilir.
 - Düzeltme: üstteki “CANLI” rozeti sabit “kilitli” yazıyordu; artık Canlı modda bir kova varken “AÇIK” ve kova adını gösterir.
 - Dry-Run kovası emri ancak Atlas formu doldurulunca deneme kaydına işler; reddedilen emir kayda girmez ve 5 dakika boyunca yeniden gönderilmez.
 - Canlı ve Dry-Run kayıtlarında alış ve satış ücreti nakitten ve gerçekleşen kâr/zarardan düşülür (eski kayıtlar değişmez).

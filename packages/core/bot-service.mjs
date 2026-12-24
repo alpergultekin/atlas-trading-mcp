@@ -148,6 +148,8 @@ function applyTrailingStop(ledger, decision) {
 }
 
 const REJECTED_RETRY_MS = 5 * 60_000;
+// Cheaper shares have wide spreads and can collapse or become unsellable; real money never buys them.
+const MIN_LIVE_BUY_PRICE = 5;
 
 export function createBotService({
   enabledTimer = false,
@@ -357,6 +359,11 @@ export function createBotService({
       }
     }
     if (mode === "browser_live") {
+      if (order.side === "buy" && !(Number(order.price) >= MIN_LIVE_BUY_PRICE)) {
+        const neden = `$${MIN_LIVE_BUY_PRICE} altındaki hisse canlıda alınmaz · ${order.symbol}`;
+        sleeve.lastReason = neden;
+        return { blocked: true, neden };
+      }
       const open = orderQueue.unresolvedLive(sleeve.id)
         .find(item => order.side === "buy" || item.symbol === order.symbol);
       if (open) {
@@ -473,7 +480,7 @@ export function createBotService({
     if (atlasFresh && atlasWanted.length) {
       const merged = [...atlasWanted];
       for (const quote of yahooQuotes) {
-        if (!have.has(quote.symbol)) merged.push(quote);
+        if (!have.has(quote.symbol)) merged.push({ ...quote, origin: "yahoo" });
       }
       const capturedAt = atlasQuotes.snapshot?.capturedAt || yahoo?.capturedAt || new Date(now).toISOString();
       return {
@@ -802,9 +809,14 @@ export function createBotService({
     ]);
     const chartBars = loadChartBars(archive, symbols, now, { extendedHours: isExtendedHoursEnabled(risk) });
     const bars = mergeBars(mergeBars(chartBars, sessionBarsFromYahoo), quotesToSampleBars(sleeve.samples));
+    const heldSymbols = new Set(ledger.positions.map(position => position.symbol));
+    const tradableQuotes = sleeve.executionMode === "browser_live" && Array.isArray(quotes?.snapshot?.quotes)
+      ? { ...quotes, snapshot: { ...quotes.snapshot, quotes: quotes.snapshot.quotes.filter(quote => heldSymbols.has(quote.symbol)
+          || (dataSource === "atlas-live" && quote.origin !== "yahoo" && !(quote.price < MIN_LIVE_BUY_PRICE))) } }
+      : quotes;
     const pipeline = runSignalPipeline({
       mode: sleeve.mode,
-      quotes,
+      quotes: tradableQuotes,
       sessionBars: bars,
       dailyBars,
       positions: ledger.positions,
@@ -837,7 +849,21 @@ export function createBotService({
       if (decision.action === "hold") ledger = applyTrailingStop(ledger, decision);
       // Only sleeves that reach Atlas pay its order fee.
       const orderFeeUsd = (sleeve.executionMode || "paper") === "paper" ? 0 : policy.liveGuardrails?.feePerOrderUsd;
-      const verdict = runRiskGate({ decision, ledger, policy: { ...risk, orderFeeUsd }, quotes, clock, regime: pipeline.regime });
+      // A live buy is shrunk to the live limit instead of being refused at the order step.
+      let maxOrderValue = risk.maxOrderValue;
+      if (sleeve.executionMode === "browser_live" && decision.action === "buy") {
+        maxOrderValue = Math.min(maxOrderValue, policy.liveGuardrails?.maxLiveOrderValue ?? maxOrderValue);
+        if (decision.price > 0 && decision.quantity * decision.price > maxOrderValue) {
+          decision.quantity = Math.floor(maxOrderValue / decision.price * 1e6) / 1e6;
+        }
+      }
+      let verdict = runRiskGate({ decision, ledger, policy: { ...risk, maxOrderValue, orderFeeUsd }, quotes, clock, regime: pipeline.regime });
+      // Real money buys only on a price read from Atlas itself; sells keep working on any source.
+      if (verdict.allowed && sleeve.executionMode === "browser_live" && decision.action === "buy"
+        && !usdQuotes(tradableQuotes).some(quote => quote.symbol === decision.symbol && quote.origin !== "yahoo" && dataSource === "atlas-live")) {
+        const reason = `Atlas'tan güncel fiyat yok · ${decision.symbol} canlıda alınmadı`;
+        verdict = { ...verdict, allowed: false, decision: "veto", quantity: 0, vetoReasons: [reason], reasons: [reason], neden: reason };
+      }
       lastGate = verdict;
       if (decision.action === "hold" || !verdict.allowed) {
         await log({

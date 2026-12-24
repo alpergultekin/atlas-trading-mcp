@@ -347,3 +347,35 @@ test("a browser_live sleeve records a position only after the fill is confirmed"
   await assert.rejects(() => bot.resolveBrowserOrder(queued[0].clientOrderId, { outcome: "filled" }), /belirsiz/);
   await fs.rm(directory, { recursive: true, force: true });
 });
+
+test("a live buy is shrunk to the live limit and never picks a penny stock", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-penny-"));
+  const files = store(directory);
+  let now = Date.parse("2026-12-21T14:40:00.000Z");
+  let price = 100;
+  let penny = 1;
+  const bot = createBotService({
+    directory,
+    ...files,
+    nowFn: () => now,
+    loadQuotes: async () => quotesAt(new Date(now).toISOString(), { AAPL: price, PENY: penny, NVDA: 150 }),
+    loadPortfolio: async () => ({ connected: true, stale: false, snapshot: { capturedAt: new Date(now).toISOString(), positions: [] } }),
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  await bot.putPolicy({ ...DEFAULT_RISK_POLICY, capital: 10_000, maxOrderValue: 1000, liveGuardrails: { maxLiveOrderValue: 40, maxLiveOrdersPerDay: 5, maxSlippagePercent: 0.5, requireDomCalibration: false, feePerOrderUsd: 0 } });
+  await bot.setMode("momentum");
+  await bot.updateSleeve("sleeve-1", { capital: 10_000, maxOrderValue: 1000, executionMode: "browser_live" });
+  await bot.start();
+  for (const [at, next, cheap] of [["2026-12-21T14:43:00.000Z", 100.4, 1.2], ["2026-12-21T14:46:00.000Z", 100.9, 1.5]]) {
+    now = Date.parse(at);
+    price = next;
+    penny = cheap;
+    await bot.cycle({ force: true });
+  }
+  const { orders } = await bot.listBrowserOrders();
+  assert.ok(orders.length >= 1);
+  assert.ok(orders.every(order => order.symbol === "AAPL" && order.notionalUsd <= 40 && order.notionalUsd > 39));
+  await fs.rm(directory, { recursive: true, force: true });
+});
