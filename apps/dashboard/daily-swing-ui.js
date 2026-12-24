@@ -67,7 +67,10 @@ function periodCaption(comparison) {
   const label = comparison?.periodLabel || "Maliyet bazlı";
   const windowLabel = comparison?.windowLabel;
   const method = comparison?.methodLabel;
-  return [label, windowLabel, method].filter(Boolean).join(" · ");
+  const parts = [label];
+  if (windowLabel && windowLabel !== label) parts.push(windowLabel);
+  if (method && method !== label && method !== windowLabel && !method.startsWith(`${label} ·`)) parts.push(method);
+  return parts.join(" · ");
 }
 
 function paintPeriodButtons() {
@@ -158,10 +161,10 @@ function renderPortfolioComparison() {
   const alphaBadge = $("#compare-alpha");
   alphaBadge.textContent = `${vs?.alphaLabel || "—"} · ${comparison.periodLabel || "Maliyet bazlı"}`;
   alphaBadge.className = alphaClass(alpha);
-  $("#compare-summary").textContent = `${vs?.summary || "Karşılaştırma özeti yok."} · ${periodCaption(comparison)}`;
+  $("#compare-summary").textContent = vs?.summary || "Karşılaştırma özeti yok.";
   setHidden($("#compare-alpha-wrap"), false);
 
-  const periodText = periodCaption(comparison);
+  const periodText = [comparison.periodLabel || "Maliyet bazlı", comparison.windowLabel].filter(Boolean).join(" · ");
   $("#compare-bot-period").textContent = periodText;
   $("#compare-port-period").textContent = periodText;
   $("#compare-bot-capital").textContent = money(bot?.capital);
