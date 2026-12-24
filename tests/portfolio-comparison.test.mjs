@@ -272,11 +272,110 @@ test("uses weighted 1W quote change only with an honest method label", () => {
   assert.equal(result.available, true);
   assert.equal(result.period, "1w");
   assert.equal(result.method, "weighted_change");
-  assert.match(result.methodLabel, /Mevcut USD hisselerin ağırlıklı 1H değişimi/);
+  assert.match(result.methodLabel, /1 USD hissenin 1 Hafta ağırlıklı fiyat getirisi/);
   assert.equal(result.portfolio.returnPct, 5);
   assert.equal(result.sleeve.returnPct, 8);
   assert.equal(JSON.stringify(result.portfolio).includes("THYAO"), false);
   assert.equal(JSON.stringify(result.portfolio).includes("3000"), false);
+});
+
+test("uses Atlas daily dollar PnL for 1d instead of treating dollars as percent", () => {
+  const ant = {
+    symbol: "ANT",
+    quantity: 15.2,
+    price: 152.92,
+    currency: "USD",
+    averageCost: 97.1,
+    positionValue: 2324.4,
+    dailyReturn: 30.75,
+    dailyPnl: 30.75
+  };
+  const soxl = {
+    symbol: "SOXL",
+    quantity: 50,
+    price: 42.6058,
+    currency: "USD",
+    averageCost: 40,
+    positionValue: 2130.29,
+    dailyReturn: -32.41,
+    dailyPnl: -32.41
+  };
+  const result = compareBotToPortfolio({
+    sleeves: [sleeve({
+      equity: 1100,
+      dayStartEquity: 1000,
+      ledger: { dayStartEquity: 1000, date: "2026-12-24" }
+    })],
+    portfolio: { snapshot: snapshot([ant, soxl, tryPosition]) },
+    now,
+    period: "1d",
+    series: { bot: [], portfolio: [] }
+  });
+  assert.equal(result.available, true);
+  assert.equal(result.period, "1d");
+  assert.equal(result.portfolio.topWinner.symbol, "ANT");
+  assert.equal(result.portfolio.topWinner.periodReturnPct, 1.34);
+  assert.notEqual(result.portfolio.topWinner.periodReturnPct, 30.75);
+  assert.equal(result.portfolio.topLoser.symbol, "SOXL");
+  assert.equal(result.portfolio.positions.find(row => row.symbol === "ANT").dailyReturnPct, 1.34);
+  assert.equal(JSON.stringify(result.portfolio).includes("THYAO"), false);
+  assert.match(result.highlightsLabel, /1 Gün öne çıkanları/);
+});
+
+test("ranks period leaders by selected-period percent and uses history for 1w", () => {
+  const day = 86_400_000;
+  const end = Date.parse("2026-12-24T20:00:00.000Z");
+  const bars = closes => closes.map((close, index) => ({
+    time: end - (closes.length - 1 - index) * day,
+    close,
+    adjusted: close
+  }));
+  const history = {
+    ANT: bars([100, 102, 104, 106, 108, 110]),
+    NBIS: bars([80, 78, 76, 74, 72, 70]),
+    SOXL: bars([40, 40.2, 40.4, 40.6, 40.8, 41.2])
+  };
+  const positions = [
+    { symbol: "ANT", quantity: 10, price: 110, currency: "USD", averageCost: 50, positionValue: 1100, dailyReturn: 50 },
+    { symbol: "NBIS", quantity: 10, price: 70, currency: "USD", averageCost: 90, positionValue: 700, dailyReturn: -50 },
+    { symbol: "SOXL", quantity: 2, price: 41.2, currency: "USD", averageCost: 40, positionValue: 82.4, dailyReturn: 0.4 },
+    tryPosition
+  ];
+  const series = {
+    bot: [
+      { at: "2026-12-17T12:00:00.000Z", sleeves: { "sleeve-1": { equity: 1000, capital: 1000 } }, totalEquity: 1000, totalCapital: 1000 },
+      { at: "2026-12-24T12:00:00.000Z", sleeves: { "sleeve-1": { equity: 1080, capital: 1000 } }, totalEquity: 1080, totalCapital: 1000 }
+    ],
+    portfolio: []
+  };
+  const week = compareBotToPortfolio({
+    sleeves: [sleeve({ equity: 1080 })],
+    portfolio: { snapshot: snapshot(positions) },
+    now,
+    period: "1w",
+    series,
+    dailyHistory: history
+  });
+  assert.equal(week.available, true);
+  assert.equal(week.method, "history_prices");
+  assert.match(week.methodLabel, /Mevcut 3 USD hissenin 1 Hafta ağırlıklı fiyat getirisi/);
+  assert.equal(week.portfolio.topWinner.symbol, "ANT");
+  assert.equal(week.portfolio.topLoser.symbol, "NBIS");
+  assert.equal(week.portfolio.topWinner.periodReturnPct, 10);
+  assert.equal(week.portfolio.topLoser.periodReturnPct, -12.5);
+  assert.notEqual(week.portfolio.topWinner.symbol, "SOXL");
+  assert.match(week.highlightsLabel, /1 Hafta öne çıkanları/);
+  assert.equal(JSON.stringify(week.portfolio).includes("THYAO"), false);
+
+  const cost = compareBotToPortfolio({
+    sleeves: [sleeve()],
+    portfolio: { snapshot: snapshot(positions) },
+    now,
+    period: "since_cost"
+  });
+  assert.equal(cost.portfolio.topWinner.symbol, "ANT");
+  assert.equal(cost.highlightsLabel, "Maliyet bazlı öne çıkanlar");
+  assert.equal(Number.isFinite(cost.portfolio.topWinner.periodReturnPct), true);
 });
 
 test("does not silently fall back to since-cost when 1M history is missing", () => {

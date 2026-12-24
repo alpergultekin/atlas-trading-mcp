@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseAtlasVisibleTable, parseLocaleNumber } from "../packages/core/atlas-parser.mjs";
+import { parseAtlasReturnCell, parseAtlasVisibleTable, parseLocaleNumber } from "../packages/core/atlas-parser.mjs";
 
 const fixture = {
   schema: "atlas.visible-table.v1",
@@ -24,8 +24,26 @@ test("normalizes a valid visible Atlas position table", () => {
   assert.equal(result.positions[0].quantity, 2.002953928);
   assert.equal(result.positions[0].positionValue, 677.74);
   assert.equal(result.positions[0].dailyReturn, -22.81);
+  assert.equal(result.positions[0].dailyPnl, -22.81);
+  assert.equal(result.positions[0].dailyReturnUnit, "usd");
+  assert.equal(result.positions[0].dailyReturnPct, -3.26);
   assert.equal(result.positions[0].currency, "USD");
   assert.equal(result.listedPositionCurrency, "USD");
+});
+
+test("treats Midas daily return dollars separately from percent", () => {
+  const cell = parseAtlasReturnCell("+$30.75(+%1.34)");
+  assert.equal(cell.unit, "usd");
+  assert.equal(cell.amount, 30.75);
+  assert.equal(cell.percent, 1.34);
+  const result = parseAtlasVisibleTable({
+    ...fixture,
+    rows: [["ANT", "15.2", "$152.92", "$97.10", "$2324.40", "%8,10", "+$30.75(+%1.34)", "+$848.55(+%57.50)"]]
+  });
+  assert.equal(result.positions[0].dailyPnl, 30.75);
+  assert.equal(result.positions[0].dailyReturn, 30.75);
+  assert.equal(result.positions[0].dailyReturnPct, 1.34);
+  assert.notEqual(result.positions[0].dailyReturnPct, 30.75);
 });
 
 test("does not combine portfolio amounts across currencies", () => {

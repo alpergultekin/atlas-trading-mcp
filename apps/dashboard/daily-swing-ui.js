@@ -37,6 +37,21 @@ function signedPct(value) {
   return "%0,00";
 }
 
+function signedMoney(value) {
+  if (!Number.isFinite(value)) return "—";
+  const formatted = money(Math.abs(value));
+  if (value > 0) return `+${formatted}`;
+  if (value < 0) return `−${formatted}`;
+  return formatted;
+}
+
+function leaderText(row) {
+  if (!row?.symbol) return "—";
+  const pctText = signedPct(row.periodReturnPct ?? row.returnPct);
+  const pnl = Number.isFinite(row.periodPnl) ? row.periodPnl : row.unrealizedPnl;
+  return Number.isFinite(pnl) ? `${row.symbol} ${pctText} (${signedMoney(pnl)})` : `${row.symbol} ${pctText}`;
+}
+
 function ageLabel(ageMs) {
   if (!Number.isFinite(ageMs)) return "";
   const seconds = Math.max(0, Math.round(ageMs / 1000));
@@ -100,7 +115,15 @@ function renderPortfolioComparison() {
   const overlap = $("#compare-overlap");
   const periodLabel = $("#compare-period-label");
   const bot = comparison?.total;
-  $("#compare-bot-title").textContent = "Bot · Tüm kovalar";
+  $("#compare-bot-title").textContent = "Bot Toplamı";
+
+  const hideResults = () => {
+    setHidden($("#compare-alpha-wrap"), true);
+    setHidden($("#compare-grid"), true);
+    setHidden($("#compare-bars"), true);
+    setHidden($("#compare-table-wrap"), true);
+    setHidden($("#compare-highlights"), true);
+  };
 
   if (!comparison) {
     freshness.textContent = "Portföy bekleniyor";
@@ -109,16 +132,13 @@ function renderPortfolioComparison() {
     empty.textContent = "Mevcut portföy verisi bekleniyor · Midas Atlas portföy tablosunu Atlas Connect ile bağla";
     setHidden(empty, false);
     setHidden(tryNote, true);
-    setHidden($("#compare-alpha-wrap"), true);
-    setHidden($("#compare-grid"), true);
-    setHidden($("#compare-bars"), true);
-    setHidden($("#compare-table-wrap"), true);
+    hideResults();
     overlap.textContent = "";
     captured.textContent = "";
     return;
   }
 
-  periodLabel.textContent = `Dönem: ${periodCaption(comparison)}`;
+  periodLabel.textContent = `Seçili dönem: ${periodCaption(comparison)}`;
 
   if (comparison.freshness === "fresh") {
     freshness.textContent = `Taze${comparison.ageMs != null ? ` · ${ageLabel(comparison.ageMs)}` : ""}`;
@@ -143,46 +163,77 @@ function renderPortfolioComparison() {
     ? `Son Atlas yakalama: ${new Date(comparison.capturedAt).toLocaleString("tr-TR")}${comparison.stale ? " · bayat veri" : " · taze veri"}`
     : "";
 
-  if (!comparison.available) {
+  const portfolio = comparison.portfolio;
+  const portfolioPeriodReady = Number.isFinite(portfolio?.returnPct);
+  if (!comparison.available && !portfolioPeriodReady) {
     empty.textContent = comparison.reason || "Mevcut portföy verisi bekleniyor · Midas Atlas portföy tablosunu Atlas Connect ile bağla";
     setHidden(empty, false);
+    hideResults();
+    overlap.textContent = "";
+    return;
+  }
+
+  const periodText = [comparison.periodLabel || "Maliyet bazlı", comparison.windowLabel].filter(Boolean).join(" · ");
+  $("#compare-port-period").textContent = periodText;
+  $("#compare-bot-period").textContent = periodText;
+  $("#compare-port-cost").textContent = money(portfolio?.costBasis);
+  $("#compare-port-value").textContent = money(portfolio?.marketValue);
+  paintSigned($("#compare-port-pnl"), portfolio?.unrealizedPnl, Number.isFinite(portfolio?.unrealizedPnl) ? signedMoney(portfolio.unrealizedPnl) : "—");
+  paintSigned($("#compare-port-return"), portfolio?.returnPct, signedPct(portfolio?.returnPct));
+  $("#compare-port-positions").textContent = Number.isFinite(portfolio?.openPositions) ? String(portfolio.openPositions) : "—";
+
+  const winner = portfolio?.topWinner;
+  const loser = portfolio?.topLoser;
+  const highlightsTitle = comparison.highlightsLabel || portfolio?.highlightsLabel || `${comparison.periodLabel || "Seçili dönem"} öne çıkanları`;
+  $("#compare-highlights-title").textContent = highlightsTitle;
+  if (winner && loser) {
+    $("#compare-port-leaders").textContent = `En çok yükselen: ${leaderText(winner)} · En çok düşen: ${leaderText(loser)}`;
+    $("#compare-port-leaders-detail").textContent = `${highlightsTitle} yüzde artış/düşüş oranına göre sıralanır. Parantez içindeki tutar o dönemdeki dolar etkisidir.`;
+    setHidden($("#compare-highlights"), false);
+  } else {
+    $("#compare-port-leaders").textContent = "Bu dönem için hisse bazlı yüzde getiri yok.";
+    $("#compare-port-leaders-detail").textContent = "";
+    setHidden($("#compare-highlights"), !portfolioPeriodReady);
+  }
+
+  if (!comparison.available) {
+    empty.textContent = comparison.reason || "Bot karşılaştırması için henüz yeterli geçmiş birikmedi";
+    setHidden(empty, false);
     setHidden($("#compare-alpha-wrap"), true);
-    setHidden($("#compare-grid"), true);
+    setHidden($("#compare-grid"), false);
     setHidden($("#compare-bars"), true);
     setHidden($("#compare-table-wrap"), true);
+    $("#compare-bot-capital").textContent = money(bot?.capital);
+    $("#compare-bot-equity").textContent = money(bot?.equity);
+    paintSigned($("#compare-bot-pnl"), null, "—");
+    paintSigned($("#compare-bot-return"), null, "—");
+    $("#compare-bot-best").textContent = "Bu dönem için bot kaydı yok";
+    $("#compare-bot-positions").textContent = Number.isFinite(bot?.openPositions) ? String(bot.openPositions) : "—";
+    $("#compare-bot-trades").textContent = Number.isFinite(bot?.completedTrades) ? String(bot.completedTrades) : "—";
     overlap.textContent = "";
     return;
   }
 
   setHidden(empty, true);
-  const portfolio = comparison.portfolio;
   const vs = comparison.vsTotal;
   const alpha = vs?.alphaPctPoints;
   const alphaBadge = $("#compare-alpha");
-  alphaBadge.textContent = `${vs?.alphaLabel || "—"} · ${comparison.periodLabel || "Maliyet bazlı"}`;
+  const alphaAbs = Number.isFinite(alpha) ? Math.abs(alpha).toFixed(2).replace(".", ",") : "—";
+  const alphaSigned = !Number.isFinite(alpha) ? "—" : alpha > 0 ? `+${alphaAbs} puan` : alpha < 0 ? `-${alphaAbs} puan` : "0,00 puan";
+  alphaBadge.textContent = alphaSigned;
   alphaBadge.className = alphaClass(alpha);
   $("#compare-summary").textContent = vs?.summary || "Karşılaştırma özeti yok.";
   setHidden($("#compare-alpha-wrap"), false);
 
-  const periodText = [comparison.periodLabel || "Maliyet bazlı", comparison.windowLabel].filter(Boolean).join(" · ");
-  $("#compare-bot-period").textContent = periodText;
-  $("#compare-port-period").textContent = periodText;
   $("#compare-bot-capital").textContent = money(bot?.capital);
   $("#compare-bot-equity").textContent = money(bot?.equity);
-  paintSigned($("#compare-bot-pnl"), bot?.pnl, money(bot?.pnl));
-  paintSigned($("#compare-bot-return"), bot?.returnPct, `${signedPct(bot?.returnPct)} · ${comparison.periodLabel || "Maliyet bazlı"}`);
+  paintSigned($("#compare-bot-pnl"), bot?.pnl, signedMoney(bot?.pnl));
+  paintSigned($("#compare-bot-return"), bot?.returnPct, signedPct(bot?.returnPct));
   $("#compare-bot-positions").textContent = Number.isFinite(bot?.openPositions) ? String(bot.openPositions) : "—";
   $("#compare-bot-trades").textContent = Number.isFinite(bot?.completedTrades) ? String(bot.completedTrades) : "—";
-
-  $("#compare-port-cost").textContent = money(portfolio?.costBasis);
-  $("#compare-port-value").textContent = money(portfolio?.marketValue);
-  paintSigned($("#compare-port-pnl"), portfolio?.unrealizedPnl, Number.isFinite(portfolio?.unrealizedPnl) ? money(portfolio.unrealizedPnl) : "—");
-  paintSigned($("#compare-port-return"), portfolio?.returnPct, `${signedPct(portfolio?.returnPct)} · ${comparison.periodLabel || "Maliyet bazlı"}`);
-  $("#compare-port-positions").textContent = Number.isFinite(portfolio?.openPositions) ? String(portfolio.openPositions) : "—";
-  const winner = portfolio?.topWinner;
-  const loser = portfolio?.topLoser;
-  $("#compare-port-leaders").textContent = winner && loser
-    ? `${winner.symbol} ${money(winner.unrealizedPnl)} · ${loser.symbol} ${money(loser.unrealizedPnl)}`
+  const best = comparison.bestSleeve;
+  $("#compare-bot-best").textContent = best?.name
+    ? `${best.name}${best.modeLabel ? ` · ${best.modeLabel}` : ""} · ${signedPct(best.returnPct)}`
     : "—";
   setHidden($("#compare-grid"), false);
 
@@ -202,34 +253,33 @@ function renderPortfolioComparison() {
   const rows = [
     ...sleeveRows.map(row => {
       const rowVs = vsById.get(row.sleeveId);
-      const mode = row.modeLabel || row.mode || "—";
       return {
-        name: `${row.name || row.sleeveId} · ${mode}`,
-        bot: `${signedPct(row.returnPct)} · ${money(row.pnl)}`,
-        portfolio: signedPct(portfolio?.returnPct),
+        name: row.name || row.sleeveId,
+        mode: row.modeLabel || row.mode || "—",
+        periodReturn: signedPct(row.returnPct),
+        pnl: signedMoney(row.pnl),
         alpha: rowVs?.alphaLabel || "—",
         alphaValue: rowVs?.alphaPctPoints,
-        positions: String(row.openPositions ?? "—"),
-        trades: String(row.completedTrades ?? "—")
+        positions: String(row.openPositions ?? "—")
       };
     }),
     {
       name: "Tüm kovalar",
-      bot: `${signedPct(bot?.returnPct)} · ${money(bot?.pnl)}`,
-      portfolio: signedPct(portfolio?.returnPct),
+      mode: "Toplam",
+      periodReturn: signedPct(bot?.returnPct),
+      pnl: signedMoney(bot?.pnl),
       alpha: vs?.alphaLabel || "—",
       alphaValue: vs?.alphaPctPoints,
-      positions: String(bot?.openPositions ?? "—"),
-      trades: String(bot?.completedTrades ?? "—")
+      positions: String(bot?.openPositions ?? "—")
     }
   ];
   $("#compare-table-body").innerHTML = rows.map(row => `<tr>
     <td>${escapeHtml(row.name)}</td>
-    <td>${escapeHtml(row.bot)}</td>
-    <td>${escapeHtml(row.portfolio)}</td>
-    <td><span class="${alphaClass(row.alphaValue)} compare-alpha-badge">${escapeHtml(row.alpha)} · ${escapeHtml(comparison.periodLabel || "Maliyet bazlı")}</span></td>
+    <td>${escapeHtml(row.mode)}</td>
+    <td>${escapeHtml(row.periodReturn)}</td>
+    <td>${escapeHtml(row.pnl)}</td>
+    <td><span class="${alphaClass(row.alphaValue)} compare-alpha-badge">${escapeHtml(row.alpha)}</span></td>
     <td>${escapeHtml(row.positions)}</td>
-    <td>${escapeHtml(row.trades)}</td>
   </tr>`).join("");
   setHidden($("#compare-table-wrap"), false);
 
