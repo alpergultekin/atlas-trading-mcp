@@ -512,6 +512,18 @@ function renderStatus() {
   const kill = $("#kill-switch");
   kill.setAttribute("aria-pressed", state.killSwitch ? "true" : "false");
   kill.textContent = state.killSwitch ? "Kill Switch açık" : "Kill Switch";
+  renderLiveBadge();
+}
+
+// The badge must never claim "locked" while a sleeve can send real orders.
+function renderLiveBadge() {
+  const badge = $("#status-live-badge");
+  if (!badge) return;
+  const live = (state.sleeves || []).find(item => item.executionMode === "browser_live");
+  badge.textContent = !live ? "CANLI · kilitli"
+    : state.killSwitch ? "CANLI · Kill Switch ile durduruldu"
+      : `CANLI · AÇIK · ${live.name || live.id}`;
+  badge.className = live && !state.killSwitch ? "badge live-browser" : "badge locked";
 }
 
 function atlasAgeSeconds() {
