@@ -558,21 +558,20 @@ function resolvePeriodReturns({
     };
   }
 
-  const startCandidates = [botStartAt, portfolioReturn.startAt].filter(Boolean).sort();
-  const endCandidates = [botEndAt, portfolioReturn.endAt].filter(Boolean).sort();
   const method = portfolioReturn.method === "snapshots" && botMethod === "snapshots"
     ? "snapshots"
     : portfolioReturn.method;
   const methodLabel = portfolioReturn.method === "snapshots" && botMethod === "ledger_day"
     ? `${botMethodLabel} · ${portfolioReturn.methodLabel}`
     : portfolioReturn.methodLabel || botMethodLabel;
+  const usePortfolioWindow = portfolioReturn.method === "history_prices" || portfolioReturn.method === "weighted_change" || portfolioReturn.method === "daily_pnl";
 
   return {
     available: true,
     method,
     methodLabel,
-    startAt: startCandidates[0] || portfolioReturn.startAt || botStartAt,
-    endAt: endCandidates.at(-1) || portfolioReturn.endAt || botEndAt,
+    startAt: usePortfolioWindow ? (portfolioReturn.startAt || botStartAt) : ([botStartAt, portfolioReturn.startAt].filter(Boolean).sort()[0] || portfolioReturn.startAt || botStartAt),
+    endAt: usePortfolioWindow ? (portfolioReturn.endAt || botEndAt) : ([botEndAt, portfolioReturn.endAt].filter(Boolean).sort().at(-1) || portfolioReturn.endAt || botEndAt),
     botById,
     botTotal,
     portfolio: portfolioReturn

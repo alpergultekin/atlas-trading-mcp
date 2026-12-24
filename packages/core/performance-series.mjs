@@ -390,29 +390,35 @@ function barClose(bar) {
   return null;
 }
 
-export function historyPeriodReturn(bars, historyDays, tradingDays = null) {
+export function historyPeriodReturn(bars, historyDays, tradingDays = null, currentPrice = null, now = Date.now()) {
   const list = (Array.isArray(bars) ? bars : [])
     .map(bar => ({ time: barTimeMs(bar), close: barClose(bar) }))
     .filter(bar => bar.time != null && finitePositive(bar.close))
     .sort((a, b) => a.time - b.time);
-  if (list.length < 2) return null;
+  if (list.length < 2 && !(list.length >= 1 && finitePositive(currentPrice))) return null;
   const latest = list.at(-1);
+  const liveEnd = finitePositive(currentPrice) && Math.abs(currentPrice - latest.close) / latest.close > 0.0005;
+  const endPrice = liveEnd ? currentPrice : latest.close;
+  const endAtMs = liveEnd ? now : latest.time;
   let base = null;
   if (historyDays === 1 || tradingDays === 1) {
-    base = list.at(-2);
-  } else if (Number.isInteger(tradingDays) && tradingDays > 1 && list.length > tradingDays) {
-    base = list.at(-(tradingDays + 1));
-  } else if (historyDays > 1) {
-    base = list.findLast(bar => bar.time <= latest.time - historyDays * DAY_MS);
+    base = liveEnd ? latest : list.at(-2);
+  } else if (Number.isInteger(tradingDays) && tradingDays > 1) {
+    base = liveEnd
+      ? (list.length >= tradingDays ? list.at(-tradingDays) : null)
+      : (list.length > tradingDays ? list.at(-(tradingDays + 1)) : null);
   }
-  if (!base || !finitePositive(base.close)) return null;
-  if (historyDays !== 1 && tradingDays !== 1 && base.time < latest.time - ((historyDays || 0) + 7) * DAY_MS) return null;
+  if (!base && historyDays > 1) {
+    base = list.findLast(bar => bar.time <= endAtMs - historyDays * DAY_MS);
+  }
+  if (!base || !finitePositive(base.close) || !finitePositive(endPrice)) return null;
+  if (historyDays !== 1 && tradingDays !== 1 && base.time < endAtMs - ((historyDays || 0) + 7) * DAY_MS) return null;
   return {
-    returnPct: pctRound((latest.close / base.close - 1) * 100),
+    returnPct: pctRound((endPrice / base.close - 1) * 100),
     startPrice: base.close,
-    endPrice: latest.close,
+    endPrice,
     startAt: new Date(base.time).toISOString(),
-    endAt: new Date(latest.time).toISOString()
+    endAt: new Date(endAtMs).toISOString()
   };
 }
 
@@ -500,7 +506,12 @@ export function weightedUsdHistoryReturn({
   let endAt = null;
   const rows = [];
   for (const position of usd) {
-    const history = historyPeriodReturn(historyBars(dailyHistory, position.symbol), spec.historyDays, spec.tradingDays);
+    const history = historyPeriodReturn(
+      historyBars(dailyHistory, position.symbol),
+      spec.historyDays,
+      spec.tradingDays,
+      Number.isFinite(position.price) ? position.price : null
+    );
     if (!history) return null;
     const quantity = Number(position.quantity);
     const marketValue = positionMarketValue(position);

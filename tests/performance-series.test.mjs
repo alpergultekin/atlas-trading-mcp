@@ -167,6 +167,17 @@ test("computes weighted 1d 1w and 1m returns from daily closes", () => {
   assert.equal(oneDay.positions.find(row => row.symbol === "ANT").periodReturnPct, 0.78);
   assert.equal(oneWeek.positions.find(row => row.symbol === "ANT").startPrice, 124);
   assert.equal(oneMonth.positions.find(row => row.symbol === "ANT").startPrice, 108);
+  const liveDay = weightedUsdHistoryReturn({
+    positions: [{ symbol: "ANT", currency: "USD", quantity: 10, price: 152.91, positionValue: 1529.1 }],
+    dailyHistory: { ANT: [
+      { time: end - 2 * day, close: 148.5, adjusted: 148.5 },
+      { time: end - day, close: 137.85, adjusted: 137.85 }
+    ] },
+    period: "1d"
+  });
+  assert.equal(liveDay.positions[0].startPrice, 137.85);
+  assert.equal(liveDay.positions[0].endPrice, 152.91);
+  assert.equal(liveDay.positions[0].periodReturnPct, 10.92);
   assert.equal(JSON.stringify(oneDay).includes("THYAO"), false);
   assert.match(oneWeek.methodLabel, /Mevcut 2 USD hissenin 1 Hafta ağırlıklı fiyat getirisi/);
   const missing = weightedUsdHistoryReturn({
