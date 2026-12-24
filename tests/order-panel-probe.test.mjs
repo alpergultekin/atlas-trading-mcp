@@ -1546,3 +1546,25 @@ test("without a chart a separate view is used and a live order returns to the us
   assert.equal(bot.clicks, 1);
   assert.equal(mine.clicks, 1);
 });
+
+test("a chart already in another view is used instead of creating one", async () => {
+  const { dom } = liveDom({});
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+    return node;
+  };
+  dom.submit.hidden = true;
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "AAPL" })] });
+  attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-tab-switch", dashboardId: "mine", dashboardActive: "true" }));
+  const chartView = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-tab-switch", dashboardId: "charts", onClick: () => {
+    if (trigger.parentElement) return;
+    attach(trigger);
+    dom.submit.hidden = false;
+  } }));
+  const create = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-create" }));
+  const result = await runLiveOrder(dom);
+  assert.equal(result.status, "submitted");
+  assert.equal(create.clicks, 0);
+  assert.ok(chartView.clicks >= 1);
+});

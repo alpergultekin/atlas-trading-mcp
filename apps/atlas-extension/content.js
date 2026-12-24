@@ -1497,22 +1497,44 @@
     }
   }
 
-  // Keeps the user's layout untouched: the chart goes into a view of its own, created once and reused.
-  // Without such a view the chart is added to the current one.
+  // Switches to a view and says what it holds: a chart, an empty grid, or something else.
+  async function showView(id) {
+    viewTab(id)?.click();
+    await waitMs(400);
+    const content = () => visibleNodes(CHART_TRIGGER)[0] ? "chart"
+      : visibleNodes('[data-gtm-handle="empty-grid-template-select"]')[0] ? "empty" : "";
+    return await waitFor(content, 2000) || "";
+  }
+
+  async function createView() {
+    const create = visibleNodes(VIEW_CREATE)[0];
+    if (!create) return "";
+    const known = new Set(visibleNodes(VIEW_TAB).map(viewId));
+    create.click();
+    return viewId(await waitFor(() => visibleNodes(VIEW_TAB).find(tab => !known.has(viewId(tab)))));
+  }
+
+  // The bot's view is chosen once and then reused: one that already has a chart, else an empty one,
+  // else a new one. With none of these the chart is added to the current view.
   async function openBotView(order, trace) {
     const current = viewId(visibleNodes(VIEW_TAB).find(tab => tab.getAttribute("data-gtm-active") === "true"));
-    let target = viewTab(storedBotView());
+    let target = viewId(viewTab(storedBotView()));
     if (!target) {
-      const create = visibleNodes(VIEW_CREATE)[0];
-      if (!create) return;
-      const known = new Set(visibleNodes(VIEW_TAB).map(viewId));
-      create.click();
-      target = await waitFor(() => visibleNodes(VIEW_TAB).find(tab => !known.has(viewId(tab))));
-      if (!target) return;
-      storedBotView(viewId(target));
+      let empty = "";
+      for (const id of visibleNodes(VIEW_TAB).map(viewId).filter(id => id && id !== current)) {
+        const held = await showView(id);
+        if (held === "chart") { target = id; break; }
+        if (held === "empty" && !empty) empty = id;
+      }
+      target = target || empty || await createView();
+      if (!target) {
+        if (current) await showView(current);
+        return;
+      }
+      storedBotView(target);
     }
-    target.click();
-    if (current && current !== viewId(target)) order.returnViewId = current;
+    await showView(target);
+    if (current && current !== target) order.returnViewId = current;
     trace.push({ step: "view", ok: true, detail: "Bot görünümü açıldı" });
     await waitFor(() => visibleNodes(CHART_TRIGGER)[0] || visibleNodes('[data-gtm-handle="module-add-open"]')[0]);
   }
