@@ -35,7 +35,24 @@ function clip(value, max = MAX_FIELD) {
 
 const CHART_TRIGGER_HANDLES = new Set(["chart-buy", "chart-sell"]);
 const AMOUNT_HINT = /\b(tutar|adet|miktar|lot|usd|amount|quantity|qty)\b/;
-const SUBMIT_HINT = /\b(emri gonder|emir gonder|gonder|submit|alis emri|satis emri|devam)\b/;
+const SUBMIT_HINT = /\b(emri gonder|emir gonder|emir ver|gonder|submit|alis emri|satis emri|devam)\b/;
+const PRICE_FIELD_HINT = /\b(limit|fiyat|price|stop)\b/;
+const GENERIC_SELECTORS = new Set(["button", "input", "span", "div", "a", "form", "label", "textarea", "select"]);
+const REQUIRED_CALIBRATION_KEYS = Object.freeze([
+  "symbolSelector",
+  "buyTabSelector",
+  "sellTabSelector",
+  "amountInputSelector",
+  "priceSelector",
+  "submitButtonSelector"
+]);
+let orderPanelSaveChain = Promise.resolve();
+
+function stableCandidateId(candidate) {
+  const id = String(candidate?.id || "");
+  if (!id || /radix/i.test(id) || /^_r_/i.test(id) || /_r_[a-z0-9]+_/i.test(id)) return "";
+  return id;
+}
 
 function blobOf(candidate) {
   return normalizeAtlasText([
@@ -47,11 +64,13 @@ function blobOf(candidate) {
     candidate?.role,
     candidate?.nearbyText,
     candidate?.name,
-    candidate?.id,
+    stableCandidateId(candidate),
     candidate?.inputMode,
     candidate?.type
   ].filter(Boolean).join(" "));
 }
+
+const SYMBOL_STOPWORDS = new Set(["adet", "tutar", "limit", "piyasa", "al", "sat", "alis", "satis", "buy", "sell", "emir", "ara", "usd", "lot"]);
 
 function isChartTrigger(candidate) {
   return CHART_TRIGGER_HANDLES.has(String(candidate?.dataGtmHandle || ""));
@@ -64,12 +83,58 @@ function isNumericOrderInput(candidate) {
   return ["", "text", "number", "tel"].includes(type) || inputMode === "decimal" || inputMode === "numeric";
 }
 
+function fieldHintText(candidate) {
+  return normalizeAtlasText([
+    candidate?.nearbyText,
+    candidate?.ariaLabel,
+    candidate?.placeholder,
+    candidate?.name,
+    candidate?.text
+  ].filter(Boolean).join(" "));
+}
+
+export function isPriceLikeOrderInput(candidate = {}) {
+  if (!isNumericOrderInput(candidate) && candidate?.tag !== "input") return false;
+  return PRICE_FIELD_HINT.test(fieldHintText(candidate));
+}
+
+export function isSpecificSelector(selector) {
+  const value = String(selector || "").trim();
+  if (!value) return false;
+  if (GENERIC_SELECTORS.has(value.toLowerCase())) return false;
+  if (/#radix-/i.test(value) || /#_r_/i.test(value) || /\[id=['"]?radix-/i.test(value)) return false;
+  if (value.includes("global-search-open")) return false;
+  if (value === `[data-gtm-handle="order-side-switch"]` || value === "[data-gtm-handle='order-side-switch']") return false;
+  return true;
+}
+
+function isReservedSideOrActionText(text) {
+  const value = normalizeAtlasText(text);
+  return value === "al" || value === "sat" || value === "alis" || value === "satis" || value === "buy" || value === "sell";
+}
+
 export function classifyOrderPanelCandidate(candidate = {}) {
   const blob = blobOf(candidate);
   const text = String(candidate.text || "").trim();
   const kinds = [];
   const chartTrigger = isChartTrigger(candidate);
-  if (SYMBOL_PATTERN.test(text.toUpperCase()) && text.length <= 12) kinds.push("symbol");
+  const priceLikeInput = isPriceLikeOrderInput(candidate);
+  if (
+    candidate.dataGtmHandle !== "global-search-open"
+    && !isReservedSideOrActionText(text)
+    && !SYMBOL_STOPWORDS.has(normalizeAtlasText(text))
+    && SYMBOL_PATTERN.test(text.toUpperCase())
+    && text.length <= 12
+  ) {
+    kinds.push("symbol");
+  }
+  const sideId = String(candidate.id || "");
+  if (candidate.dataGtmHandle === "order-side-switch" && (sideId.endsWith("-trigger-buy") || normalizeAtlasText(text) === "al")) {
+    kinds.push("buy");
+  }
+  if (candidate.dataGtmHandle === "order-side-switch" && (sideId.endsWith("-trigger-sell") || normalizeAtlasText(text) === "sat")) {
+    kinds.push("sell");
+  }
   if (blob === "al" || blob === "alis" || blob === "buy" || blob.startsWith("al ") || /\bal\b/.test(blob) && !/\bsat\b/.test(blob) && blob.length <= 24) {
     kinds.push("buy");
   }
@@ -78,22 +143,22 @@ export function classifyOrderPanelCandidate(candidate = {}) {
   }
   if (/\bpiyasa\b/.test(blob) || blob === "market") kinds.push("marketType");
   if (blob === "limit" || /\blimit\b/.test(blob) && blob.length <= 24) kinds.push("limitType");
-  const amountHint = AMOUNT_HINT.test(blob) || blob === "$" || candidate.placeholder === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || "");
-  const priceHint = /\b(fiyat|price|son fiyat)\b/.test(blob);
+  const amountHint = !priceLikeInput && (AMOUNT_HINT.test(blob) || blob === "$" || candidate.placeholder === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || ""));
+  const priceHint = priceLikeInput || /\b(fiyat|price|son fiyat)\b/.test(blob) || /data-chart-instrument-price/.test(String(candidate.selector || ""));
   if (amountHint) kinds.push("amount");
-  if (isNumericOrderInput(candidate) && (amountHint || candidate.inOrderPanel === true || ["decimal", "numeric"].includes(String(candidate.inputMode || "").toLowerCase()))) {
+  if (!priceLikeInput && isNumericOrderInput(candidate) && (amountHint || candidate.inOrderPanel === true || ["decimal", "numeric"].includes(String(candidate.inputMode || "").toLowerCase()))) {
     if (priceHint && !amountHint && candidate.inOrderPanel !== true) kinds.push("price");
     else if (!kinds.includes("amount")) kinds.push("amount");
   }
-  if (candidate.tag === "input" && (amountHint || priceHint || /\$/.test(candidate.placeholder || candidate.ariaLabel || ""))) {
+  if (!priceLikeInput && candidate.tag === "input" && (amountHint || priceHint || /\$/.test(candidate.placeholder || candidate.ariaLabel || ""))) {
     if (priceHint && !amountHint) {
       if (!kinds.includes("price")) kinds.push("price");
     } else if (!kinds.includes("amount")) {
       kinds.push("amount");
     }
   }
-  if (/\$\s*\d/.test(text) || priceHint) kinds.push("price");
-  if (SUBMIT_HINT.test(blob)) kinds.push("submit");
+  if (priceLikeInput || /\$\s*\d/.test(text) || priceHint) kinds.push("price");
+  if (candidate.dataGtmHandle === "order-submit" || SUBMIT_HINT.test(blob)) kinds.push("submit");
   if (/\b(onayla|onay|confirm)\b/.test(blob)) kinds.push("confirm");
   if (/\b(toast|durum|status|basarili|gerceklesti|reddedildi)\b/.test(blob) || candidate.role === "status" || candidate.role === "alert") {
     kinds.push("status");
@@ -129,7 +194,7 @@ export function sanitizeProbeCandidate(candidate = {}) {
 }
 
 function firstSelector(candidates, kind, predicate) {
-  return candidates.find(item => (item.kinds || []).includes(kind) && (!predicate || predicate(item)))?.selector || "";
+  return candidates.find(item => (item.kinds || []).includes(kind) && isSpecificSelector(item.selector) && (!predicate || predicate(item)))?.selector || "";
 }
 
 function isFormControl(item) {
@@ -141,37 +206,62 @@ function isChartTriggerCandidate(item) {
 }
 
 function submitScore(item) {
-  if (isChartTriggerCandidate(item)) return -1;
+  if (isChartTriggerCandidate(item) || !isSpecificSelector(item.selector)) return -1;
   const blob = blobOf(item);
   let score = 0;
+  if (item.dataGtmHandle === "order-submit") score += 12;
   if ((item.kinds || []).includes("submit")) score += 4;
   if (SUBMIT_HINT.test(blob) || /\b(onayla|confirm)\b/.test(blob)) score += 6;
   if (item.inOrderPanel) score += 5;
   if (item.tag === "button" || item.role === "button") score += 1;
   if ((item.kinds || []).includes("buy") || (item.kinds || []).includes("sell")) score += 1;
   if (item.role === "tab") score -= 4;
-  if (item.role !== "tab" && (blob === "al" || blob === "sat" || blob === "alis emri" || blob === "satis emri" || blob === "devam")) score += 3;
+  if (item.role !== "tab" && (blob === "al" || blob === "sat" || blob === "alis emri" || blob === "satis emri" || blob === "devam" || blob === "emir ver")) score += 3;
   return score;
+}
+
+function isBuyTabCandidate(item) {
+  return /trigger-buy/.test(item.selector || "")
+    || (item.dataGtmHandle === "order-side-switch" && ((item.kinds || []).includes("buy") || /\bal\b/.test(blobOf(item))));
+}
+
+function isSellTabCandidate(item) {
+  return /trigger-sell/.test(item.selector || "")
+    || (item.dataGtmHandle === "order-side-switch" && ((item.kinds || []).includes("sell") || /\bsat\b/.test(blobOf(item))));
+}
+
+function isAmountCandidate(item) {
+  return isFormControl(item) && !isPriceLikeOrderInput(item);
 }
 
 export function mapProbeToSelectors(candidates = []) {
   const list = (Array.isArray(candidates) ? candidates : []).map(sanitizeProbeCandidate).filter(Boolean);
-  const amountSelector = firstSelector(list, "amount", isFormControl) || firstSelector(list, "amount");
+  const amountSelector = firstSelector(list, "amount", isAmountCandidate) || firstSelector(list, "amount", item => !isPriceLikeOrderInput(item));
   const rankedSubmit = [...list]
     .map(item => ({ item, score: submitScore(item) }))
     .filter(entry => entry.score > 0)
     .sort((a, b) => b.score - a.score);
   const submitButtonSelector = rankedSubmit[0]?.item.selector
     || firstSelector(list, "submit", item => !isChartTriggerCandidate(item))
-    || firstSelector(list, "buy", item => !isChartTriggerCandidate(item))
-    || firstSelector(list, "sell", item => !isChartTriggerCandidate(item))
+    || firstSelector(list, "buy", item => !isChartTriggerCandidate(item) && item.role !== "tab")
+    || firstSelector(list, "sell", item => !isChartTriggerCandidate(item) && item.role !== "tab")
     || "";
   return {
-    symbolSelector: firstSelector(list, "symbol"),
-    buyTabSelector: firstSelector(list, "buy", item => item.inOrderPanel) || firstSelector(list, "buy"),
-    sellTabSelector: firstSelector(list, "sell", item => item.inOrderPanel) || firstSelector(list, "sell"),
+    symbolSelector: firstSelector(list, "symbol", item => /data-chart-instrument-price/.test(item.selector || ""))
+      || firstSelector(list, "symbol", item => item.dataGtmHandle !== "global-search-open" && !SYMBOL_STOPWORDS.has(normalizeAtlasText(item.text)) && !isReservedSideOrActionText(item.text))
+      || firstSelector(list, "symbol", item => item.dataGtmHandle !== "global-search-open"),
+    buyTabSelector: firstSelector(list, "buy", isBuyTabCandidate)
+      || firstSelector(list, "buy", item => item.inOrderPanel && item.role === "tab")
+      || firstSelector(list, "buy", item => item.inOrderPanel)
+      || firstSelector(list, "buy"),
+    sellTabSelector: firstSelector(list, "sell", isSellTabCandidate)
+      || firstSelector(list, "sell", item => item.inOrderPanel && item.role === "tab")
+      || firstSelector(list, "sell", item => item.inOrderPanel)
+      || firstSelector(list, "sell"),
     amountInputSelector: amountSelector,
-    priceSelector: firstSelector(list, "price"),
+    priceSelector: firstSelector(list, "price", item => /data-chart-instrument-price/.test(item.selector || ""))
+      || firstSelector(list, "price", item => !isFormControl(item) && item.selector !== "button")
+      || firstSelector(list, "price", item => item.selector !== "button"),
     submitButtonSelector,
     confirmButtonSelector: firstSelector(list, "confirm")
   };
@@ -197,8 +287,7 @@ export function detectedSelectorCount(selectors = {}) {
 
 export function isDomCalibrationValid(schema) {
   const selectors = schema?.selectors || {};
-  const hasSide = Boolean(selectors.buyTabSelector || selectors.sellTabSelector);
-  return Boolean(selectors.amountInputSelector && selectors.submitButtonSelector && hasSide);
+  return REQUIRED_CALIBRATION_KEYS.every(key => isSpecificSelector(selectors[key]));
 }
 
 export function emptyOrderPanelSchema() {
@@ -258,10 +347,14 @@ export async function loadOrderPanelSchema(reader = readResearchFile) {
 }
 
 export async function saveOrderPanelSchema(value, writer = writeResearchFile, reader = readResearchFile) {
-  const current = await loadOrderPanelSchema(reader);
-  const next = normalizeOrderPanelSchema(value, { current });
-  await writer(ORDER_PANEL_SCHEMA_FILE, next);
-  return next;
+  const run = orderPanelSaveChain.catch(() => {}).then(async () => {
+    const current = await loadOrderPanelSchema(reader);
+    const next = normalizeOrderPanelSchema(value, { current });
+    await writer(ORDER_PANEL_SCHEMA_FILE, next);
+    return next;
+  });
+  orderPanelSaveChain = run.catch(() => {});
+  return run;
 }
 
 export function publicOrderPanelSchema(schema) {
