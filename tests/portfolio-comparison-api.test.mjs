@@ -116,8 +116,82 @@ test("performance API compares USD positions and keeps TRY separate", async () =
       assert.equal(typeof comparison.stale, "boolean");
       assert.equal(comparison.sleeve.scope, "sleeve");
       assert.equal(comparison.total.scope, "total");
+      assert.equal(comparison.period, "since_cost");
+      assert.equal(comparison.periodLabel, "Maliyet bazlı");
+      assert.equal(Array.isArray(comparison.sleeves), true);
+      assert.equal(comparison.sleeves.length >= 1, true);
       assert.equal(Number.isFinite(comparison.vsSleeve.alphaPctPoints), true);
       assert.equal(JSON.stringify(comparison.portfolio).includes("THYAO"), false);
+      const status = await (await fetch(`${url}/api/bot/status`)).json();
+      assert.equal(status.performancePeriod.default, "since_cost");
+      assert.equal(status.portfolioComparison.periodLabel, "Maliyet bazlı");
+    });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("performance API fails closed for 24h until snapshot history covers the window", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-compare-24h-"));
+  const capturedAt = new Date().toISOString();
+  await fs.writeFile(path.join(directory, "latest-atlas-snapshot.json"), JSON.stringify(snapshotPayload({
+    capturedAt,
+    positions: [
+      { symbol: "AAPL", quantity: 2, price: 120, currency: "USD", averageCost: 100, positionValue: 240 }
+    ]
+  })));
+  try {
+    await withServer(directory, async ({ url }) => {
+      const comparison = (await (await fetch(`${url}/api/bot/performance?period=24h`)).json()).portfolioComparison;
+      assert.equal(comparison.available, false);
+      assert.equal(comparison.period, "24h");
+      assert.equal(comparison.periodLabel, "Son 24 saat");
+      assert.match(comparison.reason, /Son 24 saat karşılaştırması için henüz yeterli geçmiş birikmedi/);
+      assert.equal(comparison.vsTotal, null);
+    });
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("performance API uses recorded 1d history and keeps TRY out of USD totals", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-compare-1d-"));
+  const now = Date.now();
+  const startAt = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+  const capturedAt = new Date(now).toISOString();
+  await fs.writeFile(path.join(directory, "latest-atlas-snapshot.json"), JSON.stringify(snapshotPayload({
+    capturedAt,
+    positions: [
+      { symbol: "AAPL", quantity: 2, price: 120, currency: "USD", averageCost: 100, positionValue: 240 },
+      { symbol: "THYAO", quantity: 10, price: 300, currency: "TRY", averageCost: 250, positionValue: 3000 }
+    ]
+  })));
+  await fs.writeFile(path.join(directory, "performance-series.json"), JSON.stringify({
+    schema: "atlas.performance-series.v1",
+    bot: [
+      { at: startAt, sleeves: { "sleeve-1": { equity: 100, capital: 100 } }, totalEquity: 100, totalCapital: 100 },
+      { at: capturedAt, sleeves: { "sleeve-1": { equity: 100, capital: 100 } }, totalEquity: 100, totalCapital: 100 }
+    ],
+    portfolio: [
+      { at: startAt, capturedAt: startAt, marketValue: 200, costBasis: 200, currency: "USD", positionCount: 1 },
+      { at: capturedAt, capturedAt, marketValue: 240, costBasis: 200, currency: "USD", positionCount: 1 }
+    ]
+  }));
+  try {
+    await withServer(directory, async ({ url }) => {
+      const payload = await (await fetch(`${url}/api/bot/performance?period=1d`)).json();
+      const comparison = payload.portfolioComparison;
+      assert.equal(payload.period, "1d");
+      assert.equal(comparison.available, true);
+      assert.equal(comparison.periodLabel, "1 Gün");
+      assert.equal(comparison.method, "snapshots");
+      assert.equal(comparison.portfolio.returnPct, 20);
+      assert.equal(comparison.portfolio.marketValue, 240);
+      assert.equal(comparison.tryPositionCount, 1);
+      assert.equal(JSON.stringify(comparison.portfolio).includes("THYAO"), false);
+      assert.equal(Array.isArray(comparison.sleeves), true);
+      assert.equal(comparison.sleeves[0].sleeveId, "sleeve-1");
+      assert.equal(typeof comparison.windowLabel, "string");
     });
   } finally {
     await fs.rm(directory, { recursive: true, force: true });

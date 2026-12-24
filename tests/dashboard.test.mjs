@@ -130,8 +130,17 @@ test("dashboard removes dead controls and keeps readable empty states", async ()
   const html = await readDashboard("index.html");
   const app = await readDashboard("app.js");
   assert.equal(html.includes("disabled>1H"), false);
-  assert.equal(html.includes("1A"), false);
   assert.equal(html.includes("1Y"), false);
+  assert.match(html, /id="compare-period-24h"/);
+  assert.match(html, /id="compare-period-1d"/);
+  assert.match(html, /id="compare-period-1w"/);
+  assert.match(html, /id="compare-period-1m"/);
+  assert.match(html, /id="compare-period-since-cost"/);
+  assert.match(html, />24s</);
+  assert.match(html, />1G</);
+  assert.match(html, />1H</);
+  assert.match(html, />1A</);
+  assert.match(html, />Maliyet</);
   assert.equal(app.includes("···"), false);
   assert.match(html, /Açık paper pozisyon yok/);
   assert.match(html, /Henüz karar yok/);
@@ -150,10 +159,10 @@ test("dashboard removes dead controls and keeps readable empty states", async ()
   assert.match(html, /Kova karşılaştırması/);
   assert.match(html, /id="portfolio-comparison-card"/);
   assert.match(html, /Bot vs Mevcut Portföy/);
-  assert.match(html, /id="compare-scope-sleeve"/);
-  assert.match(html, /id="compare-scope-total"/);
-  assert.match(html, /Seçili kova/);
+  assert.match(html, /id="compare-period-label"/);
+  assert.match(html, /Maliyet bazlı/);
   assert.match(html, /Tüm kovalar/);
+  assert.match(html, /Fark \/ Alfa/);
   assert.match(html, /Mevcut portföy verisi bekleniyor/);
   assert.match(html, /Midas Atlas portföy tablosunu Atlas Connect ile bağla/);
 });
@@ -237,8 +246,13 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.equal(performance.includes("/api/research/morning-brief"), true);
   assert.equal(performance.includes("/api/bot/backtest"), true);
   assert.equal(performance.includes("portfolioComparison"), true);
-  assert.equal(performance.includes("compare-scope-total"), true);
+  assert.equal(performance.includes("compare-period-24h"), true);
+  assert.equal(performance.includes("compare-scope-total"), false);
   assert.match(performance, /Ortak semboller/);
+  assert.match(performance, /Tüm kovalar/);
+  assert.match(performance, /periodLabel/);
+  assert.match(app, /\/api\/bot\/performance\?period=/);
+  assert.match(app, /setComparePeriod/);
 });
 
 test("local server serves the minimal dashboard shell", async () => {

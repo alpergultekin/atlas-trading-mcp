@@ -93,6 +93,7 @@ const state = {
   activeSleeveId: "sleeve-1",
   combined: null,
   portfolioComparison: null,
+  comparePeriod: "since_cost",
   orderPanel: null,
   browserOrders: []
 };
@@ -692,7 +693,8 @@ function getPublicState() {
     sleeves: state.sleeves,
     activeSleeveId: state.activeSleeveId,
     combined: state.combined,
-    portfolioComparison: state.portfolioComparison
+    portfolioComparison: state.portfolioComparison,
+    comparePeriod: state.comparePeriod
   };
 }
 
@@ -739,7 +741,7 @@ async function refresh() {
     request("/api/atlas/snapshot"),
     request("/api/atlas/quotes"),
     firstAvailable(["/api/bot/status"]),
-    firstAvailable(["/api/bot/performance"]),
+    firstAvailable([`/api/bot/performance?period=${encodeURIComponent(state.comparePeriod || "since_cost")}`]),
     firstAvailable(["/api/paper/ledger", "/api/bot/ledger"]),
     firstAvailable(["/api/bot/decisions"]),
     request("/api/multi-asset-paper/status"),
@@ -1206,7 +1208,15 @@ $("#dry-run-test-order")?.addEventListener("click", async () => {
   }
 });
 
-window.AtlasApp = { getState: getPublicState, refresh, money, escapeHtml };
+window.AtlasApp = {
+  getState: getPublicState,
+  refresh,
+  money,
+  escapeHtml,
+  setComparePeriod(period) {
+    state.comparePeriod = period || "since_cost";
+  }
+};
 
 initTradeAlerts();
 fillPolicyForm(state.policy);

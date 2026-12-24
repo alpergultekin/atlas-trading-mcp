@@ -642,11 +642,23 @@ td { font-size: 15px; }
   margin-bottom: 12px;
 }
 
-.compare-scope { display: flex; flex-wrap: wrap; gap: 8px; }
+.compare-period { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.compare-scope .button[aria-pressed="true"] {
+.compare-period .button {
+  min-width: 52px;
+  font-size: 14px;
+}
+
+.compare-period .button[aria-pressed="true"] {
   border-color: var(--blue);
   background: #1b2b40;
+}
+
+.compare-side .hint { margin: 6px 0 0; }
+
+.compare-alpha-badge {
+  display: inline-block;
+  font-size: 13px;
 }
 
 .compare-alpha {
