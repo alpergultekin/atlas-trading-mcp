@@ -33,6 +33,10 @@ function clip(value, max = MAX_FIELD) {
   return text ? text.slice(0, max) : null;
 }
 
+const CHART_TRIGGER_HANDLES = new Set(["chart-buy", "chart-sell"]);
+const AMOUNT_HINT = /\b(tutar|adet|miktar|lot|usd|amount|quantity|qty)\b/;
+const SUBMIT_HINT = /\b(emri gonder|emir gonder|gonder|submit|alis emri|satis emri|devam)\b/;
+
 function blobOf(candidate) {
   return normalizeAtlasText([
     candidate?.text,
@@ -40,14 +44,31 @@ function blobOf(candidate) {
     candidate?.placeholder,
     candidate?.dataTestId,
     candidate?.dataGtmHandle,
-    candidate?.role
+    candidate?.role,
+    candidate?.nearbyText,
+    candidate?.name,
+    candidate?.id,
+    candidate?.inputMode,
+    candidate?.type
   ].filter(Boolean).join(" "));
+}
+
+function isChartTrigger(candidate) {
+  return CHART_TRIGGER_HANDLES.has(String(candidate?.dataGtmHandle || ""));
+}
+
+function isNumericOrderInput(candidate) {
+  if (candidate?.tag !== "input" && candidate?.role !== "textbox" && candidate?.role !== "spinbutton") return false;
+  const type = String(candidate?.type || "text").toLowerCase();
+  const inputMode = String(candidate?.inputMode || "").toLowerCase();
+  return ["", "text", "number", "tel"].includes(type) || inputMode === "decimal" || inputMode === "numeric";
 }
 
 export function classifyOrderPanelCandidate(candidate = {}) {
   const blob = blobOf(candidate);
   const text = String(candidate.text || "").trim();
   const kinds = [];
+  const chartTrigger = isChartTrigger(candidate);
   if (SYMBOL_PATTERN.test(text.toUpperCase()) && text.length <= 12) kinds.push("symbol");
   if (blob === "al" || blob === "alis" || blob === "buy" || blob.startsWith("al ") || /\bal\b/.test(blob) && !/\bsat\b/.test(blob) && blob.length <= 24) {
     kinds.push("buy");
@@ -57,18 +78,30 @@ export function classifyOrderPanelCandidate(candidate = {}) {
   }
   if (/\bpiyasa\b/.test(blob) || blob === "market") kinds.push("marketType");
   if (blob === "limit" || /\blimit\b/.test(blob) && blob.length <= 24) kinds.push("limitType");
-  if (/\b(tutar|adet|miktar|quantity|amount)\b/.test(blob) || blob === "$" || candidate.placeholder === "$") kinds.push("amount");
-  if (candidate.tag === "input" && (/\b(tutar|adet|miktar|quantity|amount|fiyat|price)\b/.test(blob) || /\$/.test(candidate.placeholder || candidate.ariaLabel || ""))) {
-    if (!kinds.includes("amount")) kinds.push("amount");
+  const amountHint = AMOUNT_HINT.test(blob) || blob === "$" || candidate.placeholder === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || "");
+  const priceHint = /\b(fiyat|price|son fiyat)\b/.test(blob);
+  if (amountHint) kinds.push("amount");
+  if (isNumericOrderInput(candidate) && (amountHint || candidate.inOrderPanel === true || ["decimal", "numeric"].includes(String(candidate.inputMode || "").toLowerCase()))) {
+    if (priceHint && !amountHint && candidate.inOrderPanel !== true) kinds.push("price");
+    else if (!kinds.includes("amount")) kinds.push("amount");
   }
-  if (/\$\s*\d/.test(text) || /\b(fiyat|price|son fiyat)\b/.test(blob)) kinds.push("price");
-  if (/\b(emri gonder|emir gonder|gonder|submit)\b/.test(blob)) kinds.push("submit");
+  if (candidate.tag === "input" && (amountHint || priceHint || /\$/.test(candidate.placeholder || candidate.ariaLabel || ""))) {
+    if (priceHint && !amountHint) {
+      if (!kinds.includes("price")) kinds.push("price");
+    } else if (!kinds.includes("amount")) {
+      kinds.push("amount");
+    }
+  }
+  if (/\$\s*\d/.test(text) || priceHint) kinds.push("price");
+  if (SUBMIT_HINT.test(blob)) kinds.push("submit");
   if (/\b(onayla|onay|confirm)\b/.test(blob)) kinds.push("confirm");
   if (/\b(toast|durum|status|basarili|gerceklesti|reddedildi)\b/.test(blob) || candidate.role === "status" || candidate.role === "alert") {
     kinds.push("status");
   }
-  if ((blob === "al" || blob === "sat") && (candidate.tag === "button" || candidate.role === "button")) {
-    if (!kinds.includes("submit")) kinds.push("submit");
+  if (!chartTrigger && (candidate.inOrderPanel === true || candidate.tag === "button" || candidate.role === "button")) {
+    if ((blob === "al" || blob === "sat" || blob === "alis emri" || blob === "satis emri" || blob === "devam") && (candidate.tag === "button" || candidate.role === "button")) {
+      if (!kinds.includes("submit")) kinds.push("submit");
+    }
   }
   return [...new Set(kinds)];
 }
@@ -84,24 +117,62 @@ export function sanitizeProbeCandidate(candidate = {}) {
     dataTestId: clip(candidate.dataTestId, 80),
     dataGtmHandle: clip(candidate.dataGtmHandle, 80),
     role: clip(candidate.role, 40),
+    type: clip(candidate.type, 24),
+    inputMode: clip(candidate.inputMode, 24),
+    name: clip(candidate.name, 80),
+    id: clip(candidate.id, 80),
+    nearbyText: clip(candidate.nearbyText, 128),
+    inOrderPanel: candidate.inOrderPanel === true,
     selector,
     kinds: Array.isArray(candidate.kinds) ? candidate.kinds.map(item => String(item).slice(0, 24)).slice(0, 8) : classifyOrderPanelCandidate(candidate)
   };
 }
 
-function firstSelector(candidates, kind) {
-  return candidates.find(item => (item.kinds || []).includes(kind))?.selector || "";
+function firstSelector(candidates, kind, predicate) {
+  return candidates.find(item => (item.kinds || []).includes(kind) && (!predicate || predicate(item)))?.selector || "";
+}
+
+function isFormControl(item) {
+  return item.tag === "input" || item.tag === "textarea" || item.role === "textbox" || item.role === "spinbutton";
+}
+
+function isChartTriggerCandidate(item) {
+  return item.dataGtmHandle === "chart-buy" || item.dataGtmHandle === "chart-sell";
+}
+
+function submitScore(item) {
+  if (isChartTriggerCandidate(item)) return -1;
+  const blob = blobOf(item);
+  let score = 0;
+  if ((item.kinds || []).includes("submit")) score += 4;
+  if (SUBMIT_HINT.test(blob) || /\b(onayla|confirm)\b/.test(blob)) score += 6;
+  if (item.inOrderPanel) score += 5;
+  if (item.tag === "button" || item.role === "button") score += 1;
+  if ((item.kinds || []).includes("buy") || (item.kinds || []).includes("sell")) score += 1;
+  if (item.role === "tab") score -= 4;
+  if (item.role !== "tab" && (blob === "al" || blob === "sat" || blob === "alis emri" || blob === "satis emri" || blob === "devam")) score += 3;
+  return score;
 }
 
 export function mapProbeToSelectors(candidates = []) {
   const list = (Array.isArray(candidates) ? candidates : []).map(sanitizeProbeCandidate).filter(Boolean);
+  const amountSelector = firstSelector(list, "amount", isFormControl) || firstSelector(list, "amount");
+  const rankedSubmit = [...list]
+    .map(item => ({ item, score: submitScore(item) }))
+    .filter(entry => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const submitButtonSelector = rankedSubmit[0]?.item.selector
+    || firstSelector(list, "submit", item => !isChartTriggerCandidate(item))
+    || firstSelector(list, "buy", item => !isChartTriggerCandidate(item))
+    || firstSelector(list, "sell", item => !isChartTriggerCandidate(item))
+    || "";
   return {
     symbolSelector: firstSelector(list, "symbol"),
-    buyTabSelector: firstSelector(list, "buy"),
-    sellTabSelector: firstSelector(list, "sell"),
-    amountInputSelector: firstSelector(list, "amount"),
+    buyTabSelector: firstSelector(list, "buy", item => item.inOrderPanel) || firstSelector(list, "buy"),
+    sellTabSelector: firstSelector(list, "sell", item => item.inOrderPanel) || firstSelector(list, "sell"),
+    amountInputSelector: amountSelector,
     priceSelector: firstSelector(list, "price"),
-    submitButtonSelector: firstSelector(list, "submit") || firstSelector(list, "buy") || firstSelector(list, "sell"),
+    submitButtonSelector,
     confirmButtonSelector: firstSelector(list, "confirm")
   };
 }

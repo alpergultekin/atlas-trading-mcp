@@ -46,14 +46,25 @@
 
   const normalize = text => (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
   const cellText = cell => (cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim().slice(0, 128);
+  const CAPTURE_DEBOUNCE_MS = 3000;
+  const CAPTURE_MIN_GAP_MS = 2500;
+  let lastSnapshotAt = 0;
   const isVisible = element => {
+    if (!element || element.hidden) return false;
+    if (element.getAttribute?.("aria-hidden") === "true") return false;
+    // Cheap layout checks first so price-tick snapshots do not force a full-page reflow.
+    if (!document.hidden && element.offsetParent === null && element !== document.body && element !== document.documentElement) {
+      const position = getComputedStyle(element).position;
+      if (position !== "fixed" && position !== "sticky") return false;
+    }
     const style = getComputedStyle(element);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
     const rect = element.getBoundingClientRect();
     const laidOut = rect.width > 0 && rect.height > 0;
     // Background Atlas tabs can report empty layout boxes while the DOM is still
     // populated. Keep reading the last rendered visible nodes instead of dropping capture.
     const backgroundLaidOut = document.hidden && (element.offsetWidth > 0 || element.offsetHeight > 0 || Boolean(cellText(element)));
-    return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0 && (laidOut || backgroundLaidOut);
+    return laidOut || backgroundLaidOut;
   };
 
   function extractSemanticTable() {
@@ -454,38 +465,160 @@
     return `${stableSelector(parent)} > ${tag}:nth-of-type(${Math.max(1, index)})`;
   }
 
+  const PROBE_INTERACTIVE_SELECTOR = "button, input, textarea, select, [role='tab'], [role='button'], [role='textbox'], [role='spinbutton'], [data-testid], [data-gtm-handle], [role='status'], [role='alert']";
+  const PROBE_PANEL_SELECTOR = "form, [role='dialog'], [aria-modal='true']";
+  const PROBE_PANEL_HEADER_SELECTOR = "label, h1, h2, h3, [role='heading'], [data-testid], [data-gtm-handle], [data-chart-instrument-price], [aria-label]";
+  const ORDER_SIDE_LABEL = /^(al|sat|alis|satis|piyasa|limit|buy|sell|market)$/;
+
+  function queryAll(selector, root = document) {
+    try { return [...(root.querySelectorAll?.(selector) || [])]; } catch { return []; }
+  }
+
+  function collectOpenShadowRoots(scope) {
+    const roots = [];
+    const hosts = queryAll("button, input, textarea, select, form, [role='dialog'], [aria-modal='true'], [data-testid], [data-gtm-handle]", scope);
+    for (const host of hosts) {
+      if (host.shadowRoot) roots.push(host.shadowRoot);
+      for (const child of queryAll("*", host)) {
+        if (child.shadowRoot) roots.push(child.shadowRoot);
+      }
+    }
+    return roots;
+  }
+
+  function collectProbeScopes() {
+    const scopes = [document];
+    const seen = new Set();
+    const visit = scope => {
+      for (const shadow of collectOpenShadowRoots(scope)) {
+        if (seen.has(shadow)) continue;
+        seen.add(shadow);
+        scopes.push(shadow);
+        visit(shadow);
+      }
+    };
+    visit(document);
+    return scopes;
+  }
+
+  function queryAllScopes(selector, scopes) {
+    const nodes = [];
+    const seen = new Set();
+    for (const scope of scopes) {
+      for (const node of queryAll(selector, scope)) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        nodes.push(node);
+      }
+    }
+    return nodes;
+  }
+
+  function isOrderSideControl(element) {
+    const label = normalize(element.getAttribute?.("aria-label") || cellText(element));
+    return ORDER_SIDE_LABEL.test(label);
+  }
+
+  function findOrderPanelRoots(scopes) {
+    const panels = queryAllScopes(PROBE_PANEL_SELECTOR, scopes).filter(isVisible);
+    if (panels.length) return panels;
+    const markers = queryAllScopes("button, [role='tab'], [role='button']", scopes).filter(element => isVisible(element) && isOrderSideControl(element));
+    const roots = [];
+    for (const marker of markers) {
+      let current = marker.parentElement;
+      for (let depth = 0; current && current !== document.body && depth < 10; depth += 1, current = current.parentElement) {
+        if (queryAll("input, textarea, [role='textbox'], [role='spinbutton']", current).length) {
+          roots.push(current);
+          break;
+        }
+      }
+    }
+    return [...new Set(roots)];
+  }
+
+  function nearbyInputText(element) {
+    const bits = [];
+    const id = element.id;
+    if (id) {
+      const escaped = cssEscape(id);
+      const label = document.querySelector?.(`label[for="${escaped}"]`);
+      if (label) bits.push(cellText(label));
+    }
+    const wrapped = element.closest?.("label");
+    if (wrapped) bits.push(cellText(wrapped));
+    const labelledBy = element.getAttribute?.("aria-labelledby");
+    if (labelledBy) {
+      for (const labelId of labelledBy.split(/\s+/)) {
+        const node = document.getElementById?.(labelId);
+        if (node) bits.push(cellText(node));
+      }
+    }
+    if (element.parentElement) bits.push(cellText(element.parentElement).slice(0, 80));
+    return bits.filter(Boolean).join(" ").slice(0, 128);
+  }
+
+  function elementInOrderPanel(element, panels) {
+    return panels.some(panel => panel === element || panel.contains?.(element));
+  }
+
   function classifyProbeCandidate(candidate) {
-    const blob = normalize([candidate.text, candidate.ariaLabel, candidate.placeholder, candidate.dataTestId, candidate.dataGtmHandle].filter(Boolean).join(" "));
+    const blob = normalize([candidate.text, candidate.ariaLabel, candidate.placeholder, candidate.dataTestId, candidate.dataGtmHandle, candidate.nearbyText, candidate.name, candidate.id, candidate.inputMode, candidate.type].filter(Boolean).join(" "));
     const kinds = [];
+    const chartTrigger = candidate.dataGtmHandle === "chart-buy" || candidate.dataGtmHandle === "chart-sell";
     if (/^[A-Z][A-Z0-9.-]{0,11}$/.test(String(candidate.text || "").trim().toUpperCase())) kinds.push("symbol");
     if (blob === "al" || blob === "alis" || blob === "buy" || (/\bal\b/.test(blob) && blob.length <= 24 && !/\bsat\b/.test(blob))) kinds.push("buy");
     if (blob === "sat" || blob === "satis" || blob === "sell" || (/\bsat\b/.test(blob) && blob.length <= 24)) kinds.push("sell");
     if (/\bpiyasa\b/.test(blob) || blob === "market") kinds.push("marketType");
     if (blob === "limit" || (/\blimit\b/.test(blob) && blob.length <= 24)) kinds.push("limitType");
-    if (/\b(tutar|adet|miktar|quantity|amount)\b/.test(blob) || blob === "$" || candidate.tag === "input") kinds.push("amount");
-    if (/\$\s*\d/.test(candidate.text || "") || /\b(fiyat|price)\b/.test(blob)) kinds.push("price");
-    if (/\b(emri gonder|emir gonder|gonder|submit)\b/.test(blob)) kinds.push("submit");
+    const amountHint = /\b(tutar|adet|miktar|lot|usd|amount|quantity|qty)\b/.test(blob) || blob === "$" || /\$/.test(candidate.placeholder || candidate.ariaLabel || candidate.nearbyText || "");
+    const priceHint = /\b(fiyat|price)\b/.test(blob);
+    const numericInput = (candidate.tag === "input" || candidate.role === "textbox" || candidate.role === "spinbutton")
+      && (["", "text", "number", "tel"].includes(String(candidate.type || "text").toLowerCase()) || candidate.inputMode === "decimal" || candidate.inputMode === "numeric");
+    if (amountHint) kinds.push("amount");
+    if (numericInput && (amountHint || candidate.inOrderPanel || candidate.inputMode === "decimal" || candidate.inputMode === "numeric")) {
+      if (priceHint && !amountHint && !candidate.inOrderPanel) {
+        if (!kinds.includes("price")) kinds.push("price");
+      } else if (!kinds.includes("amount")) {
+        kinds.push("amount");
+      }
+    }
+    if (/\$\s*\d/.test(candidate.text || "") || priceHint) kinds.push("price");
+    if (/\b(emri gonder|emir gonder|gonder|submit|alis emri|satis emri|devam)\b/.test(blob)) kinds.push("submit");
     if (/\b(onayla|onay|confirm)\b/.test(blob)) kinds.push("confirm");
     if (candidate.role === "status" || candidate.role === "alert" || /\b(toast|durum|status)\b/.test(blob)) kinds.push("status");
-    if ((blob === "al" || blob === "sat") && (candidate.tag === "button" || candidate.role === "button") && !kinds.includes("submit")) kinds.push("submit");
+    if (!chartTrigger && (blob === "al" || blob === "sat" || blob === "alis emri" || blob === "satis emri" || blob === "devam") && (candidate.tag === "button" || candidate.role === "button") && !kinds.includes("submit")) {
+      kinds.push("submit");
+    }
     return [...new Set(kinds)];
   }
 
   function probeOrderPanel() {
-    const nodes = [...document.querySelectorAll("button, [role='tab'], [role='button'], input, textarea, [role='status'], [role='alert'], [data-testid], [data-gtm-handle], span, div, p, h1, h2, h3")];
+    const scopes = collectProbeScopes();
+    const panels = findOrderPanelRoots(scopes);
+    const nodes = [
+      ...queryAllScopes(PROBE_INTERACTIVE_SELECTOR, scopes),
+      ...panels.flatMap(panel => queryAll(PROBE_PANEL_HEADER_SELECTOR, panel))
+    ];
     const candidates = [];
     const seen = new Set();
     for (const element of nodes) {
       if (!isVisible(element)) continue;
       const text = cellText(element);
+      const tag = element.tagName.toLowerCase();
       const candidate = {
-        tag: element.tagName.toLowerCase(),
+        tag,
         text,
         ariaLabel: element.getAttribute("aria-label"),
         placeholder: element.getAttribute("placeholder"),
         dataTestId: element.getAttribute("data-testid") || element.getAttribute("data-test-id"),
         dataGtmHandle: element.getAttribute("data-gtm-handle"),
         role: element.getAttribute("role"),
+        type: element.getAttribute("type") || element.type || null,
+        inputMode: element.getAttribute("inputmode") || element.inputMode || null,
+        name: element.getAttribute("name") || element.name || null,
+        id: element.id || null,
+        nearbyText: tag === "input" || tag === "textarea" || element.getAttribute("role") === "textbox" ? nearbyInputText(element) : null,
+        inOrderPanel: elementInOrderPanel(element, panels),
         selector: stableSelector(element)
       };
       const kinds = classifyProbeCandidate(candidate);
@@ -602,6 +735,8 @@
 
   function sendSnapshot({ force = false } = {}) {
     if (!active) return;
+    if (!force && document.hidden) return;
+    lastSnapshotAt = Date.now();
     const chartSent = sendVisibleCharts({ force });
     const positions = extractVisibleTable();
     const quotes = extractVisibleQuoteTable();
@@ -614,12 +749,18 @@
   }
 
   function scheduleCapture() {
-    if (!active || timer) return;
-    timer = setTimeout(() => { timer = null; sendSnapshot(); }, 900);
+    if (!active || timer || document.hidden) return;
+    const elapsed = Date.now() - lastSnapshotAt;
+    const wait = Math.max(CAPTURE_DEBOUNCE_MS, CAPTURE_MIN_GAP_MS - elapsed);
+    timer = setTimeout(() => {
+      timer = null;
+      if (document.hidden) return;
+      sendSnapshot();
+    }, wait);
   }
 
   try {
-  chrome.runtime.onMessage.addListener(message => {
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "atlas:begin-capture") {
       active = true;
       lastPayloadByType.clear();
@@ -627,9 +768,9 @@
       if (observer) observer.disconnect();
       if (captureInterval) clearInterval(captureInterval);
       observer = new MutationObserver(scheduleCapture);
-      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-      captureInterval = setInterval(sendSnapshot, 10000);
-      sendSnapshot();
+      observer.observe(document.body, { childList: true, subtree: true });
+      captureInterval = setInterval(() => sendSnapshot({ force: true }), 10000);
+      sendSnapshot({ force: true });
     }
     if (message?.type === "atlas:request-snapshot") {
       if (!active) {
@@ -637,15 +778,20 @@
         if (observer) observer.disconnect();
         if (captureInterval) clearInterval(captureInterval);
         observer = new MutationObserver(scheduleCapture);
-        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-        captureInterval = setInterval(sendSnapshot, 10000);
+        observer.observe(document.body, { childList: true, subtree: true });
+        captureInterval = setInterval(() => sendSnapshot({ force: true }), 10000);
       }
       sendSnapshot({ force: true });
     }
     if (message?.type === "atlas:probe-order-panel") {
-      const report = probeOrderPanel();
-      sendRuntimeMessage({ type: "atlas:order-panel-probe", payload: report });
-      return;
+      try {
+        const report = probeOrderPanel();
+        sendRuntimeMessage({ type: "atlas:order-panel-probe", payload: report });
+        sendResponse?.({ ok: true, report });
+      } catch (error) {
+        sendResponse?.({ ok: false, error: String(error?.message || "Al/Sat paneli taranamadı") });
+      }
+      return true;
     }
     if (message?.type === "atlas:execute-order") {
       executeBrowserOrder(message.order, message.schema).then(result => {
