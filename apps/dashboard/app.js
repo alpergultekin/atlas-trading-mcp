@@ -534,6 +534,9 @@ function atlasAgeSeconds() {
 function atlasFallbackBanner() {
   const ageSec = atlasAgeSeconds();
   const stale = state.quotes?.stale === true || state.connection === "Eski veri";
+  if (state.dataSource === "alpaca-iex") {
+    return "Fiyatlar Alpaca IEX’ten geliyor; Atlas’ta görünen fiyat emir anında yine kontrol edilir.";
+  }
   if (state.dataSource === "yahoo-extended") {
     if (stale && ageSec != null) {
       return `Atlas kotasyonu ${ageSec} sn önce güncellendi ve taze değil. Atlas sekmesi veri göndermeyi durdurmuş olabilir. Tarama Yahoo 24/5 fiyatlarıyla sürüyor.`;

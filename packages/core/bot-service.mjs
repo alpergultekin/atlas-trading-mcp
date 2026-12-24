@@ -1,3 +1,4 @@
+import { ALPACA_MAX_TRADE_AGE_MS } from "./alpaca-quotes.mjs";
 import { FILL_QUANTITY_TOLERANCE, filledQuantity, notificationConfirmsFill, portfolioBaseline } from "./live-fill-reconcile.mjs";
 import { atlasObservations, extendedAtlasBars, regularAtlasBars } from "./atlas-observations.mjs";
 import { appendDecision, readDecisions } from "./decision-log.mjs";
@@ -128,6 +129,7 @@ function atlasFallbackReason(atlasQuotes, dataSource) {
 function dataSourceLabel(source) {
   if (source === "atlas-live") return "Atlas Canlı";
   if (source === "yahoo-extended") return "Yahoo 24/5";
+  if (source === "alpaca-iex") return "Alpaca IEX";
   return "Veri yok";
 }
 
@@ -150,6 +152,7 @@ function applyTrailingStop(ledger, decision) {
 const REJECTED_RETRY_MS = 5 * 60_000;
 // Cheaper shares have wide spreads and can collapse or become unsellable; real money never buys them.
 const MIN_LIVE_BUY_PRICE = 5;
+const LIVE_BUY_SOURCES = new Set(["atlas-live", "alpaca-iex"]);
 
 export function createBotService({
   enabledTimer = false,
@@ -162,7 +165,8 @@ export function createBotService({
   loadBars = loadDailyBars,
   loadHourly = loadHourlyBars,
   loadIntraday,
-  loadPortfolio
+  loadPortfolio,
+  loadAlpaca
 } = {}) {
   let policy = { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
   let sleeves = [];
@@ -461,7 +465,43 @@ export function createBotService({
     return histories;
   }
 
+  // Price order: Atlas, then Alpaca, then Yahoo. Alpaca replaces Yahoo prices and leaves Atlas ones alone.
   async function loadLiveQuotesFor(symbols, atlasQuotes, now) {
+    const base = await loadBaseQuotesFor(symbols, atlasQuotes, now);
+    if (typeof loadAlpaca !== "function") return base;
+    const current = base.quotes?.snapshot?.quotes || [];
+    const fromAtlas = new Set(base.dataSource === "atlas-live" ? current.filter(quote => quote.origin !== "yahoo").map(quote => quote.symbol) : []);
+    let alpaca = [];
+    try {
+      alpaca = await loadAlpaca(uniqueUsSymbols(symbols).filter(symbol => !fromAtlas.has(symbol)), { now });
+    } catch {
+      return base;
+    }
+    if (!alpaca.length) return base;
+    const bySymbol = new Map(alpaca.map(quote => [quote.symbol, quote]));
+    const merged = current.filter(quote => !bySymbol.has(quote.symbol))
+      .map(quote => (fromAtlas.has(quote.symbol) || base.dataSource === "atlas-live" ? quote : { ...quote, origin: "yahoo" }))
+      .concat(alpaca);
+    if (base.dataSource === "atlas-live") {
+      return { ...base, quotes: { ...base.quotes, snapshot: { ...base.quotes.snapshot, quotes: merged } } };
+    }
+    const capturedAt = alpaca.map(quote => quote.capturedAt).sort().at(-1);
+    return {
+      ...base,
+      quotes: {
+        connected: true,
+        stale: false,
+        ageMs: Math.max(0, now - Date.parse(capturedAt)),
+        dataSource: "alpaca-iex",
+        maxAgeMs: ALPACA_MAX_TRADE_AGE_MS,
+        snapshot: { ...(base.quotes?.snapshot || {}), capturedAt, quotes: merged }
+      },
+      dataSource: "alpaca-iex",
+      dataFresh: true
+    };
+  }
+
+  async function loadBaseQuotesFor(symbols, atlasQuotes, now) {
     const wanted = uniqueUsSymbols(symbols);
     const atlasFresh = atlasQuotesFresh(atlasQuotes);
     const atlasWanted = atlasFresh
@@ -812,7 +852,7 @@ export function createBotService({
     const heldSymbols = new Set(ledger.positions.map(position => position.symbol));
     const tradableQuotes = sleeve.executionMode === "browser_live" && Array.isArray(quotes?.snapshot?.quotes)
       ? { ...quotes, snapshot: { ...quotes.snapshot, quotes: quotes.snapshot.quotes.filter(quote => heldSymbols.has(quote.symbol)
-          || (dataSource === "atlas-live" && quote.origin !== "yahoo" && !(quote.price < MIN_LIVE_BUY_PRICE))) } }
+          || (LIVE_BUY_SOURCES.has(dataSource) && quote.origin !== "yahoo" && !(quote.price < MIN_LIVE_BUY_PRICE))) } }
       : quotes;
     const pipeline = runSignalPipeline({
       mode: sleeve.mode,
@@ -858,10 +898,10 @@ export function createBotService({
         }
       }
       let verdict = runRiskGate({ decision, ledger, policy: { ...risk, maxOrderValue, orderFeeUsd }, quotes, clock, regime: pipeline.regime });
-      // Real money buys only on a price read from Atlas itself; sells keep working on any source.
+      // Real money never buys on a Yahoo price; sells keep working on any source.
       if (verdict.allowed && sleeve.executionMode === "browser_live" && decision.action === "buy"
-        && !usdQuotes(tradableQuotes).some(quote => quote.symbol === decision.symbol && quote.origin !== "yahoo" && dataSource === "atlas-live")) {
-        const reason = `Atlas'tan güncel fiyat yok · ${decision.symbol} canlıda alınmadı`;
+        && !usdQuotes(tradableQuotes).some(quote => quote.symbol === decision.symbol && quote.origin !== "yahoo" && LIVE_BUY_SOURCES.has(dataSource))) {
+        const reason = `Atlas veya Alpaca'dan güncel fiyat yok · ${decision.symbol} canlıda alınmadı`;
         verdict = { ...verdict, allowed: false, decision: "veto", quantity: 0, vetoReasons: [reason], reasons: [reason], neden: reason };
       }
       lastGate = verdict;

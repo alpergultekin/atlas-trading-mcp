@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- İsteğe bağlı Alpaca IEX fiyat kaynağı: sıra Atlas → Alpaca → Yahoo. Anahtar veri klasöründeki `alpaca.json` dosyasından okunur. Canlı alım Atlas veya Alpaca fiyatıyla yapılır.
 - Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.
 - Canlı alım tutarı, canlı emir sınırını aşıyorsa reddedilmek yerine sınıra küçültülür.
 - Canlı kovada $5 altındaki hisseler taranmaz ve alınmaz; elde tutulanlar satılabilir.
