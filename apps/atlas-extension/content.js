@@ -1569,7 +1569,12 @@
       if (failure) return failure;
     }
     const trigger = visibleNodes(CHART_TRIGGER)[0];
-    if (!trigger) return null;
+    if (!trigger) {
+      // Without this line a failure here looks like a plain symbol mismatch.
+      const count = selector => visibleNodes(selector).length;
+      if (!formOpen()) trace.push({ step: "add-chart", ok: false, detail: `grafik açılamadı · ${location.pathname || ""} · sekme ${count(VIEW_TAB)} · yeni görünüm ${count(VIEW_CREATE)} · modül ekle ${count('[data-gtm-handle="module-add-open"]')}` });
+      return null;
+    }
     if (chartSymbol() === symbol && formOpen()) return null;
     if (formOpen()) {
       // Escape does not close the Atlas order card; its close button does.
