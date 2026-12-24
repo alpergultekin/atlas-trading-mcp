@@ -164,7 +164,8 @@ async function localApi(pathname, { method = "GET", body } = {}) {
 }
 
 const FILL_CHECK_INTERVAL_MS = 30_000;
-const FILL_CHECK_WINDOW_MS = 15 * 60_000;
+const FILL_CHECK_QUICK_MS = 15 * 60_000;
+const FILL_CHECK_SLOW_INTERVAL_MS = 5 * 60_000;
 const fillCheckedAt = new Map();
 
 // Several Atlas tabs may be open (chart and portfolio); orders belong to one with a chart or an order form.
@@ -180,11 +181,28 @@ async function atlasTabForOrders() {
   return tabs[0] || null;
 }
 
+function newYorkTime(ms) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23"
+  }).formatToParts(new Date(ms));
+  const value = type => parts.find(part => part.type === type)?.value;
+  return { date: `${value("year")}-${value("month")}-${value("day")}`, hour: Number(value("hour")) };
+}
+
+// A limit order can fill hours later: look often at first, then slowly until extended hours end (20:00 New York).
+// Opening the notification panel covers the page, hence the slower pace.
+function fillCheckDue(order, now) {
+  const created = Date.parse(order.createdAt);
+  const quick = now - created < FILL_CHECK_QUICK_MS;
+  const today = newYorkTime(now);
+  if (!quick && !(today.date === newYorkTime(created).date && today.hour < 20)) return false;
+  return now - (fillCheckedAt.get(order.clientOrderId) || 0) >= (quick ? FILL_CHECK_INTERVAL_MS : FILL_CHECK_SLOW_INTERVAL_MS);
+}
+
 async function checkPendingFill(tabId, orders) {
   const now = Date.now();
   const order = (orders || []).find(item => item.mode === "browser_live" && item.status === "submitted" && item.limitPrice
-    && now - Date.parse(item.createdAt) < FILL_CHECK_WINDOW_MS
-    && now - (fillCheckedAt.get(item.clientOrderId) || 0) >= FILL_CHECK_INTERVAL_MS);
+    && !item.notifiedAt && fillCheckDue(item, now));
   if (!order) return false;
   fillCheckedAt.set(order.clientOrderId, now);
   await sendToAtlasTab(tabId, { type: "atlas:check-fill", order: { clientOrderId: order.clientOrderId, symbol: order.symbol } });

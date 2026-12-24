@@ -242,7 +242,7 @@ test("putPolicy capital decrease does not produce negative cash", async () => {
   await fs.rm(directory, { recursive: true, force: true });
 });
 
-test("a browser_live fill is confirmed from the portfolio without the user", async () => {
+test("a browser_live fill needs both the portfolio and the notification", async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-reconcile-"));
   const files = store(directory);
   let now = Date.parse("2026-12-21T14:40:00.000Z");
@@ -268,13 +268,20 @@ test("a browser_live fill is confirmed from the portfolio without the user", asy
     await bot.cycle({ force: true });
   }
   const order = (await bot.claimBrowserOrder()).order;
-  await bot.reportBrowserOrder(order.clientOrderId, { status: "submitted" });
+  await bot.reportBrowserOrder(order.clientOrderId, { status: "submitted", limitPrice: 101 });
   now += 5_000;
   await bot.listBrowserOrders();
   assert.equal((await bot.getLedger()).positions.length, 0);
   held = [{ symbol: "AAPL", quantity: order.quantity, currency: "USD" }];
   now += 5_000;
   await bot.listBrowserOrders();
+  assert.equal((await bot.getLedger()).positions.length, 0, "portfolio alone is not enough");
+  const [queuedOrder] = (await bot.listBrowserOrders()).orders;
+  const placed = new Date(queuedOrder.claimedAt);
+  const month = placed.toLocaleDateString("tr-TR", { month: "long" });
+  const time = placed.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  const notice = `${placed.getDate()} ${month} ${time} tarihinde $101 fiyattan verdiğin AAPL limit alış emrin gerçekleşti.`;
+  assert.deepEqual(await bot.confirmFromNotifications(order.clientOrderId, { texts: [notice] }), { confirmed: true });
   const ledger = await bot.getLedger();
   assert.equal(ledger.positions[0]?.symbol, "AAPL");
   assert.equal(ledger.trades.length, 1);

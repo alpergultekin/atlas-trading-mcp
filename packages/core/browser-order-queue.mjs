@@ -86,6 +86,7 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
       capturedAt: clip(source.baseline.capturedAt, 40)
     } : null,
     filledQuantity: Number(source.filledQuantity) > 0 ? Number(source.filledQuantity) : null,
+    notifiedAt: typeof source.notifiedAt === "string" ? source.notifiedAt : null,
     limitPrice: Number(source.limitPrice) > 0 ? Number(source.limitPrice) : null,
     appliedAt: typeof source.appliedAt === "string" ? source.appliedAt : null,
     awaitingReport: source.awaitingReport === true,
@@ -298,16 +299,28 @@ export function createBrowserOrderQueue({
       await persist();
       return { ...order, trace: [...order.trace] };
     },
-    async confirmFill(clientOrderId, quantity, evidence = "Atlas portföyünde adet değişimi görüldü") {
+    // A live order counts as filled only when both the portfolio and the Atlas notification show it.
+    async noteEvidence(clientOrderId, { quantity, notified } = {}) {
       const order = find(clientOrderId);
-      if (order?.mode !== "browser_live" || order.status !== "submitted" || !(quantity > 0)) return;
-      order.status = "filled";
-      order.awaitingReport = false;
-      order.filledQuantity = quantity;
-      order.completedAt = nowIso(nowFn);
-      order.reason = evidence;
+      if (order?.mode !== "browser_live" || order.status !== "submitted") return false;
+      const newQuantity = quantity > 0 && !order.filledQuantity;
+      const newNotice = notified === true && !order.notifiedAt;
+      if (!newQuantity && !newNotice) return false;
+      if (newQuantity) order.filledQuantity = quantity;
+      if (newNotice) order.notifiedAt = nowIso(nowFn);
+      if (order.filledQuantity && order.notifiedAt) {
+        order.status = "filled";
+        order.awaitingReport = false;
+        order.completedAt = nowIso(nowFn);
+        order.reason = "Atlas portföyü ve bildirimi emri doğruladı";
+      } else {
+        order.reason = order.notifiedAt
+          ? "Bildirim geldi · portföy teyidi bekleniyor"
+          : "Portföyde görüldü · bildirim teyidi bekleniyor";
+      }
       order.neden = order.reason;
       await persist();
+      return order.status === "filled";
     },
     unresolvedLive(sleeveId) {
       expireStale();

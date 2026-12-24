@@ -289,7 +289,7 @@ export function createBotService({
     const portfolio = await loadPortfolioSafe();
     for (const order of waiting) {
       const quantity = filledQuantity(order, portfolio);
-      if (quantity) await orderQueue.confirmFill(order.clientOrderId, quantity);
+      if (quantity) await orderQueue.noteEvidence(order.clientOrderId, { quantity });
     }
   }
 
@@ -1604,13 +1604,10 @@ export function createBotService({
     },
     async confirmFromNotifications(clientOrderId, body = {}) {
       await ready;
-      // The portfolio has the real quantity, so it gets the first chance.
       await reconcileLiveFills();
       const order = orderQueue.unresolvedLive().find(item => item.clientOrderId === clientOrderId);
-      const confirmed = notificationConfirmsFill(order, body.texts);
-      if (confirmed) {
-        await orderQueue.confirmFill(clientOrderId, order.notionalUsd / order.limitPrice, "Atlas bildirimi: emir gerçekleşti");
-      }
+      const confirmed = notificationConfirmsFill(order, body.texts)
+        && await orderQueue.noteEvidence(clientOrderId, { notified: true });
       if (!runningCycle && await settleLiveFills()) await persist();
       return { confirmed };
     },

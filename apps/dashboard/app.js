@@ -734,13 +734,13 @@ function renderUnresolvedLive() {
   if (!box || !list) return;
   const open = (state.browserOrders || []).filter(order => order.mode === "browser_live" && order.status === "submitted");
   box.hidden = open.length === 0;
-  const key = open.map(order => order.clientOrderId).join(",");
+  const key = open.map(order => `${order.clientOrderId}:${order.reason}`).join(",");
   if (list.dataset && list.dataset.key === key) return;
   if (list.dataset) list.dataset.key = key;
   list.replaceChildren(...open.map(order => {
     const row = document.createElement("p");
     const label = document.createElement("span");
-    label.textContent = `${order.side === "sell" ? "Sat" : "Al"} ${order.symbol} · $${order.notionalUsd} · ${new Date(order.createdAt).toLocaleTimeString("tr-TR")} `;
+    label.textContent = `${order.side === "sell" ? "Sat" : "Al"} ${order.symbol} · $${order.notionalUsd} · ${new Date(order.createdAt).toLocaleTimeString("tr-TR")}${order.reason ? ` · ${order.reason}` : ""} `;
     const buttons = [["filled", "Gerçekleşti"], ["not_filled", "Gerçekleşmedi"]].map(([outcome, text]) => {
       const button = document.createElement("button");
       button.type = "button";
