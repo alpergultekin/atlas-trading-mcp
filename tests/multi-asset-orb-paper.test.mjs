@@ -65,6 +65,7 @@ test("service persists the user's dashboard risk and only starts on fresh visibl
   let at = "2026-12-21T14:00:00.000Z";
   const service = createMultiAssetPaperService({
     reader, writer,
+    nowFn: () => Date.parse(at),
     loadVisibleQuotes: async () => ({ connected: true, stale: false, snapshot: quoteSnapshot(at, { AAPL: 100, NVDA: 150, MSFT: 300 }) })
   });
   const start = await service.start({ risk: { capital: 100, maxOrderValue: 100, maxDailyLossPercent: 3, stopLossPercent: 3 } });

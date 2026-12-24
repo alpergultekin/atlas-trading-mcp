@@ -56,6 +56,7 @@ import {
   sleeveIndex,
   sleevePolicy
 } from "./paper-sleeves.mjs";
+import { compareBotToPortfolio } from "./portfolio-comparison.mjs";
 
 const BOT_STATE_FILE = "bot-state.json";
 const MAX_SAMPLES = 80;
@@ -806,8 +807,8 @@ export function createBotService({
       : force
         ? [activeSleeve()]
         : sleeves.filter(sleeve => sleeve.running);
-    if ((!targets.length && !force) || runningCycle) return statusSync();
-    if (!targets.length) return statusSync();
+    if ((!targets.length && !force) || runningCycle) return statusPayload();
+    if (!targets.length) return statusPayload();
     runningCycle = true;
     const now = nowFn();
     const time = new Date(now).toISOString();
@@ -886,7 +887,7 @@ export function createBotService({
         }
       }
       await persist();
-      return statusSync();
+      return statusPayload();
     } catch (error) {
       const sleeve = activeSleeve();
       sleeve.lastReason = String(error?.message || "Bot döngü hatası").slice(0, 150);
@@ -896,7 +897,7 @@ export function createBotService({
         checks: [{ name: "cycle", passed: false }], dataAgeMs: null
       }, sleeve);
       await persist();
-      return statusSync();
+      return statusPayload();
     } finally {
       runningCycle = false;
     }
@@ -977,6 +978,29 @@ export function createBotService({
     };
   }
 
+  async function loadPortfolioSafe() {
+    try {
+      return await readPortfolio();
+    } catch {
+      return { connected: false, stale: false, snapshot: null };
+    }
+  }
+
+  async function statusPayload() {
+    const base = statusSync();
+    const portfolio = await loadPortfolioSafe();
+    return {
+      ...base,
+      portfolioComparison: compareBotToPortfolio({
+        sleeves: base.sleeves,
+        activeSleeveId: base.activeSleeveId,
+        combined: base.combined,
+        portfolio,
+        now: nowFn()
+      })
+    };
+  }
+
   const timer = enabledTimer ? setInterval(() => { cycle().catch(() => {}); }, intervalMs) : null;
   timer?.unref();
 
@@ -988,7 +1012,7 @@ export function createBotService({
     sleeve.lastReason = "Bot çalışıyor";
     await persist();
     await cycle({ force: true, sleeveId: sleeve.id });
-    return statusSync();
+    return statusPayload();
   }
 
   async function stopSleeve(id) {
@@ -996,7 +1020,7 @@ export function createBotService({
     sleeve.running = false;
     sleeve.lastReason = "Bot durdu";
     await persist();
-    return statusSync();
+    return statusPayload();
   }
 
   async function resetSleevePaper(id) {
@@ -1016,7 +1040,7 @@ export function createBotService({
       checks: [{ name: "paperReset", passed: true }]
     }, sleeve);
     await persist();
-    return statusSync();
+    return statusPayload();
   }
 
   return {
@@ -1034,7 +1058,28 @@ export function createBotService({
         liveExecution: "locked"
       };
     },
-    async status() { await ready; return statusSync(); },
+    async status() { await ready; return statusPayload(); },
+    async performance() {
+      await ready;
+      const status = await statusPayload();
+      return {
+        execution: "paper",
+        liveExecution: "locked",
+        liveLocked: true,
+        activeSleeveId: status.activeSleeveId,
+        combined: status.combined,
+        sleeves: status.sleeves.map(sleeve => ({
+          id: sleeve.id,
+          name: sleeve.name,
+          capital: sleeve.capital,
+          equity: sleeve.equity,
+          pnl: sleeve.pnl,
+          positionCount: sleeve.positionCount,
+          tradeCount: sleeve.tradeCount
+        })),
+        portfolioComparison: status.portfolioComparison
+      };
+    },
     async listSleeves() {
       await ready;
       return {
@@ -1072,7 +1117,7 @@ export function createBotService({
       const mode = resolveActiveMode(id);
       sleeve.mode = mode.id;
       await persist();
-      return statusSync();
+      return statusPayload();
     },
     async selectSleeve(id) {
       await ready;
@@ -1080,7 +1125,7 @@ export function createBotService({
       activeSleeveId = sleeve.id;
       syncPolicyFromSleeve(sleeve);
       await persist();
-      return statusSync();
+      return statusPayload();
     },
     async createSleeve(body = {}) {
       await ready;
@@ -1103,7 +1148,7 @@ export function createBotService({
       }, policy);
       sleeves.push(sleeve);
       await persist();
-      return statusSync();
+      return statusPayload();
     },
     async updateSleeve(id, body = {}) {
       await ready;
@@ -1135,7 +1180,7 @@ export function createBotService({
       }
       if (sleeve.id === activeSleeveId) syncPolicyFromSleeve(sleeve);
       await persist();
-      return statusSync();
+      return statusPayload();
     },
     async deleteSleeve(id) {
       await ready;
@@ -1146,7 +1191,7 @@ export function createBotService({
       if (activeSleeveId === id) activeSleeveId = sleeves[0].id;
       syncPolicyFromSleeve();
       await persist();
-      return statusSync();
+      return statusPayload();
     },
     async start(body = {}) {
       await ready;

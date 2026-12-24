@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Performans sekmesine **Bot vs Mevcut Portföy (Midas Atlas)** karşılaştırması eklendi. Yalnızca USD pozisyonları kullanılır; TRY/BIST ayrı not edilir. Portföy görüntüsü, USD pozisyonu veya maliyet tabanı yoksa uydurma yüzde gösterilmez. `GET /api/bot/status` ve `GET /api/bot/performance` `portfolioComparison` döner. Seçili kova veya tüm kovalar kıyaslanabilir. İki sekme düzeni, localhost koruması ve MCP salt okunur kalır.
 - `aggressive_momentum` (**Agresif Trend & Momentum**) 5 dakikalık paper modu eklendi: açık pozisyon varken de yeni giriş arar, kova başına en fazla 5 slot, sık çıkış ve sıkı stop/hedef. Standart `momentum` tek pozisyon kilidi aynı kaldı. Mod seçicide **Yüksek risk · sık işlem** notu vardır; kova ekleme ve Ayarlar kova modundan seçilebilir. Canlı emir yolu kilitli kalır.
 - `trend_following` (**Trend takibi**) tam strateji modu olarak açıldı: günlük EMA50/EMA200 hizası, 20 gün Donchian kırılımı, RVOL teyidi, ATR izleyen stop ve geniş trend hedefi. Mod seçicide Yakında rozeti kalktı; tarama, paper backtest ve Türkçe `neden` metinleri eklendi.
 - **Paralel Strateji Kovaları**: en fazla 4 kova ayrı bütçe, defter, karar günlüğü ve start/stop ile çalışır. Mevcut tek bot durumu Kova 1’e taşınır. `GET /api/bot/status` eski alanları korur; `sleeves`, `activeSleeveId` ve `combined` eklenir. Kill Switch tüm kovaları durdurur. Canlı emir yolu kilitli, MCP salt okunur kalır.

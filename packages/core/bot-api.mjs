@@ -51,6 +51,10 @@ export async function handleBotApi({ request, response, url, port, bot, readJson
       send(response, 200, await bot.status());
       return true;
     }
+    if (request.method === "GET" && pathname === "/api/bot/performance") {
+      send(response, 200, await bot.performance());
+      return true;
+    }
     if (request.method === "POST" && pathname === "/api/bot/start") {
       send(response, 200, await bot.start(await readJson(request)));
       return true;

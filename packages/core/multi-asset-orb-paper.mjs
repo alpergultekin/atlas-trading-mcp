@@ -188,7 +188,7 @@ export function stepMultiAssetOrbPaper(previousState, snapshot, options = {}) {
   return { state, processed: true, tradesAdded: state.trades.slice(0, Math.max(0, state.trades.length - previousTradeCount)).reverse() };
 }
 
-export function createMultiAssetPaperService({ enabledTimer = false, loadVisibleQuotes = async () => null, reader = readResearchFile, writer = writeResearchFile } = {}) {
+export function createMultiAssetPaperService({ enabledTimer = false, loadVisibleQuotes = async () => null, reader = readResearchFile, writer = writeResearchFile, nowFn = () => Date.now() } = {}) {
   let config = { enabled: false, startAt: null, risk: normalizeRiskSettings(), feeBps: 2, slippageBps: 5 };
   let state = createMultiAssetPaperState(config.risk);
   let report = null;
@@ -211,7 +211,7 @@ export function createMultiAssetPaperService({ enabledTimer = false, loadVisible
     try {
       const live = await loadVisibleQuotes();
       const usable = validQuotes(live?.snapshot);
-      const now = Date.now();
+      const now = nowFn();
       if (!live?.connected || live.stale || !usable.length) {
         const status = state.openPosition ? "Atlas kotasyonu eski · açık sanal pozisyonu yakından izle" : "Güncel Atlas görünür USD kotasyonu bekleniyor";
         report = { ...(report || {}), status, checkedAt: new Date(now).toISOString(), connected: false, universe: usable.map(item => item.symbol) };
@@ -245,7 +245,7 @@ export function createMultiAssetPaperService({ enabledTimer = false, loadVisible
       };
       await save();
     } catch (error) {
-      report = { ...(report || {}), status: String(error?.message || "Paper hesaplama hatası").slice(0, 150), checkedAt: new Date().toISOString() };
+      report = { ...(report || {}), status: String(error?.message || "Paper hesaplama hatası").slice(0, 150), checkedAt: new Date(nowFn()).toISOString() };
       await save();
     } finally {
       running = false;
@@ -277,9 +277,9 @@ export function createMultiAssetPaperService({ enabledTimer = false, loadVisible
       const live = await loadVisibleQuotes();
       const quotes = validQuotes(live?.snapshot);
       if (!live?.connected || live.stale || quotes.length < 2) throw new Error("En az iki güncel USD sembolü için Atlas görünür piyasa listesine bağlan");
-      config = { enabled: true, startAt: new Date().toISOString(), risk, feeBps, slippageBps, source: "atlas-visible-quote-table" };
+      config = { enabled: true, startAt: new Date(nowFn()).toISOString(), risk, feeBps, slippageBps, source: "atlas-visible-quote-table" };
       state = createMultiAssetPaperState(risk);
-      report = { status: "Çoklu sembol ORB paper etkin · açılış aralığı bekleniyor", checkedAt: new Date().toISOString(), connected: true, source: live.snapshot.source, quoteCapturedAt: live.snapshot.capturedAt, universe: quotes.map(item => item.symbol), capital: risk.capital, cash: risk.capital, dailyLoss: 0, equity: risk.capital, position: null, trades: [], bars: "15 dk açılış aralığı yerel Atlas fiyat örneklerinden türetilir · hacim yok" };
+      report = { status: "Çoklu sembol ORB paper etkin · açılış aralığı bekleniyor", checkedAt: new Date(nowFn()).toISOString(), connected: true, source: live.snapshot.source, quoteCapturedAt: live.snapshot.capturedAt, universe: quotes.map(item => item.symbol), capital: risk.capital, cash: risk.capital, dailyLoss: 0, equity: risk.capital, position: null, trades: [], bars: "15 dk açılış aralığı yerel Atlas fiyat örneklerinden türetilir · hacim yok" };
       lastSnapshotAt = null;
       await save();
       await tick();

@@ -148,6 +148,14 @@ test("dashboard removes dead controls and keeps readable empty states", async ()
   assert.match(html, /id="sleeve-add-form"/);
   assert.match(html, /id="sleeve-performance-card"/);
   assert.match(html, /Kova karşılaştırması/);
+  assert.match(html, /id="portfolio-comparison-card"/);
+  assert.match(html, /Bot vs Mevcut Portföy/);
+  assert.match(html, /id="compare-scope-sleeve"/);
+  assert.match(html, /id="compare-scope-total"/);
+  assert.match(html, /Seçili kova/);
+  assert.match(html, /Tüm kovalar/);
+  assert.match(html, /Mevcut portföy verisi bekleniyor/);
+  assert.match(html, /Midas Atlas portföy tablosunu Atlas Connect ile bağla/);
 });
 
 test("dashboard typography never declares a font size below 13px", async () => {
@@ -172,6 +180,7 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   for (const endpoint of [
     "/api/risk-policy",
     "/api/bot/status",
+    "/api/bot/performance",
     "/api/bot/kill-switch",
     "/api/bot/kill",
     "/api/bot/decisions",
@@ -227,6 +236,9 @@ test("dashboard wires new bot APIs and keeps v0.2.7 fallbacks", async () => {
   assert.equal(performance.includes("/api/bot/postmortem"), true);
   assert.equal(performance.includes("/api/research/morning-brief"), true);
   assert.equal(performance.includes("/api/bot/backtest"), true);
+  assert.equal(performance.includes("portfolioComparison"), true);
+  assert.equal(performance.includes("compare-scope-total"), true);
+  assert.match(performance, /Ortak semboller/);
 });
 
 test("local server serves the minimal dashboard shell", async () => {
