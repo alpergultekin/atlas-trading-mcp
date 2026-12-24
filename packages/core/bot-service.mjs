@@ -1,3 +1,4 @@
+import { ALPACA_MAX_TRADE_AGE_MS } from "./alpaca-quotes.mjs";
 import { FILL_QUANTITY_TOLERANCE, filledQuantity, notificationConfirmsFill, portfolioBaseline } from "./live-fill-reconcile.mjs";
 import { atlasObservations, extendedAtlasBars, regularAtlasBars } from "./atlas-observations.mjs";
 import { appendDecision, readDecisions } from "./decision-log.mjs";
@@ -128,6 +129,7 @@ function atlasFallbackReason(atlasQuotes, dataSource) {
 function dataSourceLabel(source) {
   if (source === "atlas-live") return "Atlas Canlı";
   if (source === "yahoo-extended") return "Yahoo 24/5";
+  if (source === "alpaca-iex") return "Alpaca IEX";
   return "Veri yok";
 }
 
@@ -147,6 +149,11 @@ function applyTrailingStop(ledger, decision) {
   return ledger;
 }
 
+const REJECTED_RETRY_MS = 5 * 60_000;
+// Cheaper shares have wide spreads and can collapse or become unsellable; real money never buys them.
+const MIN_LIVE_BUY_PRICE = 5;
+const LIVE_BUY_SOURCES = new Set(["atlas-live", "alpaca-iex"]);
+
 export function createBotService({
   enabledTimer = false,
   loadQuotes = async () => ({ connected: false, stale: true, ageMs: null, snapshot: null }),
@@ -158,7 +165,8 @@ export function createBotService({
   loadBars = loadDailyBars,
   loadHourly = loadHourlyBars,
   loadIntraday,
-  loadPortfolio
+  loadPortfolio,
+  loadAlpaca
 } = {}) {
   let policy = { ...DEFAULT_RISK_POLICY, allowedSymbols: [] };
   let sleeves = [];
@@ -289,11 +297,11 @@ export function createBotService({
     const portfolio = await loadPortfolioSafe();
     for (const order of waiting) {
       const quantity = filledQuantity(order, portfolio);
-      if (quantity) await orderQueue.confirmFill(order.clientOrderId, quantity);
+      if (quantity) await orderQueue.noteEvidence(order.clientOrderId, { quantity });
     }
   }
 
-  // Ledger changes for live sleeves happen only here, after a confirmed fill.
+  // Browser sleeves change their ledger only here: a confirmed live fill, or a Dry-Run form that was filled.
   async function settleLiveFills() {
     let applied = 0;
     for (const order of orderQueue.unappliedFills()) {
@@ -315,11 +323,14 @@ export function createBotService({
             target: order.intent?.target,
             reason: order.intent?.reason,
             time: order.completedAt,
-            mode: "browser_live"
+            mode: order.mode,
+            fee: policy.liveGuardrails?.feePerOrderUsd
           });
-          sleeve.lastReason = `Canlı emir gerçekleşti · ${order.symbol}`;
+          sleeve.lastReason = order.mode === "browser_live"
+            ? `Canlı emir gerçekleşti · ${order.symbol}`
+            : `Dry-Run formu dolduruldu · ${order.symbol} deneme kaydına işlendi`;
         } catch (error) {
-          sleeve.lastReason = `Canlı emir deftere işlenemedi · ${order.symbol} · ${error.message}`.slice(0, 180);
+          sleeve.lastReason = `Tarayıcı emri deftere işlenemedi · ${order.symbol} · ${error.message}`.slice(0, 180);
         }
       }
       await orderQueue.markApplied(order.clientOrderId);
@@ -337,7 +348,26 @@ export function createBotService({
       return { blocked: true, neden: reason };
     }
     const notionalUsd = Number(order.notionalUsd ?? (Number(order.quantity) * Number(order.price)));
+    // A refused form (closed tab, price moved) must not be retried on every ten second cycle.
+    if (orderQueue.recentlyRejected(sleeve.id, order.symbol, order.side, REJECTED_RETRY_MS)) {
+      const neden = `Atlas emri az önce reddetti · ${order.symbol} · 5 dakika sonra yeniden denenir`;
+      sleeve.lastReason = neden;
+      return { blocked: true, neden };
+    }
+    if (mode === "browser_dry_run") {
+      const waiting = orderQueue.inFlightDryRun(sleeve.id);
+      if (waiting) {
+        const neden = `Önceki Dry-Run sonucu bekleniyor · ${waiting.symbol}`;
+        sleeve.lastReason = neden;
+        return { blocked: true, neden };
+      }
+    }
     if (mode === "browser_live") {
+      if (order.side === "buy" && !(Number(order.price) >= MIN_LIVE_BUY_PRICE)) {
+        const neden = `$${MIN_LIVE_BUY_PRICE} altındaki hisse canlıda alınmaz · ${order.symbol}`;
+        sleeve.lastReason = neden;
+        return { blocked: true, neden };
+      }
       const open = orderQueue.unresolvedLive(sleeve.id)
         .find(item => order.side === "buy" || item.symbol === order.symbol);
       if (open) {
@@ -366,6 +396,13 @@ export function createBotService({
         return { blocked: true, neden: blocked };
       }
     }
+    const baseline = mode === "browser_live" ? portfolioBaseline(await loadPortfolioSafe(), order.symbol) : null;
+    // The user may have sold by hand, so a fresh portfolio overrules the bot's own record.
+    if (order.side === "sell" && baseline && baseline.quantity < Number(order.quantity) * (1 - FILL_QUANTITY_TOLERANCE)) {
+      const neden = `Atlas portföyünde yeterli adet yok · ${order.symbol} · satış gönderilmedi`;
+      sleeve.lastReason = neden;
+      return { blocked: true, neden };
+    }
     const executor = resolveExecutor(mode, {
       queue: orderQueue,
       getPolicy: async () => policy,
@@ -377,7 +414,8 @@ export function createBotService({
         ledger: sleeve.ledger,
         order: {
           ...order,
-          baseline: mode === "browser_live" ? portfolioBaseline(await loadPortfolioSafe(), order.symbol) : null,
+          baseline,
+          bookOnResult: mode === "browser_dry_run",
           sleeveId: sleeve.id,
           notionalUsd,
           expectedPrice: order.price,
@@ -427,7 +465,43 @@ export function createBotService({
     return histories;
   }
 
+  // Price order: Atlas, then Alpaca, then Yahoo. Alpaca replaces Yahoo prices and leaves Atlas ones alone.
   async function loadLiveQuotesFor(symbols, atlasQuotes, now) {
+    const base = await loadBaseQuotesFor(symbols, atlasQuotes, now);
+    if (typeof loadAlpaca !== "function") return base;
+    const current = base.quotes?.snapshot?.quotes || [];
+    const fromAtlas = new Set(base.dataSource === "atlas-live" ? current.filter(quote => quote.origin !== "yahoo").map(quote => quote.symbol) : []);
+    let alpaca = [];
+    try {
+      alpaca = await loadAlpaca(uniqueUsSymbols(symbols).filter(symbol => !fromAtlas.has(symbol)), { now });
+    } catch {
+      return base;
+    }
+    if (!alpaca.length) return base;
+    const bySymbol = new Map(alpaca.map(quote => [quote.symbol, quote]));
+    const merged = current.filter(quote => !bySymbol.has(quote.symbol))
+      .map(quote => (fromAtlas.has(quote.symbol) || base.dataSource === "atlas-live" ? quote : { ...quote, origin: "yahoo" }))
+      .concat(alpaca);
+    if (base.dataSource === "atlas-live") {
+      return { ...base, quotes: { ...base.quotes, snapshot: { ...base.quotes.snapshot, quotes: merged } } };
+    }
+    const capturedAt = alpaca.map(quote => quote.capturedAt).sort().at(-1);
+    return {
+      ...base,
+      quotes: {
+        connected: true,
+        stale: false,
+        ageMs: Math.max(0, now - Date.parse(capturedAt)),
+        dataSource: "alpaca-iex",
+        maxAgeMs: ALPACA_MAX_TRADE_AGE_MS,
+        snapshot: { ...(base.quotes?.snapshot || {}), capturedAt, quotes: merged }
+      },
+      dataSource: "alpaca-iex",
+      dataFresh: true
+    };
+  }
+
+  async function loadBaseQuotesFor(symbols, atlasQuotes, now) {
     const wanted = uniqueUsSymbols(symbols);
     const atlasFresh = atlasQuotesFresh(atlasQuotes);
     const atlasWanted = atlasFresh
@@ -446,7 +520,7 @@ export function createBotService({
     if (atlasFresh && atlasWanted.length) {
       const merged = [...atlasWanted];
       for (const quote of yahooQuotes) {
-        if (!have.has(quote.symbol)) merged.push(quote);
+        if (!have.has(quote.symbol)) merged.push({ ...quote, origin: "yahoo" });
       }
       const capturedAt = atlasQuotes.snapshot?.capturedAt || yahoo?.capturedAt || new Date(now).toISOString();
       return {
@@ -622,7 +696,8 @@ export function createBotService({
         continue;
       }
       const live = sleeve.executionMode === "browser_live";
-      if (!live) {
+      const deferred = (sleeve.executionMode || "paper") !== "paper";
+      if (!deferred) {
         const executed = await executor.execute({
           ledger,
           order: { side: exit.reason === "stop" ? "stop" : "sell", symbol: exit.symbol, quantity: verdict.quantity, price: verdict.price, reason: exit.reason, time }
@@ -637,7 +712,7 @@ export function createBotService({
         reason: exit.reason
       });
       await log({
-        time, mode: sleeve.mode, symbol: exit.symbol, action: live && browserExit?.blocked ? "hold" : "sell",
+        time, mode: sleeve.mode, symbol: exit.symbol, action: deferred && browserExit?.blocked ? "hold" : "sell",
         reason: browserExit?.blocked
           ? browserExit.neden
           : `${exit.reason === "stop" ? "Stop-loss tetiklendi" : "Hedef fiyata ulaşıldı"}${live ? " · canlı emir gerçekleşme bekliyor" : ""}`,
@@ -774,9 +849,14 @@ export function createBotService({
     ]);
     const chartBars = loadChartBars(archive, symbols, now, { extendedHours: isExtendedHoursEnabled(risk) });
     const bars = mergeBars(mergeBars(chartBars, sessionBarsFromYahoo), quotesToSampleBars(sleeve.samples));
+    const heldSymbols = new Set(ledger.positions.map(position => position.symbol));
+    const tradableQuotes = sleeve.executionMode === "browser_live" && Array.isArray(quotes?.snapshot?.quotes)
+      ? { ...quotes, snapshot: { ...quotes.snapshot, quotes: quotes.snapshot.quotes.filter(quote => heldSymbols.has(quote.symbol)
+          || (LIVE_BUY_SOURCES.has(dataSource) && quote.origin !== "yahoo" && !(quote.price < MIN_LIVE_BUY_PRICE))) } }
+      : quotes;
     const pipeline = runSignalPipeline({
       mode: sleeve.mode,
-      quotes,
+      quotes: tradableQuotes,
       sessionBars: bars,
       dailyBars,
       positions: ledger.positions,
@@ -807,7 +887,23 @@ export function createBotService({
         decision.dataFresh = dataFresh;
       }
       if (decision.action === "hold") ledger = applyTrailingStop(ledger, decision);
-      const verdict = runRiskGate({ decision, ledger, policy: risk, quotes, clock, regime: pipeline.regime });
+      // Only sleeves that reach Atlas pay its order fee.
+      const orderFeeUsd = (sleeve.executionMode || "paper") === "paper" ? 0 : policy.liveGuardrails?.feePerOrderUsd;
+      // A live buy is shrunk to the live limit instead of being refused at the order step.
+      let maxOrderValue = risk.maxOrderValue;
+      if (sleeve.executionMode === "browser_live" && decision.action === "buy") {
+        maxOrderValue = Math.min(maxOrderValue, policy.liveGuardrails?.maxLiveOrderValue ?? maxOrderValue);
+        if (decision.price > 0 && decision.quantity * decision.price > maxOrderValue) {
+          decision.quantity = Math.floor(maxOrderValue / decision.price * 1e6) / 1e6;
+        }
+      }
+      let verdict = runRiskGate({ decision, ledger, policy: { ...risk, maxOrderValue, orderFeeUsd }, quotes, clock, regime: pipeline.regime });
+      // Real money never buys on a Yahoo price; sells keep working on any source.
+      if (verdict.allowed && sleeve.executionMode === "browser_live" && decision.action === "buy"
+        && !usdQuotes(tradableQuotes).some(quote => quote.symbol === decision.symbol && quote.origin !== "yahoo" && LIVE_BUY_SOURCES.has(dataSource))) {
+        const reason = `Atlas veya Alpaca'dan güncel fiyat yok · ${decision.symbol} canlıda alınmadı`;
+        verdict = { ...verdict, allowed: false, decision: "veto", quantity: 0, vetoReasons: [reason], reasons: [reason], neden: reason };
+      }
       lastGate = verdict;
       if (decision.action === "hold" || !verdict.allowed) {
         await log({
@@ -824,7 +920,8 @@ export function createBotService({
       }
       const live = sleeve.executionMode === "browser_live";
       const intent = { stop: decision.stop ?? verdict.stop, target: decision.target, reason: decision.reason };
-      if (!live) {
+      const deferred = (sleeve.executionMode || "paper") !== "paper";
+      if (!deferred) {
         const executed = await executor.execute({
           ledger,
           order: {
@@ -848,7 +945,7 @@ export function createBotService({
       const liveNote = live ? "Canlı emir gerçekleşme bekliyor · " : "";
       sleeve.lastReason = browserFill?.blocked ? browserFill.neden : `${liveNote}${decision.reason}`;
       await log({
-        time, mode: sleeve.mode, symbol: decision.symbol, action: live && browserFill?.blocked ? "hold" : decision.action,
+        time, mode: sleeve.mode, symbol: decision.symbol, action: deferred && browserFill?.blocked ? "hold" : decision.action,
         reason: browserFill?.blocked ? browserFill.neden : `${liveNote}${decision.reason}`, price: verdict.price, quantity: verdict.quantity,
         checks: verdict.checks, dataAgeMs,
         dataSource, sessionPhase: phaseInfo.phase,
@@ -1602,13 +1699,10 @@ export function createBotService({
     },
     async confirmFromNotifications(clientOrderId, body = {}) {
       await ready;
-      // The portfolio has the real quantity, so it gets the first chance.
       await reconcileLiveFills();
       const order = orderQueue.unresolvedLive().find(item => item.clientOrderId === clientOrderId);
-      const confirmed = notificationConfirmsFill(order, body.texts);
-      if (confirmed) {
-        await orderQueue.confirmFill(clientOrderId, order.notionalUsd / order.limitPrice, "Atlas bildirimi: emir gerçekleşti");
-      }
+      const confirmed = notificationConfirmsFill(order, body.texts)
+        && await orderQueue.noteEvidence(clientOrderId, { notified: true });
       if (!runningCycle && await settleLiveFills()) await persist();
       return { confirmed };
     },

@@ -477,6 +477,8 @@ function midasNode(fields) {
       if (name === "placeholder") return fields.placeholder || null;
       if (name === "data-testid") return fields.dataTestId || null;
       if (name === "data-gtm-handle") return fields.dataGtmHandle || null;
+      if (name === "data-gtm-dashboard-id") return fields.dashboardId || null;
+      if (name === "data-gtm-active") return fields.dashboardActive || null;
       if (name === "data-chart-instrument-price") return fields.chartPrice ? "" : null;
       if (name === "data-state") return fields.dataState || null;
       if (name === "data-chart-instrument-trigger") return fields.chartTrigger ? "true" : null;
@@ -1413,4 +1415,156 @@ test("a swallowed first click on the chart button is retried once", async () => 
   const result = await runSearchOrder(dom, "SOXL");
   assert.equal(buy.clicks, 2);
   assert.equal(result.status, "dry_run_ok", JSON.stringify(result.trace));
+});
+
+test("a live order closes the card once Atlas empties the amount", async () => {
+  for (const accepted of [true, false]) {
+    const { dom } = liveDom({});
+    const close = midasNode({ tag: "BUTTON", dataGtmHandle: "order-popover-close" });
+    close.parentElement = dom.root;
+    dom.root.children.push(close);
+    const submitClick = dom.submit.click;
+    dom.submit.click = () => {
+      submitClick.call(dom.submit);
+      if (accepted) dom.amount.value = "";
+    };
+    const result = await runLiveOrder(dom);
+    assert.equal(result.status, "submitted");
+    assert.equal(close.clicks, accepted ? 1 : 0);
+  }
+});
+
+test("a decimal amount is typed the Turkish way and cleared when refused", async () => {
+  for (const refused of [false, true]) {
+    const dom = buildMidasOrderPanelDom();
+    const { listeners, messages } = runMidasContent(dom);
+    listeners[0]({
+      type: "atlas:execute-order",
+      order: { clientOrderId: "bo_dec", mode: "browser_dry_run", symbol: "AAPL", side: "buy", notionalUsd: 99.61, expectedPrice: refused ? 100 : 190.25, maxSlippagePercent: 0.5 },
+      schema: {
+        selectors: {
+          symbolSelector: "span:has(+ [data-chart-instrument-price])",
+          buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+          sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+          amountInputSelector: `[id$="-content-buy"] form input[placeholder="0"]`,
+          priceSelector: `[data-chart-instrument-price]`,
+          submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+          confirmButtonSelector: ""
+        }
+      }
+    });
+    const started = Date.now();
+    while (Date.now() - started < 12_000 && !messages.some(message => message.type === "atlas:order-result")) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const result = messages.find(message => message.type === "atlas:order-result")?.result;
+    assert.equal(result.status, refused ? "rejected" : "dry_run_ok");
+    assert.equal(dom.amount.value, refused ? "" : "99,61");
+  }
+});
+
+test("an order card left open is closed with its close button before the next order", async () => {
+  const { dom } = liveDom({});
+  const close = midasNode({ tag: "BUTTON", dataGtmHandle: "order-popover-close" });
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "DELL" })] });
+  for (const node of [close, trigger]) {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+  }
+  const result = await runLiveOrder(dom);
+  assert.equal(close.clicks, 1);
+  assert.equal(result.status, "rejected");
+});
+
+test("without a chart the chart module is added before the order", async () => {
+  const dom = buildMidasOrderPanelDom();
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+    return node;
+  };
+  dom.submit.hidden = true;
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "AAPL" })] });
+  const other = midasNode({ tag: "BUTTON", text: "Takip listesi", dataGtmHandle: "module-add-select" });
+  const choice = midasNode({ tag: "BUTTON", text: "Gelişmiş grafik", dataGtmHandle: "module-add-select", onClick: () => {
+    attach(trigger);
+    dom.submit.hidden = false;
+  } });
+  const open = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "module-add-open", onClick: () => { attach(other); attach(choice); } }));
+  const { listeners, messages } = runMidasContent(dom);
+  listeners[0]({
+    type: "atlas:execute-order",
+    order: { clientOrderId: "bo_add", mode: "browser_dry_run", symbol: "AAPL", side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5 },
+    schema: {
+      selectors: {
+        symbolSelector: "span:has(+ [data-chart-instrument-price])",
+        buyTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`,
+        sellTabSelector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`,
+        amountInputSelector: `[id$="-content-buy"] form input[placeholder="0"]`,
+        priceSelector: `[data-chart-instrument-price]`,
+        submitButtonSelector: `[data-gtm-handle="order-submit"]`,
+        confirmButtonSelector: ""
+      }
+    }
+  });
+  const started = Date.now();
+  while (Date.now() - started < 12_000 && !messages.some(message => message.type === "atlas:order-result")) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  const result = messages.find(message => message.type === "atlas:order-result")?.result;
+  assert.equal(open.clicks, 1);
+  assert.equal(choice.clicks, 1);
+  assert.equal(other.clicks, 0);
+  assert.equal(result.status, "dry_run_ok");
+});
+
+test("without a chart a separate view is used and a live order returns to the user's view", async () => {
+  const { dom } = liveDom({});
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+    return node;
+  };
+  dom.submit.hidden = true;
+  const tab = (id, active) => midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-tab-switch", dashboardId: id, dashboardActive: active });
+  const mine = attach(tab("mine", "true"));
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "AAPL" })] });
+  let bot = null;
+  const create = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-create", onClick: () => {
+    bot = attach(tab("bot", "false"));
+    attach(midasNode({ tag: "BUTTON", dataGtmHandle: "module-add-open", onClick: () => {
+      attach(midasNode({ tag: "BUTTON", text: "Gelişmiş grafik", dataGtmHandle: "module-add-select", onClick: () => {
+        attach(trigger);
+        dom.submit.hidden = false;
+      } }));
+    } }));
+  } }));
+  const result = await runLiveOrder(dom);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(result.status, "submitted");
+  assert.equal(create.clicks, 1);
+  assert.equal(bot.clicks, 1);
+  assert.equal(mine.clicks, 1);
+});
+
+test("a chart already in another view is used instead of creating one", async () => {
+  const { dom } = liveDom({});
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+    return node;
+  };
+  dom.submit.hidden = true;
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "AAPL" })] });
+  attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-tab-switch", dashboardId: "mine", dashboardActive: "true" }));
+  const chartView = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-tab-switch", dashboardId: "charts", onClick: () => {
+    if (trigger.parentElement) return;
+    attach(trigger);
+    dom.submit.hidden = false;
+  } }));
+  const create = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-create" }));
+  const result = await runLiveOrder(dom);
+  assert.equal(result.status, "submitted");
+  assert.equal(create.clicks, 0);
+  assert.ok(chartView.clicks >= 1);
 });

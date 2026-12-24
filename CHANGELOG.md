@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- İsteğe bağlı Alpaca IEX fiyat kaynağı: sıra Atlas → Alpaca → Yahoo. Anahtar veri klasöründeki `alpaca.json` dosyasından okunur. Canlı alım Atlas veya Alpaca fiyatıyla yapılır.
+- Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.
+- Canlı alım tutarı, canlı emir sınırını aşıyorsa reddedilmek yerine sınıra küçültülür.
+- Canlı kovada $5 altındaki hisseler taranmaz ve alınmaz; elde tutulanlar satılabilir.
+- Düzeltme: üstteki “CANLI” rozeti sabit “kilitli” yazıyordu; artık Canlı modda bir kova varken “AÇIK” ve kova adını gösterir.
+- Dry-Run kovası emri ancak Atlas formu doldurulunca deneme kaydına işler; reddedilen emir kayda girmez ve 5 dakika boyunca yeniden gönderilmez.
+- Canlı ve Dry-Run kayıtlarında alış ve satış ücreti nakitten ve gerçekleşen kâr/zarardan düşülür (eski kayıtlar değişmez).
+- Emir başı işlem ücreti Ayarlar’daki canlı limitlerden değiştirilebilir.
+- Grafik yoksa eklenti kullanıcının düzenine dokunmadan bir sekme seçer (grafiği olan, yoksa boş, yoksa yeni), grafiği bir kez ekleyip bırakır; canlı emirden sonra kullanıcının görünümüne döner.
+- Emir geldiğinde sekmede grafik ve emir formu yoksa eklenti “Modül ekle → Gelişmiş grafik” ile grafiği kendisi açar.
+- Düzeltme: açık kalan emir kartı Esc yerine kapatma düğmesiyle kapatılır; Esc çalışmadığı için sonraki emir reddediliyordu.
+- Düzeltme: küsuratlı tutar Atlas'a virgülle yazılır; noktayla yazılınca `$99.61` alana `$9.961` olarak giriyordu. Reddedilen emirde tutar alanı temizlenir.
+- Taze Atlas portföyünde yeterli adet yoksa canlı satış gönderilmez.
+- Canlı emir ancak portföydeki adet değişimi **ve** Atlas bildirimi birlikte görülünce deftere işlenir (ya da elle işaretlenince).
+- Gerçekleşme bildirimi 15 dakika yerine gün içinde New York 20:00'ye kadar izlenir: ilk 15 dakika 30 sn'de bir, sonra 5 dk'da bir.
+- Canlı emir gönderildikten sonra Atlas tutar alanını boşaltırsa eklenti emir kartını kapatır. Dry-Run kartı açık kalır.
+- Canlı ve Dry-Run kovalarında alım, hedefteki beklenen kazanç al-sat ücretini (emir başı `$1,50`, `liveGuardrails.feePerOrderUsd`) aşmıyorsa veya hedef yoksa veto edilir. Paper kovası değişmez; defter kâr/zararı ücret düşmez.
 - Canlı emir tutar limiti artık yalnızca alımları keser; değer kazanan pozisyon limit yüzünden satılamaz hâle gelmez. Satış, botun defterindeki adedi aşamaz. Günlük limit de yalnızca alımları sayar ve keser; Kill Switch satışlar için de geçerlidir.
 - Emrin sembolü grafikte açık değilse eklenti Atlas aramasında birebir sembollü ABD sonucunu seçer, grafiğin geçtiğini ve Al/Sat düğmesinin enstrüman kimliğinin eşleştiğini doğrulayıp emir formunu açar. Benzer semboller, BIST sonuçları ve belirsiz eşleşmeler reddedilir.
 - Sonucu belirsiz canlı emir için eklenti 30 saniyede bir (en fazla 15 dakika) bildirim panelini açıp okur. “… tarihinde $X fiyattan verdiğin SEMBOL limit alış/satış emrin gerçekleşti” kaydı, emrin verilme saati, limit fiyatı, sembol ve yön eşleşirse dolum doğrulanır. Birden fazla Atlas sekmesi açıksa emir, Al/Sat formu görünen sekmeye gönderilir.

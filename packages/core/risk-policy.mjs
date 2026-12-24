@@ -48,7 +48,8 @@ export const DEFAULT_RISK_POLICY = Object.freeze({
     maxLiveOrderValue: 10,
     maxLiveOrdersPerDay: 3,
     maxSlippagePercent: 0.5,
-    requireDomCalibration: true
+    requireDomCalibration: true,
+    feePerOrderUsd: 1.5
   })
 });
 
@@ -131,6 +132,10 @@ export function normalizeLiveGuardrails(value, fallback = DEFAULT_LIVE_GUARDRAIL
   const requireDomCalibration = source.requireDomCalibration === undefined
     ? (typeof base.requireDomCalibration === "boolean" ? base.requireDomCalibration : true)
     : source.requireDomCalibration;
+  const feePerOrderUsd = finiteNumber(source.feePerOrderUsd, base.feePerOrderUsd ?? 1.5);
+  if (!Number.isFinite(feePerOrderUsd) || feePerOrderUsd < 0 || feePerOrderUsd > 100) {
+    throw new Error("Emir başı işlem ücreti 0 ile 100 USD arasında olmalıdır");
+  }
   if (!Number.isFinite(maxLiveOrderValue) || maxLiveOrderValue < 1 || maxLiveOrderValue > 5000) {
     throw new Error("Maks. canlı emir 1 ile 5000 USD arasında olmalıdır");
   }
@@ -143,7 +148,7 @@ export function normalizeLiveGuardrails(value, fallback = DEFAULT_LIVE_GUARDRAIL
   if (typeof requireDomCalibration !== "boolean") {
     throw new Error("DOM kalibrasyon zorunluluğu yalnızca açık veya kapalı olabilir");
   }
-  return { maxLiveOrderValue, maxLiveOrdersPerDay, maxSlippagePercent, requireDomCalibration };
+  return { maxLiveOrderValue, maxLiveOrdersPerDay, maxSlippagePercent, requireDomCalibration, feePerOrderUsd };
 }
 
 export function normalizeExecutionMode(value, fallback = "paper") {

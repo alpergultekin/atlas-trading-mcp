@@ -1,5 +1,6 @@
 import { handleBotApi } from "../../packages/core/bot-api.mjs";
 import { createBotService } from "../../packages/core/bot-service.mjs";
+import { loadAlpacaQuotes } from "../../packages/core/alpaca-quotes.mjs";
 import { mergeAtlasLiveQuotes } from "../../packages/core/atlas-live-quotes.mjs";
 import { createAtlasPaperService } from "../../packages/core/atlas-paper-service.mjs";
 import { createIntradayPaperService } from "../../packages/core/intraday-paper-service.mjs";
@@ -104,7 +105,7 @@ const dailySwing=createDailySwingService({enabledTimer:port===4173});
 const paperStrategies=createPaperStrategyService({enabledTimer:port===4173});
 const multiAssetPaper=createMultiAssetPaperService({enabledTimer:port===4173,loadVisibleQuotes:getWatchlistQuotes});
 const research = createResearchService({getSnapshot,getQuotes,scheduleEnabled:port===4173 && process.env.ATLAS_RESEARCH_SCHEDULER!=="off"});
-const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes, loadPortfolio: getSnapshot });
+const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes, loadPortfolio: getSnapshot, loadAlpaca: loadAlpacaQuotes });
 async function readJson(request) {
   let body="";
   for await (const chunk of request) { body+=chunk; if(body.length>65536)throw Error("İstek çok büyük"); }

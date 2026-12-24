@@ -234,6 +234,7 @@ function populateLiveGuardrailForm() {
   if ($("#live-max-order")) $("#live-max-order").value = rails.maxLiveOrderValue ?? 10;
   if ($("#live-max-daily")) $("#live-max-daily").value = rails.maxLiveOrdersPerDay ?? 3;
   if ($("#live-max-slippage")) $("#live-max-slippage").value = rails.maxSlippagePercent ?? 0.5;
+  if ($("#live-fee")) $("#live-fee").value = rails.feePerOrderUsd ?? 1.5;
   state.liveGuardrailsDirty = false;
   return true;
 }
@@ -511,6 +512,18 @@ function renderStatus() {
   const kill = $("#kill-switch");
   kill.setAttribute("aria-pressed", state.killSwitch ? "true" : "false");
   kill.textContent = state.killSwitch ? "Kill Switch açık" : "Kill Switch";
+  renderLiveBadge();
+}
+
+// The badge must never claim "locked" while a sleeve can send real orders.
+function renderLiveBadge() {
+  const badge = $("#status-live-badge");
+  if (!badge) return;
+  const live = (state.sleeves || []).find(item => item.executionMode === "browser_live");
+  badge.textContent = !live ? "CANLI · kilitli"
+    : state.killSwitch ? "CANLI · Kill Switch ile durduruldu"
+      : `CANLI · AÇIK · ${live.name || live.id}`;
+  badge.className = live && !state.killSwitch ? "badge live-browser" : "badge locked";
 }
 
 function atlasAgeSeconds() {
@@ -521,6 +534,9 @@ function atlasAgeSeconds() {
 function atlasFallbackBanner() {
   const ageSec = atlasAgeSeconds();
   const stale = state.quotes?.stale === true || state.connection === "Eski veri";
+  if (state.dataSource === "alpaca-iex") {
+    return "Fiyatlar Alpaca IEX’ten geliyor; Atlas’ta görünen fiyat emir anında yine kontrol edilir.";
+  }
   if (state.dataSource === "yahoo-extended") {
     if (stale && ageSec != null) {
       return `Atlas kotasyonu ${ageSec} sn önce güncellendi ve taze değil. Atlas sekmesi veri göndermeyi durdurmuş olabilir. Tarama Yahoo 24/5 fiyatlarıyla sürüyor.`;
@@ -734,13 +750,13 @@ function renderUnresolvedLive() {
   if (!box || !list) return;
   const open = (state.browserOrders || []).filter(order => order.mode === "browser_live" && order.status === "submitted");
   box.hidden = open.length === 0;
-  const key = open.map(order => order.clientOrderId).join(",");
+  const key = open.map(order => `${order.clientOrderId}:${order.reason}`).join(",");
   if (list.dataset && list.dataset.key === key) return;
   if (list.dataset) list.dataset.key = key;
   list.replaceChildren(...open.map(order => {
     const row = document.createElement("p");
     const label = document.createElement("span");
-    label.textContent = `${order.side === "sell" ? "Sat" : "Al"} ${order.symbol} · $${order.notionalUsd} · ${new Date(order.createdAt).toLocaleTimeString("tr-TR")} `;
+    label.textContent = `${order.side === "sell" ? "Sat" : "Al"} ${order.symbol} · $${order.notionalUsd} · ${new Date(order.createdAt).toLocaleTimeString("tr-TR")}${order.reason ? ` · ${order.reason}` : ""} `;
     const buttons = [["filled", "Gerçekleşti"], ["not_filled", "Gerçekleşmedi"]].map(([outcome, text]) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -1314,6 +1330,7 @@ $("#save-live-guardrails")?.addEventListener("click", async () => {
         maxLiveOrderValue: Number($("#live-max-order")?.value),
         maxLiveOrdersPerDay: Number($("#live-max-daily")?.value),
         maxSlippagePercent: Number($("#live-max-slippage")?.value),
+        ...($("#live-fee")?.value ? { feePerOrderUsd: Number($("#live-fee").value) } : {}),
         requireDomCalibration: true
       }
     }));

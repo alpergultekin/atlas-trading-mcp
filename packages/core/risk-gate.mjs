@@ -139,6 +139,17 @@ function withEntryDiscipline({ decision, ledger, policy, quotes, verdict, checks
   };
 }
 
+// A buy whose target gain cannot pay for buying and selling loses money even when it is right.
+function feeVeto({ decision, fee, price, quantity }) {
+  if ((decision.action || "hold") !== "buy" || !(fee > 0) || !(quantity > 0)) return null;
+  const target = Number.isFinite(decision.target) ? decision.target : null;
+  if (!(price > 0) || target == null) return "Veto: hedef fiyat yok · işlem ücreti karşılanıyor mu hesaplanamadı";
+  const gain = (target - price) * quantity;
+  const cost = fee * 2;
+  if (gain > cost) return null;
+  return `Veto: hedef kazanç $${Math.max(0, gain).toFixed(2)} al-sat ücretini ($${cost.toFixed(2)}) karşılamıyor`;
+}
+
 function sizingForBuy({ decision, ledger, policy, price, stop }) {
   if ((decision.action || "hold") !== "buy") return null;
   try {
@@ -186,8 +197,10 @@ export function runRiskGate({ decision = {}, ledger, policy, quotes, clock, regi
   const disciplined = withEntryDiscipline({ decision, ledger, policy, quotes, verdict, checks });
   const sizing = sizingForBuy({ decision, ledger, policy, price: verdict.price, stop: verdict.stop });
   const sizedChecks = withSizingCheck(disciplined.checks, sizing);
-  const reasons = [...(verdict.reasons || []), ...disciplined.extraReasons];
-  const allowed = Boolean(disciplined.verdict.allowed) && disciplined.extraReasons.length === 0;
+  const feeReason = feeVeto({ decision, fee: Number(policy?.orderFeeUsd), price: verdict.price, quantity: verdict.quantity });
+  if (feeReason) sizedChecks.push({ name: "orderFee", passed: false, detail: feeReason });
+  const reasons = [...(verdict.reasons || []), ...disciplined.extraReasons, ...(feeReason ? [feeReason] : [])];
+  const allowed = Boolean(disciplined.verdict.allowed) && disciplined.extraReasons.length === 0 && !feeReason;
 
   if (action === "hold") {
     const neden = nedenFor({ action, decision: "hold", allowed: true, reasons: [], holdReason: decision.reason, convictionEnabled: convictionOn });

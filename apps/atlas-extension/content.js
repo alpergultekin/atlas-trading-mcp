@@ -1408,6 +1408,16 @@
     return false;
   }
 
+  // Atlas empties the amount once it takes an order; a card that keeps it may be showing an error.
+  async function closeSubmittedCard(amountNode, trace) {
+    const emptied = () => !(Number(String(amountNode.value || "").replace(/[^\d.]/g, "")) > 0);
+    if (!await waitFor(emptied, CONFIRM_TIMEOUT_MS)) return;
+    const close = visibleNodes('[data-gtm-handle="order-popover-close"]')[0];
+    if (!close) return;
+    close.click();
+    trace.push({ step: "close-card", ok: true, detail: "Emir kartı kapatıldı" });
+  }
+
   const NOTIFICATION_BUTTON = '[data-gtm-handle="nav-notification-center-open"]';
   const NOTIFICATION_TIMEOUT_MS = 2500;
 
@@ -1471,16 +1481,106 @@
     });
   }
 
+  const VIEW_TAB = '[data-gtm-handle="dashboard-tab-switch"]';
+  const VIEW_CREATE = '[data-gtm-handle="dashboard-create"]';
+  const BOT_VIEW_KEY = "atlasConnectView";
+
+  const viewId = tab => tab?.getAttribute("data-gtm-dashboard-id") || "";
+  const viewTab = id => id ? visibleNodes(VIEW_TAB).find(tab => viewId(tab) === id) : null;
+
+  function storedBotView(id) {
+    try {
+      if (id) window.localStorage.setItem(BOT_VIEW_KEY, id);
+      return window.localStorage.getItem(BOT_VIEW_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  // Switches to a view and says what it holds: a chart, an empty grid, or something else.
+  async function showView(id) {
+    viewTab(id)?.click();
+    await waitMs(400);
+    const content = () => visibleNodes(CHART_TRIGGER)[0] ? "chart"
+      : visibleNodes('[data-gtm-handle="empty-grid-template-select"]')[0] ? "empty" : "";
+    return await waitFor(content, 2000) || "";
+  }
+
+  async function createView() {
+    const create = visibleNodes(VIEW_CREATE)[0];
+    if (!create) return "";
+    const known = new Set(visibleNodes(VIEW_TAB).map(viewId));
+    create.click();
+    return viewId(await waitFor(() => visibleNodes(VIEW_TAB).find(tab => !known.has(viewId(tab)))));
+  }
+
+  // The bot's view is chosen once and then reused: one that already has a chart, else an empty one,
+  // else a new one. With none of these the chart is added to the current view.
+  async function openBotView(order, trace) {
+    const current = viewId(visibleNodes(VIEW_TAB).find(tab => tab.getAttribute("data-gtm-active") === "true"));
+    let target = viewId(viewTab(storedBotView()));
+    if (!target) {
+      let empty = "";
+      for (const id of visibleNodes(VIEW_TAB).map(viewId).filter(id => id && id !== current)) {
+        const held = await showView(id);
+        if (held === "chart") { target = id; break; }
+        if (held === "empty" && !empty) empty = id;
+      }
+      target = target || empty || await createView();
+      if (!target) {
+        if (current) await showView(current);
+        return;
+      }
+      storedBotView(target);
+    }
+    await showView(target);
+    if (current && current !== target) order.returnViewId = current;
+    trace.push({ step: "view", ok: true, detail: "Bot görünümü açıldı" });
+    await waitFor(() => visibleNodes(CHART_TRIGGER)[0] || visibleNodes('[data-gtm-handle="module-add-open"]')[0]);
+  }
+
+  // Atlas is a workspace of modules; without a chart there is nothing to search or order from.
+  async function addChartModule(trace) {
+    const open = visibleNodes('[data-gtm-handle="module-add-open"]')[0];
+    if (!open) return null;
+    open.click();
+    const choice = await waitFor(() => visibleNodes('[data-gtm-handle="module-add-select"]')
+      .find(node => cellText(node).trim().startsWith("Gelişmiş grafik")));
+    if (!choice) {
+      pressEscape();
+      return "Atlas modül listesinde Gelişmiş grafik bulunamadı";
+    }
+    choice.click();
+    if (!await waitFor(() => visibleNodes(CHART_TRIGGER)[0])) return "Atlas grafiği eklenemedi";
+    trace.push({ step: "add-chart", ok: true, detail: "Gelişmiş grafik modülü eklendi" });
+    return null;
+  }
+
   // Brings the order's symbol onto the chart with its order form open. Returns a reason on failure.
   // Screens without a chart are left to the existing symbol check. Nothing here submits an order.
   async function openOrderSymbol(order, trace) {
     const symbol = String(order?.symbol || "");
-    const trigger = visibleNodes(CHART_TRIGGER)[0];
-    if (!trigger) return null;
     const formOpen = () => visibleNodes(ORDER_SUBMIT).length > 0;
+    if (!visibleNodes(CHART_TRIGGER)[0] && !formOpen()) {
+      await openBotView(order, trace);
+    }
+    if (!visibleNodes(CHART_TRIGGER)[0] && !formOpen()) {
+      const failure = await addChartModule(trace);
+      if (failure) return failure;
+    }
+    const trigger = visibleNodes(CHART_TRIGGER)[0];
+    if (!trigger) {
+      // Without this line a failure here looks like a plain symbol mismatch.
+      const count = selector => visibleNodes(selector).length;
+      if (!formOpen()) trace.push({ step: "add-chart", ok: false, detail: `grafik açılamadı · ${location.pathname || ""} · sekme ${count(VIEW_TAB)} · yeni görünüm ${count(VIEW_CREATE)} · modül ekle ${count('[data-gtm-handle="module-add-open"]')}` });
+      return null;
+    }
     if (chartSymbol() === symbol && formOpen()) return null;
     if (formOpen()) {
-      pressEscape();
+      // Escape does not close the Atlas order card; its close button does.
+      const close = visibleNodes('[data-gtm-handle="order-popover-close"]')[0];
+      if (close) close.click();
+      else pressEscape();
       if (!await waitFor(() => !formOpen())) return "Açık emir formu kapatılamadı";
     }
 
@@ -1561,25 +1661,30 @@
       trace.push({ step: "amount", ok: false, detail: "Tutar alanı yok" });
       return reject("Tutar veya adet alanı bulunamadı");
     }
-    const amountValue = String(order.notionalUsd);
-    setNativeValue(amountNode, amountValue);
+    // Atlas reads Turkish numbers: a dot groups thousands, so "99.61" would become 9961.
+    setNativeValue(amountNode, String(order.notionalUsd).replace(".", ","));
+    // A refused order must not leave an amount behind that a click could still send.
+    const rejectFilled = message => {
+      setNativeValue(amountNode, "");
+      return reject(message);
+    };
     const readBack = String(amountNode.value || "");
-    const numeric = Number(String(readBack).replace(",", ".").replace(/[^\d.]/g, ""));
-    if (!(numeric > 0) || Math.abs(numeric - Number(amountValue)) > 0.011) {
+    const numeric = Number(readBack.replace(/[^\d,]/g, "").replace(",", "."));
+    if (!(numeric > 0) || Math.abs(numeric - order.notionalUsd) > 0.011) {
       trace.push({ step: "amount", ok: false, detail: readBack });
-      return reject("Tutar alanı yazılan değeri tutmadı");
+      return rejectFilled("Tutar alanı yazılan değeri tutmadı");
     }
     trace.push({ step: "amount", ok: true, detail: readBack });
     const priceNode = resolvePriceNode(selectors.priceSelector);
     const visiblePrice = parsePrice(readNodePrice(priceNode));
     if (!(order.expectedPrice > 0) || !(visiblePrice > 0)) {
       trace.push({ step: "price", ok: false, detail: "Fiyat okunamadı" });
-      return reject("Görünen fiyat veya beklenen fiyat okunamadı");
+      return rejectFilled("Görünen fiyat veya beklenen fiyat okunamadı");
     }
     const slip = Math.abs(visiblePrice - order.expectedPrice) / order.expectedPrice * 100;
     if (slip > Number(order.maxSlippagePercent)) {
       trace.push({ step: "price", ok: false, detail: `Sapma %${slip.toFixed(2)}` });
-      return reject(`Fiyat sapması limiti aşıldı · %${slip.toFixed(2)} > %${order.maxSlippagePercent}`);
+      return rejectFilled(`Fiyat sapması limiti aşıldı · %${slip.toFixed(2)} > %${order.maxSlippagePercent}`);
     }
     trace.push({ step: "price", ok: true, detail: `$${visiblePrice}` });
     const submitNode = (() => {
@@ -1592,11 +1697,11 @@
     })();
     if (!submitNode || !isVisible(submitNode)) {
       trace.push({ step: "submit", ok: false, detail: "Gönder düğmesi yok" });
-      return reject("Emri Gönder düğmesi bulunamadı");
+      return rejectFilled("Emri Gönder düğmesi bulunamadı");
     }
     if (submitNode.disabled || submitNode.getAttribute("aria-disabled") === "true") {
       trace.push({ step: "submit", ok: false, detail: "Gönder düğmesi kapalı" });
-      return reject("Emri Gönder düğmesi etkin değil");
+      return rejectFilled("Emri Gönder düğmesi etkin değil");
     }
     trace.push({ step: "submit", ok: true, detail: "Gönder düğmesi hazır" });
     if (order.mode === "browser_dry_run") {
@@ -1614,6 +1719,11 @@
     } catch {
       // The submit click already happened, so this can never be reported as rejected.
       trace.push({ step: "confirm", ok: false, detail: "Onay penceresi okunamadı" });
+    }
+    try {
+      await closeSubmittedCard(amountNode, trace);
+    } catch {
+      // Closing is cosmetic; the order result must still be reported.
     }
     const reason = "Emir gönderildi · gerçekleşmeyi Atlas bildirimlerinden kontrol edip işaretleyin";
     return { status: "submitted", reason, neden: reason, trace, clickedSubmit: true, clickedConfirm, limitPrice };
@@ -1682,7 +1792,10 @@
       return true;
     }
     if (message?.type === "atlas:execute-order") {
-      executeBrowserOrder(message.order, message.schema).then(result => {
+      executeBrowserOrder(message.order, message.schema).finally(() => {
+        // A Dry-Run stays on the bot view so the filled form can be checked.
+        if (message.order?.mode === "browser_live") viewTab(message.order.returnViewId)?.click();
+      }).then(result => {
         sendRuntimeMessage({ type: "atlas:order-result", clientOrderId: message.order?.clientOrderId, result });
       }).catch(error => {
         sendRuntimeMessage({

@@ -86,8 +86,11 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
       capturedAt: clip(source.baseline.capturedAt, 40)
     } : null,
     filledQuantity: Number(source.filledQuantity) > 0 ? Number(source.filledQuantity) : null,
+    notifiedAt: typeof source.notifiedAt === "string" ? source.notifiedAt : null,
     limitPrice: Number(source.limitPrice) > 0 ? Number(source.limitPrice) : null,
     appliedAt: typeof source.appliedAt === "string" ? source.appliedAt : null,
+    // Set on bot Dry-Run orders, which enter the sleeve ledger only once the form was really filled.
+    bookOnResult: source.bookOnResult === true,
     awaitingReport: source.awaitingReport === true,
     trace: Array.isArray(source.trace) ? source.trace.slice(0, 20).map(step => ({
       step: clip(step?.step || step?.name, 40),
@@ -298,24 +301,47 @@ export function createBrowserOrderQueue({
       await persist();
       return { ...order, trace: [...order.trace] };
     },
-    async confirmFill(clientOrderId, quantity, evidence = "Atlas portföyünde adet değişimi görüldü") {
+    // A live order counts as filled only when both the portfolio and the Atlas notification show it.
+    async noteEvidence(clientOrderId, { quantity, notified } = {}) {
       const order = find(clientOrderId);
-      if (order?.mode !== "browser_live" || order.status !== "submitted" || !(quantity > 0)) return;
-      order.status = "filled";
-      order.awaitingReport = false;
-      order.filledQuantity = quantity;
-      order.completedAt = nowIso(nowFn);
-      order.reason = evidence;
+      if (order?.mode !== "browser_live" || order.status !== "submitted") return false;
+      const newQuantity = quantity > 0 && !order.filledQuantity;
+      const newNotice = notified === true && !order.notifiedAt;
+      if (!newQuantity && !newNotice) return false;
+      if (newQuantity) order.filledQuantity = quantity;
+      if (newNotice) order.notifiedAt = nowIso(nowFn);
+      if (order.filledQuantity && order.notifiedAt) {
+        order.status = "filled";
+        order.awaitingReport = false;
+        order.completedAt = nowIso(nowFn);
+        order.reason = "Atlas portföyü ve bildirimi emri doğruladı";
+      } else {
+        order.reason = order.notifiedAt
+          ? "Bildirim geldi · portföy teyidi bekleniyor"
+          : "Portföyde görüldü · bildirim teyidi bekleniyor";
+      }
       order.neden = order.reason;
       await persist();
+      return order.status === "filled";
     },
     unresolvedLive(sleeveId) {
       expireStale();
       return orders.filter(order => isUnresolvedLiveOrder(order) && (!sleeveId || order.sleeveId === sleeveId));
     },
     unappliedFills() {
-      return orders.filter(order => order.mode === "browser_live" && order.status === "filled" && !order.appliedAt)
-        .map(order => ({ ...order }));
+      return orders.filter(order => !order.appliedAt && (
+        (order.mode === "browser_live" && order.status === "filled") ||
+        (order.mode === "browser_dry_run" && order.status === "dry_run_ok" && order.bookOnResult)
+      )).map(order => ({ ...order }));
+    },
+    inFlightDryRun(sleeveId) {
+      expireStale();
+      return orders.find(order => order.sleeveId === sleeveId && order.bookOnResult
+        && (order.status === "pending" || order.status === "claimed")) || null;
+    },
+    recentlyRejected(sleeveId, symbol, side, withinMs) {
+      return orders.some(order => order.sleeveId === sleeveId && order.symbol === symbol && order.side === side
+        && order.status === "rejected" && nowFn() - Date.parse(order.completedAt) < withinMs);
     },
     async markApplied(clientOrderId) {
       const order = find(clientOrderId);
