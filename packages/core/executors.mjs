@@ -40,6 +40,7 @@ export function createBrokerExecutor() {
 
 export function liveGuardrailBlock({
   mode,
+  side,
   notionalUsd,
   killSwitch = false,
   liveGuardrails,
@@ -52,10 +53,13 @@ export function liveGuardrailBlock({
   const maxValue = Number(rails.maxLiveOrderValue);
   const maxPerDay = Number(rails.maxLiveOrdersPerDay);
   if (!(Number(notionalUsd) > 0)) return "Canlı emir tutarı geçersiz";
-  if (Number.isFinite(maxValue) && Number(notionalUsd) > maxValue + 1e-8) {
+  // The value cap limits new exposure. A position that gained value must still be sellable.
+  const isExit = side === "sell" || side === "stop";
+  if (!isExit && Number.isFinite(maxValue) && Number(notionalUsd) > maxValue + 1e-8) {
     return `Canlı emir tutarı limiti aşıldı · en fazla $${maxValue}`;
   }
-  if (Number.isFinite(maxPerDay) && liveOrdersToday >= maxPerDay) {
+  // Nor may a used-up daily allowance hold back a stop-loss; the Kill Switch above still does.
+  if (!isExit && Number.isFinite(maxPerDay) && liveOrdersToday >= maxPerDay) {
     return `Günlük canlı emir limiti doldu · en fazla ${maxPerDay}`;
   }
   if (rails.requireDomCalibration !== false && !isDomCalibrationValid(schema)) {
@@ -87,6 +91,7 @@ export function createBrowserOrderExecutor({
       if (live) {
         const blocked = liveGuardrailBlock({
           mode: "browser_live",
+          side: order?.side,
           notionalUsd,
           killSwitch: Boolean(policy?.killSwitch),
           liveGuardrails: policy?.liveGuardrails,

@@ -345,8 +345,16 @@ export function createBotService({
         sleeve.lastReason = neden;
         return { blocked: true, neden };
       }
+      // Sells skip the value cap, so they may never exceed what the bot itself holds.
+      const held = sleeve.ledger.positions.find(item => item.symbol === order.symbol)?.quantity || 0;
+      if (order.side === "sell" && !(Number(order.quantity) <= held + 1e-8)) {
+        const neden = `Botun elindeki adetten fazla canlı satış gönderilmez · ${order.symbol}`;
+        sleeve.lastReason = neden;
+        return { blocked: true, neden };
+      }
       const blocked = liveGuardrailBlock({
         mode,
+        side: order.side,
         notionalUsd,
         killSwitch: policy.killSwitch,
         liveGuardrails: policy.liveGuardrails,
