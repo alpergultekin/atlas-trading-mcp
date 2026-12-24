@@ -7,7 +7,6 @@ const contentScript = await readFile(new URL("../apps/atlas-extension/content.js
 
 test("content.js tears down cleanly when chrome.runtime.sendMessage throws Extension context invalidated", () => {
   const listeners = [];
-  let disconnected = 0;
   let clearedTimeouts = 0;
   let clearedIntervals = 0;
   const body = {
@@ -25,16 +24,13 @@ test("content.js tears down cleanly when chrome.runtime.sendMessage throws Exten
       }
     }
   };
-  class MutationObserverMock {
-    observe() {}
-    disconnect() { disconnected += 1; }
-  }
   const context = {
     document,
     chrome,
     location: { origin: "https://atlas.getmidas.com" },
     getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
-    MutationObserver: MutationObserverMock,
+    requestIdleCallback(callback) { callback({ didTimeout: false, timeRemaining: () => 50 }); return 1; },
+    cancelIdleCallback() { clearedTimeouts += 1; },
     setTimeout: () => 11,
     clearTimeout() { clearedTimeouts += 1; },
     setInterval: () => 22,
@@ -46,6 +42,4 @@ test("content.js tears down cleanly when chrome.runtime.sendMessage throws Exten
   assert.equal(context.__atlasTradingBridgeInstalled, true);
   assert.doesNotThrow(() => listeners[0]({ type: "atlas:begin-capture" }));
   assert.equal(context.__atlasTradingBridgeInstalled, false);
-  assert.ok(disconnected >= 1);
-  assert.ok(clearedIntervals >= 1);
 });

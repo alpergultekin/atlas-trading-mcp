@@ -157,8 +157,8 @@ test("background.js probes once, cools down, injects only when the receiver is m
   vm.runInNewContext(backgroundScript, context);
   await new Promise(resolve => setTimeout(resolve, 0));
 
-  await waitFor(() => intervals.some(item => item.ms === 1500));
-  const orderPoll = intervals.find(item => item.ms === 1500);
+  await waitFor(() => intervals.some(item => item.ms === 4000));
+  const orderPoll = intervals.find(item => item.ms === 4000);
   assert.equal(typeof orderPoll?.fn, "function");
   orderPoll.fn();
   await waitFor(() => posts.some(body => body.probeRequested === false && Array.isArray(body.candidates)));

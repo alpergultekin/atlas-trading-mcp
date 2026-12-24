@@ -159,11 +159,14 @@ function runSnapshot(document, stats) {
       return { display: "block", visibility: "visible", opacity: "1", position: "static" };
     },
     MutationObserver: class { observe() {} disconnect() {} },
+    requestIdleCallback(callback) { callback({ didTimeout: false, timeRemaining: () => 50 }); return 1; },
+    cancelIdleCallback() {},
     setTimeout: () => 1,
     clearTimeout() {},
     setInterval: () => 1,
     clearInterval() {},
-    Node: { TEXT_NODE: 3 }
+    Node: { TEXT_NODE: 3 },
+    NodeFilter: { SHOW_TEXT: 4 }
   };
   context.globalThis = context;
   vm.runInNewContext(contentScript, context);

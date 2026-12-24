@@ -14,7 +14,7 @@ Herkese açık kaynak kod deposu [github.com/alpergultekin/atlas-trading-mcp](ht
 - Eklenti ile yerel uygulama arasındaki iletişim Chrome Native Messaging ile yapılır. Herkese açık sunucu gerekmez.
 - Yerel dashboard yalnızca `127.0.0.1` adresinde çalışır.
 - Uygulamanın yerel takip listesine ABD veya BIST piyasasından hisse, ETF ya da diğer semboller eklenebilir. Liste bu tarayıcının yerel depolamasında kalır ve semboller Atlas'a otomatik eklenmez. Fiyat, yalnızca sembol Atlas'ın kendi görünür takip listesinde yer alırsa alınır.
-- `capturedAt`, tarayıcının görünür tabloyu okuduğu yerel zamandır. Kaynak piyasanın veri zamanını göstermez. Köprü aktifken DOM yerel olarak 10 saniyede bir kontrol edilir. Bu, Atlas fiyat güncelleme sıklığını garanti etmez.
+- `capturedAt`, tarayıcının görünür tabloyu okuduğu yerel zamandır. Kaynak piyasanın veri zamanını göstermez. Köprü aktifken DOM yerel olarak 15 saniyede bir kontrol edilir. Bu, Atlas fiyat güncelleme sıklığını garanti etmez.
 - ABD ve BIST değerleri tek para biriminde değilse dashboard toplam veya karşılaştırmalı grafik üretmez. Kaynak satırındaki para birimi belirsizse satırda `?` işareti görülür.
 - Araştırma analizi, yapılandırılmış LLM sağlayıcılarına (Gemini, OpenRouter, Groq, Cloudflare ve isteğe bağlı yerel model) piyasa verisi gönderebilir. Gerçek emir yürütme bağlantısı yoktur. MCP çıktısı, MCP istemcisi tarafından modele gönderilebilir. Sağlayıcı gizlilik ayarlarını inceleyin.
 - Paper trading ile canlı emir yürütme ayrı kalmalıdır. Canlı işlem için izinli ve belgelenmiş aracı kurum arayüzü ve ayrıca etkinleştirilen bir işlem adaptörü gerekir.

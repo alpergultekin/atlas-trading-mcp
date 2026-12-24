@@ -3,9 +3,10 @@
   if (globalThis.__atlasTradingBridgeInstalled) return;
   globalThis.__atlasTradingBridgeInstalled = true;
 
-  let observer;
   let timer;
-  let captureInterval;
+  let idleHandle = null;
+  let idleHandleIsTimeout = false;
+  let pendingSnapshot = null;
   let active = false;
   const lastPayloadByType = new Map();
   const lastCapturedAtByType = new Map();
@@ -14,20 +15,21 @@
     return /Extension context invalidated/i.test(String(err?.message || err || ""));
   }
 
+  function cancelIdleSnapshot() {
+    if (idleHandle == null) return;
+    if (idleHandleIsTimeout) clearTimeout(idleHandle);
+    else if (typeof cancelIdleCallback === "function") cancelIdleCallback(idleHandle);
+    idleHandle = null;
+    pendingSnapshot = null;
+  }
+
   function teardownInvalidated() {
     active = false;
-    if (observer) {
-      try { observer.disconnect(); } catch { /* already gone */ }
-      observer = undefined;
-    }
     if (timer) {
       clearTimeout(timer);
       timer = undefined;
     }
-    if (captureInterval) {
-      clearInterval(captureInterval);
-      captureInterval = undefined;
-    }
+    cancelIdleSnapshot();
     globalThis.__atlasTradingBridgeInstalled = false;
   }
 
@@ -45,9 +47,9 @@
   }
 
   const normalize = text => (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("tr-TR").replace(/ı/g, "i").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
-  const cellText = cell => (cell.innerText || cell.textContent || "").replace(/\s+/g, " ").trim().slice(0, 128);
-  const CAPTURE_DEBOUNCE_MS = 3000;
-  const CAPTURE_MIN_GAP_MS = 2500;
+  const cellText = cell => (cell?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 128);
+  const CAPTURE_MIN_GAP_MS = 8000;
+  const TEXT_NODE_VISIT_CAP = 2500;
   let lastSnapshotAt = 0;
   const isVisible = element => {
     if (!element || element.hidden) return false;
@@ -68,7 +70,9 @@
   };
 
   const WATCHLIST_TITLES = ["takip listesi", "takip listesi sec", "takip ettiklerim", "watchlist"];
-  const TOOLBAR_SELECTOR = "h1, h2, h3, h4, [role='heading'], button, [role='combobox'], [aria-label], [role='columnheader'], header, [role='toolbar']";
+  const WATCHLIST_ROOT_SELECTOR = "h1, h2, h3, h4, [role='heading'], [role='combobox'], [aria-label=\"Takip listesi seç\"], header, [role='toolbar']";
+  const TOOLBAR_LABEL_SELECTOR = "h1, h2, h3, h4, [role='heading'], button, [role='combobox'], [role='columnheader'], header, [role='toolbar']";
+  const HEADER_SCAN_SELECTOR = "th, [role='columnheader'], header, thead, [data-slot*='header']";
   const SNAPSHOT_BUDGET_MS = 20;
   const SNAPSHOT_NODE_CAP = 12000;
   const WATCHLIST_LABEL_CAP = 64;
@@ -101,7 +105,17 @@
   }
 
   function queryAllFrom(root, selector) {
-    try { return [...(root?.querySelectorAll?.(selector) || [])]; } catch { return []; }
+    try { return root?.querySelectorAll?.(selector) || []; } catch { return []; }
+  }
+
+  function forEachNode(list, visit, cap = Number.POSITIVE_INFINITY) {
+    let count = 0;
+    for (const node of list || []) {
+      if (count >= cap) break;
+      visit(node, count);
+      count += 1;
+    }
+    return count;
   }
 
   function isInside(root, element) {
@@ -158,11 +172,11 @@
     if (toolbarLabelMemo.has(root)) return toolbarLabelMemo.get(root);
     const labels = [];
     const seen = new Set();
-    for (const node of queryAllFrom(root, TOOLBAR_SELECTOR).slice(0, WATCHLIST_LABEL_CAP * 2)) {
+    forEachNode(queryAllFrom(root, TOOLBAR_LABEL_SELECTOR), node => {
       considerToolbarNode(node, labels, seen);
-      if (snapshotBudgetExceeded()) break;
-    }
-    const shells = queryAllFrom(root, "header, [role='toolbar']").slice(0, 8);
+    }, WATCHLIST_LABEL_CAP * 2);
+    const shells = [];
+    forEachNode(queryAllFrom(root, "header, [role='toolbar']"), shell => shells.push(shell), 8);
     if (root.tagName === "HEADER" || root.getAttribute?.("role") === "toolbar") shells.unshift(root);
     for (const shell of shells) {
       for (const child of [...(shell.children || [])].slice(0, 24)) {
@@ -202,13 +216,13 @@
         markers.push(node);
       }
     };
-    for (const node of queryAllFrom(document, TOOLBAR_SELECTOR).slice(0, 200)) {
+    forEachNode(queryAllFrom(document, WATCHLIST_ROOT_SELECTOR), node => {
       considerMarker(node);
-    }
-    for (const header of queryAllFrom(document, "header, [role='toolbar']").slice(0, 24)) {
+    }, 200);
+    forEachNode(queryAllFrom(document, "header, [role='toolbar']"), header => {
       considerMarker(header);
       for (const node of collectDescendants(header, 40, { budget: false })) considerMarker(node);
-    }
+    }, 24);
     const roots = [];
     const seenRoots = new Set();
     for (const marker of markers) {
@@ -246,25 +260,92 @@
     return null;
   }
 
+  function considerLabelElement(element, wanted, result, seen) {
+    if (!element || seen.has(element)) return;
+    const raw = (element.textContent || "").trim();
+    if (!raw || raw.length > 32) return;
+    if ((element.children || []).length > 1) return;
+    const label = wanted.get(normalize(raw));
+    if (!label) return;
+    if (!isVisible(element)) return;
+    seen.add(element);
+    result[label].push(element);
+  }
+
+  function collectShortTextParents(root, cap = TEXT_NODE_VISIT_CAP) {
+    const parents = [];
+    const seen = new Set();
+    const visitCap = Math.max(1, cap);
+    if (typeof document.createTreeWalker === "function") {
+      const walkerRoot = root === document ? document.body : root;
+      if (!walkerRoot) return parents;
+      const showText = typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4;
+      const walker = document.createTreeWalker(walkerRoot, showText);
+      let visited = 0;
+      let node = walker.nextNode();
+      while (node && visited < visitCap) {
+        visited += 1;
+        const value = (node.nodeValue || "").trim();
+        if (value && value.length <= 32) {
+          const parent = node.parentElement;
+          if (parent && !seen.has(parent)) {
+            seen.add(parent);
+            parents.push(parent);
+          }
+        }
+        node = walker.nextNode();
+      }
+      return parents;
+    }
+    const start = root === document ? document.body : root;
+    const stack = [];
+    for (const child of start?.children || []) stack.push(child);
+    let visited = 0;
+    while (stack.length && visited < visitCap) {
+      const element = stack.pop();
+      visited += 1;
+      const children = element?.children || [];
+      if (!children.length) {
+        const value = (element.textContent || "").trim();
+        if (value && value.length <= 32 && !seen.has(element)) {
+          seen.add(element);
+          parents.push(element);
+        }
+        continue;
+      }
+      for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+    }
+    return parents;
+  }
+
   function exactTextNodeMap(root, labels) {
     const wanted = new Map(labels.map(label => [normalize(label), label]));
     const result = Object.fromEntries(labels.map(label => [label, []]));
-    for (const element of queryAllFrom(root, "th, td, span, div, [role='columnheader']")) {
-      if (noteVisit()) break;
-      const raw = (element.textContent || "").trim();
-      if (!raw || raw.length > 32) continue;
-      if (element.children.length > 1) continue;
-      const label = wanted.get(normalize(raw));
-      if (!label) continue;
-      if (!isVisible(element)) continue;
-      result[label].push(element);
+    const seen = new Set();
+    if (root === document) {
+      forEachNode(queryAllFrom(document, HEADER_SCAN_SELECTOR), container => {
+        if (noteVisit()) return;
+        considerLabelElement(container, wanted, result, seen);
+        for (const child of collectDescendants(container, 80, { budget: false })) {
+          considerLabelElement(child, wanted, result, seen);
+        }
+      });
+      for (const parent of collectShortTextParents(document, TEXT_NODE_VISIT_CAP)) {
+        if (noteVisit()) break;
+        considerLabelElement(parent, wanted, result, seen);
+      }
+    } else {
+      for (const element of collectDescendants(root, WATCHLIST_DESCENDANT_CAP, { budget: true })) {
+        considerLabelElement(element, wanted, result, seen);
+      }
     }
     for (const label of labels) {
-      result[label].sort((a, b) => {
-        const left = a.getBoundingClientRect();
-        const right = b.getBoundingClientRect();
-        return left.width * left.height - right.width * right.height;
+      const ranked = result[label].map(element => {
+        const rect = element.getBoundingClientRect();
+        return { element, area: rect.width * rect.height };
       });
+      ranked.sort((a, b) => a.area - b.area);
+      result[label] = ranked.map(item => item.element);
     }
     return result;
   }
@@ -348,11 +429,13 @@
               const symbol = symbolRows.find(item => Math.abs(item.top - rowRect.top) <= 2)?.symbol;
               if (!symbol) continue;
               const cells = [...numericRow.children];
+              const cellRects = cells
+                .map(element => ({ element, rect: element.getBoundingClientRect() }))
+                .filter(item => item.rect.width > 0 && item.rect.height > 0);
               const valuesByField = {};
               for (const header of headerInfo) {
-                const cell = cells
-                  .map(element => ({ element, rect: element.getBoundingClientRect() }))
-                  .filter(item => item.rect.width > 0 && item.rect.height > 0)
+                const cell = cellRects
+                  .slice()
                   .sort((a, b) => Math.abs((a.rect.left + a.rect.right) / 2 - (header.left + header.right) / 2) - Math.abs((b.rect.left + b.rect.right) / 2 - (header.left + header.right) / 2))[0];
                 if (cell) valuesByField[header.field] = cellText(cell.element);
               }
@@ -474,10 +557,13 @@
       };
       const root = roots.find(candidate => isInside(candidate, element)) || element;
       if (periodCache.has(root)) return periodCache.get(root);
-      const periods = queryAllFrom(root, "button, [role='columnheader']")
-        .filter(isVisible)
-        .map(node => ({ label: cellText(node), period: map(cellText(node)) }))
-        .filter(item => item.period);
+      const periods = [];
+      for (const node of queryAllFrom(root, "button, [role='columnheader']")) {
+        if (!isVisible(node)) continue;
+        const label = cellText(node);
+        const period = map(label);
+        if (period) periods.push({ label, period });
+      }
       periodCache.set(root, periods);
       return periods;
     }
@@ -538,14 +624,22 @@
         root = root.parentElement;
       }
       if (!root || root === document.body) continue;
-      const symbols = [...root.querySelectorAll('[data-slot="split-table-row"] [data-column-id="symbol"]')].filter(isVisible);
+      const symbols = [];
+      for (const symbolNode of root.querySelectorAll('[data-slot="split-table-row"] [data-column-id="symbol"]')) {
+        if (isVisible(symbolNode)) symbols.push(symbolNode);
+      }
+      const symbolTops = symbols.map(symbolNode => ({
+        symbol: cellText(symbolNode),
+        top: symbolNode.parentElement?.getBoundingClientRect().top
+      }));
       const rows = [];
       for (const row of root.querySelectorAll('[data-slot="split-table-row"]')) {
         const price = row.querySelector('[data-column-id="last"]');
         if (!price || !isVisible(price)) continue;
-        const aligned = symbols.filter(symbol => Math.abs(symbol.parentElement.getBoundingClientRect().top - row.getBoundingClientRect().top) <= 2);
+        const rowTop = row.getBoundingClientRect().top;
+        const aligned = symbolTops.filter(item => Math.abs(item.top - rowTop) <= 2);
         if (aligned.length !== 1) continue;
-        const symbol = cellText(aligned[0]);
+        const symbol = aligned[0].symbol;
         if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol)) continue;
         const returns = columns.map(([id]) => {
           const cell = row.querySelector(`[data-column-id="${id}"]`);
@@ -639,11 +733,11 @@
 
   const PROBE_INTERACTIVE_SELECTOR = "button, input, textarea, select, [role='tab'], [role='button'], [role='textbox'], [role='spinbutton'], [data-testid], [data-gtm-handle], [role='status'], [role='alert']";
   const PROBE_PANEL_SELECTOR = "form, [role='dialog'], [aria-modal='true']";
-  const PROBE_PANEL_HEADER_SELECTOR = "label, h1, h2, h3, [role='heading'], [data-testid], [data-gtm-handle], [data-chart-instrument-price], [aria-label]";
+  const PROBE_PANEL_HEADER_SELECTOR = "label, h1, h2, h3, [role='heading'], [data-testid], [data-gtm-handle], [data-chart-instrument-price]";
   const ORDER_SIDE_LABEL = /^(al|sat|alis|satis|piyasa|limit|buy|sell|market)$/;
 
   function queryAll(selector, root = document) {
-    try { return [...(root.querySelectorAll?.(selector) || [])]; } catch { return []; }
+    try { return root.querySelectorAll?.(selector) || []; } catch { return []; }
   }
 
   function collectOpenShadowRoots(scope) {
@@ -767,14 +861,11 @@
   function probeOrderPanel() {
     const scopes = collectProbeScopes();
     const panels = findOrderPanelRoots(scopes);
-    const nodes = [
-      ...queryAllScopes(PROBE_INTERACTIVE_SELECTOR, scopes),
-      ...panels.flatMap(panel => queryAll(PROBE_PANEL_HEADER_SELECTOR, panel))
-    ];
     const candidates = [];
     const seen = new Set();
-    for (const element of nodes) {
-      if (!isVisible(element)) continue;
+    const visitProbeNode = element => {
+      if (candidates.length >= 80) return;
+      if (!isVisible(element)) return;
       const text = cellText(element);
       const tag = element.tagName.toLowerCase();
       const candidate = {
@@ -794,12 +885,15 @@
         selector: stableSelector(element)
       };
       const kinds = classifyProbeCandidate(candidate);
-      if (!kinds.length) continue;
+      if (!kinds.length) return;
       const key = `${candidate.selector}|${candidate.text}|${kinds.join(",")}`;
-      if (seen.has(key)) continue;
+      if (seen.has(key)) return;
       seen.add(key);
       candidates.push({ ...candidate, kinds });
-      if (candidates.length >= 80) break;
+    };
+    for (const element of queryAllScopes(PROBE_INTERACTIVE_SELECTOR, scopes)) visitProbeNode(element);
+    for (const panel of panels) {
+      for (const element of queryAll(PROBE_PANEL_HEADER_SELECTOR, panel)) visitProbeNode(element);
     }
     return {
       schema: "atlas.order-panel-probe.v1",
@@ -905,10 +999,12 @@
     return { status: "submitted", reason: "Tarayıcı emri gönderildi", neden: "Tarayıcı emri gönderildi", trace, clickedSubmit: true };
   }
 
-  function sendSnapshot({ force = false } = {}) {
+  function sendSnapshot({ force = false, manual = false } = {}) {
     if (!active) return;
     if (!force && document.hidden) return;
-    lastSnapshotAt = Date.now();
+    const now = Date.now();
+    if (!manual && lastSnapshotAt && now - lastSnapshotAt < CAPTURE_MIN_GAP_MS) return;
+    lastSnapshotAt = now;
     beginSnapshotPass();
     const quotes = extractVisibleQuoteTable();
     const positions = snapshotBudgetExceeded() ? null : extractVisibleTable();
@@ -921,15 +1017,26 @@
     if (quotes?.rows?.length) sendTable(quotes, "atlas.visible-quotes.v1", { force });
   }
 
-  function scheduleCapture() {
-    if (!active || timer || document.hidden) return;
-    const elapsed = Date.now() - lastSnapshotAt;
-    const wait = Math.max(CAPTURE_DEBOUNCE_MS, CAPTURE_MIN_GAP_MS - elapsed);
-    timer = setTimeout(() => {
-      timer = null;
-      if (document.hidden) return;
-      sendSnapshot();
-    }, wait);
+  function scheduleIdleSnapshot(options = {}) {
+    if (!active) return;
+    pendingSnapshot = {
+      force: Boolean(pendingSnapshot?.force || options.force),
+      manual: Boolean(pendingSnapshot?.manual || options.manual)
+    };
+    if (idleHandle != null) return;
+    const run = () => {
+      idleHandle = null;
+      const next = pendingSnapshot || {};
+      pendingSnapshot = null;
+      sendSnapshot(next);
+    };
+    if (typeof requestIdleCallback === "function") {
+      idleHandleIsTimeout = false;
+      idleHandle = requestIdleCallback(run, { timeout: 1500 });
+    } else {
+      idleHandleIsTimeout = true;
+      idleHandle = setTimeout(run, 0);
+    }
   }
 
   try {
@@ -938,23 +1045,11 @@
       active = true;
       lastPayloadByType.clear();
       lastCapturedAtByType.clear();
-      if (observer) observer.disconnect();
-      if (captureInterval) clearInterval(captureInterval);
-      observer = new MutationObserver(scheduleCapture);
-      observer.observe(document.body, { childList: true, subtree: true });
-      captureInterval = setInterval(() => sendSnapshot({ force: true }), 10000);
-      sendSnapshot({ force: true });
+      scheduleIdleSnapshot({ force: true });
     }
     if (message?.type === "atlas:request-snapshot") {
-      if (!active) {
-        active = true;
-        if (observer) observer.disconnect();
-        if (captureInterval) clearInterval(captureInterval);
-        observer = new MutationObserver(scheduleCapture);
-        observer.observe(document.body, { childList: true, subtree: true });
-        captureInterval = setInterval(() => sendSnapshot({ force: true }), 10000);
-      }
-      sendSnapshot({ force: true });
+      if (!active) active = true;
+      scheduleIdleSnapshot({ force: true, manual: message.manual === true });
     }
     if (message?.type === "atlas:probe-order-panel") {
       try {
@@ -980,12 +1075,9 @@
     }
     if (message?.type === "atlas:end-capture") {
       active = false;
-      if (observer) observer.disconnect();
-      observer = undefined;
       if (timer) clearTimeout(timer);
       timer = undefined;
-      if (captureInterval) clearInterval(captureInterval);
-      captureInterval = undefined;
+      cancelIdleSnapshot();
       sendRuntimeMessage({ type: "atlas:bridge-status", status: "stopped" });
     }
   });

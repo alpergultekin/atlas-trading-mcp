@@ -114,6 +114,8 @@ function runCapture({ insideWatchlist = true, insideAssetBoard = false, nestingD
     location: { origin: "https://atlas.getmidas.com" },
     getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
     MutationObserver: MutationObserverMock,
+    requestIdleCallback(callback) { callback({ didTimeout: false, timeRemaining: () => 50 }); return 1; },
+    cancelIdleCallback() {},
     setTimeout: () => 1,
     clearTimeout() {},
     setInterval: () => 1,

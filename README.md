@@ -19,7 +19,7 @@ Public source repository: [github.com/alpergultekin/atlas-trading-mcp](https://g
 - Paper stop thresholds are simulated using visible quotes. Gaps, delayed data, or unavailable quotes may cause simulated results to differ from actual execution. The paper ledger never sends broker orders.
 - The AI Council section currently contains four local rule-based checks. It does not call an AI model or send portfolio data to an external provider.
 - The SOXL wait plan can be applied to Paper Trading. It remains in a no-entry state unless fresh SOXL quotes and usable trend history become available. Applying it sends no order.
-- `capturedAt` means when the browser read the displayed table. It does not give the source-market timestamp. The local reader checks the DOM every 10 seconds while the user-started bridge is active. That does not establish Atlas's quote update cadence.
+- `capturedAt` means when the browser read the displayed table. It does not give the source-market timestamp. The local reader checks the DOM every 15 seconds while the user-started bridge is active. That does not establish Atlas's quote update cadence.
 - The dashboard does not add across currencies or compare positions in a chart when their currency is mixed or unknown.
 - Research analysis can send market data to configured LLM providers (Gemini, OpenRouter, Groq, Cloudflare, and an optional local model). Real-order execution is not connected. MCP outputs can be sent to a model provider by the MCP client, so inspect provider privacy settings before enabling integrations.
 - Paper trading and live execution must remain separate. Any future live execution requires an authorized, documented broker interface and a separately enabled execution adapter.
