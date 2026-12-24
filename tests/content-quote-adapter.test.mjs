@@ -19,25 +19,41 @@ function makeNode({ tag = "DIV", text = "", ariaLabel = null, role = null, width
     },
     getBoundingClientRect() { return { x, y, left: x, right: x + width, top: y, bottom: y + height, width, height }; },
     querySelectorAll(selector) {
-      const all = descendants(this);
-      if (selector === "*") return all;
-      return all.filter(node => {
-        if (selector.includes("[aria-label]") && node.getAttribute("aria-label")) return true;
-        if (selector.includes("div") && node.tagName === "DIV") return true;
-        if (selector.includes("span") && node.tagName === "SPAN") return true;
-        if (selector.includes("button") && node.tagName === "BUTTON") return true;
-        if (selector.includes("[role='combobox']") && node.getAttribute("role") === "combobox") return true;
-        if (selector.includes("[role='cell']") && node.getAttribute("role") === "cell") return true;
-        if (selector.includes("[role='gridcell']") && node.getAttribute("role") === "gridcell") return true;
-        if (selector.includes("[role='heading']") && node.getAttribute("role") === "heading") return true;
-        return false;
-      });
+      return descendants(this).filter(node => matchesSelector(node, selector));
     }
   };
 }
 
 function descendants(root) {
   return root.children.flatMap(child => [child, ...descendants(child)]);
+}
+
+function matchesSimple(node, part) {
+  const token = part.trim();
+  if (!token) return false;
+  if (token === "*") return true;
+  const attrOnly = token.match(/^\[([^\]=]+)(?:=['"]?([^'"\]]+)['"]?)?\]$/);
+  if (attrOnly) {
+    const value = node.getAttribute(attrOnly[1]);
+    if (value == null) return false;
+    return attrOnly[2] == null ? true : value === attrOnly[2];
+  }
+  const tagAttr = token.match(/^([a-zA-Z][\w-]*)\[([^\]=]+)(?:=['"]?([^'"\]]+)['"]?)?\]$/);
+  if (tagAttr) {
+    if (node.tagName !== tagAttr[1].toUpperCase()) return false;
+    const value = node.getAttribute(tagAttr[2]);
+    if (value == null) return false;
+    return tagAttr[3] == null ? true : value === tagAttr[3];
+  }
+  if (/^[a-zA-Z][\w-]*$/.test(token)) return node.tagName === token.toUpperCase();
+  return false;
+}
+
+function matchesSelector(node, selector) {
+  return String(selector || "").split(",").some(part => {
+    const tokens = part.trim().split(/\s+/);
+    return matchesSimple(node, tokens[tokens.length - 1] || "");
+  });
 }
 
 function attach(parent, child) {
@@ -79,17 +95,7 @@ function runCapture({ insideWatchlist = true, insideAssetBoard = false, nestingD
   const document = {
     body,
     querySelectorAll(selector) {
-      const all = descendants(body);
-      if (selector === "*") return all;
-      return all.filter(node => {
-        if (selector.includes("[aria-label]") && node.getAttribute("aria-label")) return true;
-        if (selector.includes("div") && node.tagName === "DIV") return true;
-        if (selector.includes("span") && node.tagName === "SPAN") return true;
-        if (selector.includes("button") && node.tagName === "BUTTON") return true;
-        if (selector.includes("[role='cell']") && node.getAttribute("role") === "cell") return true;
-        if (selector.includes("[role='gridcell']") && node.getAttribute("role") === "gridcell") return true;
-        return false;
-      });
+      return descendants(body).filter(node => matchesSelector(node, selector));
     }
   };
   const chrome = {

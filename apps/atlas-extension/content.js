@@ -67,6 +67,163 @@
     return laidOut || backgroundLaidOut;
   };
 
+  const WATCHLIST_TITLES = ["takip listesi", "takip listesi sec", "takip ettiklerim", "watchlist"];
+  const TOOLBAR_SELECTOR = "h1, h2, h3, h4, [role='heading'], button, [role='combobox'], [aria-label], [role='columnheader'], header, [role='toolbar']";
+  const SNAPSHOT_BUDGET_MS = 20;
+  const SNAPSHOT_NODE_CAP = 12000;
+  const WATCHLIST_LABEL_CAP = 64;
+  const WATCHLIST_DESCENDANT_CAP = 1500;
+  let snapshotStartedAt = 0;
+  let snapshotVisited = 0;
+  let watchlistRootsCache = null;
+  let watchlistModuleMemo = new WeakMap();
+  let toolbarLabelMemo = new WeakMap();
+
+  function snapshotNow() {
+    return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+  }
+
+  function beginSnapshotPass() {
+    snapshotStartedAt = snapshotNow();
+    snapshotVisited = 0;
+    watchlistRootsCache = null;
+    watchlistModuleMemo = new WeakMap();
+    toolbarLabelMemo = new WeakMap();
+  }
+
+  function snapshotBudgetExceeded() {
+    return snapshotStartedAt > 0 && ((snapshotNow() - snapshotStartedAt) > SNAPSHOT_BUDGET_MS || snapshotVisited > SNAPSHOT_NODE_CAP);
+  }
+
+  function noteVisit(count = 1) {
+    snapshotVisited += count;
+    return snapshotBudgetExceeded();
+  }
+
+  function queryAllFrom(root, selector) {
+    try { return [...(root?.querySelectorAll?.(selector) || [])]; } catch { return []; }
+  }
+
+  function isInside(root, element) {
+    if (!root || !element) return false;
+    if (typeof root.contains === "function") return root.contains(element);
+    let current = element;
+    while (current) {
+      if (current === root) return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
+  function ownLabel(element) {
+    const aria = element.getAttribute?.("aria-label");
+    if (aria && aria.trim().length <= 48) return aria;
+    const text = (element.textContent || "").trim();
+    if (text && text.length <= 48) return text;
+    return "";
+  }
+
+  function collectDescendants(root, cap = WATCHLIST_DESCENDANT_CAP, { budget = true } = {}) {
+    const out = [];
+    const stack = [...(root?.children || [])].reverse();
+    while (stack.length && out.length < cap) {
+      if (budget && noteVisit()) break;
+      const node = stack.pop();
+      out.push(node);
+      const children = [...(node.children || [])].reverse();
+      for (const child of children) stack.push(child);
+    }
+    return out;
+  }
+
+  function labelsIndicateWatchlist(labels) {
+    if (labels.some(value => WATCHLIST_TITLES.includes(value))) return true;
+    const assetCount = labels.some(value => /^(?:varlik|asset) \d+$/.test(value));
+    const hasPrice = labels.some(value => ["fiyat", "price"].includes(value));
+    const periods = ["gunluk", "haftalik", "aylik"].every(period => labels.some(value => value === period || value === `% ${period}`));
+    const portfolioField = labels.some(value => /^(?:adet|miktar|quantity|shares|pozisyon|position|ort maliyet|ortalama maliyet|average cost)(?: |$)/.test(value));
+    return Boolean(assetCount && hasPrice && periods && !portfolioField);
+  }
+
+  function considerToolbarNode(node, labels, seen) {
+    if (!node || seen.has(node) || labels.length >= WATCHLIST_LABEL_CAP) return;
+    seen.add(node);
+    const raw = ownLabel(node);
+    if (!raw || !isVisible(node)) return;
+    labels.push(normalize(raw));
+  }
+
+  function toolbarLabels(root) {
+    if (!root) return [];
+    if (toolbarLabelMemo.has(root)) return toolbarLabelMemo.get(root);
+    const labels = [];
+    const seen = new Set();
+    for (const node of queryAllFrom(root, TOOLBAR_SELECTOR).slice(0, WATCHLIST_LABEL_CAP * 2)) {
+      considerToolbarNode(node, labels, seen);
+      if (snapshotBudgetExceeded()) break;
+    }
+    const shells = queryAllFrom(root, "header, [role='toolbar']").slice(0, 8);
+    if (root.tagName === "HEADER" || root.getAttribute?.("role") === "toolbar") shells.unshift(root);
+    for (const shell of shells) {
+      for (const child of [...(shell.children || [])].slice(0, 24)) {
+        considerToolbarNode(child, labels, seen);
+        for (const grand of [...(child.children || [])].slice(0, 8)) considerToolbarNode(grand, labels, seen);
+      }
+    }
+    toolbarLabelMemo.set(root, labels);
+    return labels;
+  }
+
+  function moduleRootFromMarker(marker) {
+    let current = marker?.parentElement || marker;
+    let chosen = current;
+    for (let depth = 0; current && current !== document.body && depth < 12; depth += 1, current = current.parentElement) {
+      const rect = current.getBoundingClientRect?.() || { width: 0, height: 0 };
+      if (rect.width >= 240 && rect.height >= 80) chosen = current;
+      const parent = current.parentElement;
+      if (!parent || parent === document.body) break;
+      const parentRect = parent.getBoundingClientRect?.() || { width: 0, height: 0 };
+      if (chosen && chosen !== marker && parentRect.height > Math.max(rect.height * 1.8, 700) && parentRect.width >= rect.width) break;
+    }
+    return chosen && chosen !== document.body ? chosen : null;
+  }
+
+  function findWatchlistRoots() {
+    if (watchlistRootsCache) return watchlistRootsCache;
+    const markers = [];
+    const seenMarkers = new Set();
+    const considerMarker = node => {
+      if (!node || seenMarkers.has(node) || markers.length >= 16) return;
+      const raw = ownLabel(node);
+      if (!raw) return;
+      const value = normalize(raw);
+      if (WATCHLIST_TITLES.includes(value) || /^(?:varlik|asset) \d+$/.test(value)) {
+        seenMarkers.add(node);
+        markers.push(node);
+      }
+    };
+    for (const node of queryAllFrom(document, TOOLBAR_SELECTOR).slice(0, 200)) {
+      considerMarker(node);
+    }
+    for (const header of queryAllFrom(document, "header, [role='toolbar']").slice(0, 24)) {
+      considerMarker(header);
+      for (const node of collectDescendants(header, 40, { budget: false })) considerMarker(node);
+    }
+    const roots = [];
+    const seenRoots = new Set();
+    for (const marker of markers) {
+      if (!isVisible(marker) && !WATCHLIST_TITLES.includes(normalize(ownLabel(marker)))) continue;
+      const root = moduleRootFromMarker(marker);
+      if (!root || seenRoots.has(root)) continue;
+      if (!labelsIndicateWatchlist(toolbarLabels(root)) && !WATCHLIST_TITLES.includes(normalize(ownLabel(marker)))) continue;
+      seenRoots.add(root);
+      roots.push(root);
+      if (roots.length >= 8) break;
+    }
+    watchlistRootsCache = roots;
+    return roots;
+  }
+
   function extractSemanticTable() {
     const candidates = [...document.querySelectorAll("table, [role='grid'], [role='table']")].filter(isVisible);
     for (const table of candidates) {
@@ -92,10 +249,15 @@
   function exactTextNodeMap(root, labels) {
     const wanted = new Map(labels.map(label => [normalize(label), label]));
     const result = Object.fromEntries(labels.map(label => [label, []]));
-    for (const element of root.querySelectorAll("th, td, span, div, [role='columnheader']")) {
-      if (element.children.length > 1 || !isVisible(element)) continue;
-      const label = wanted.get(normalize(cellText(element)));
-      if (label) result[label].push(element);
+    for (const element of queryAllFrom(root, "th, td, span, div, [role='columnheader']")) {
+      if (noteVisit()) break;
+      const raw = (element.textContent || "").trim();
+      if (!raw || raw.length > 32) continue;
+      if (element.children.length > 1) continue;
+      const label = wanted.get(normalize(raw));
+      if (!label) continue;
+      if (!isVisible(element)) continue;
+      result[label].push(element);
     }
     for (const label of labels) {
       result[label].sort((a, b) => {
@@ -133,8 +295,9 @@
     const labels = ["Varlık", "Adet", "Fiyat", "Ort. Maliyet", "Pozisyon", "Dağılım", "Günlük getiri", "Toplam getiri"];
     const symbolCandidates = exactTextNodeMap(document, ["Varlık"])["Varlık"];
     for (const symbolNode of symbolCandidates) {
+      if (snapshotBudgetExceeded()) return null;
       let root = symbolNode.parentElement;
-      while (root && root !== document.body) {
+      for (let depth = 0; root && root !== document.body && depth < 8; depth += 1, root = root.parentElement) {
         const rect = root.getBoundingClientRect();
         if (rect.width >= 350 && rect.height >= 150) {
           const labelIndex = exactTextNodeMap(root, labels);
@@ -205,7 +368,6 @@
             };
           }
         }
-        root = root.parentElement;
       }
     }
     return null;
@@ -216,22 +378,22 @@
   }
 
   function isWatchlistModule(element) {
-    let current = element.parentElement;
-    // Atlas nests widget rows several layers below the module toolbar. Allow
-    // enough ancestors for the module title to remain in scope after layout changes.
-    for (let depth = 0; current && current !== document.body && depth < 24; depth += 1, current = current.parentElement) {
-      const labels = [...current.querySelectorAll("h1, h2, h3, h4, [role='heading'], button, [role='combobox'], div, span")]
-        .filter(isVisible)
-        .map(node => node.getAttribute("aria-label") || cellText(node))
-        .map(normalize);
-      if (labels.some(value => ["takip listesi", "takip listesi sec", "takip ettiklerim", "watchlist"].includes(value))) return true;
-      const assetCount = labels.some(value => /^(?:varlik|asset) \d+$/.test(value));
-      const hasPrice = labels.some(value => ["fiyat", "price"].includes(value));
-      const periods = ["gunluk", "haftalik", "aylik"].every(period => labels.some(value => value === period || value === `% ${period}`));
-      const portfolioField = labels.some(value => /^(?:adet|miktar|quantity|shares|pozisyon|position|ort maliyet|ortalama maliyet|average cost)(?: |$)/.test(value));
-      if (assetCount && hasPrice && periods && !portfolioField) return true;
+    if (!element) return false;
+    if (watchlistModuleMemo.has(element)) return watchlistModuleMemo.get(element);
+    const roots = findWatchlistRoots();
+    let matched = roots.some(root => isInside(root, element));
+    if (!matched) {
+      let current = element;
+      for (let depth = 0; current && current !== document.body && depth < 12; depth += 1, current = current.parentElement) {
+        if (snapshotBudgetExceeded()) break;
+        if (labelsIndicateWatchlist(toolbarLabels(current))) {
+          matched = true;
+          break;
+        }
+      }
     }
-    return false;
+    watchlistModuleMemo.set(element, matched);
+    return matched;
   }
 
   function quoteHeaderField(label) {
@@ -277,20 +439,28 @@
   }
 
   function extractAccessibleWatchlistRows() {
-    const leafNodes = [...document.querySelectorAll("*")].filter(element => element.children.length === 0);
+    const roots = findWatchlistRoots();
+    if (!roots.length) return null;
+    const leafNodes = [];
+    for (const root of roots) {
+      for (const element of collectDescendants(root, WATCHLIST_DESCENDANT_CAP, { budget: false })) {
+        if ((element.children || []).length === 0) leafNodes.push(element);
+      }
+    }
     const priceNodes = leafNodes.filter(element => {
-      if (!isVisible(element) || !isWatchlistModule(element)) return false;
       const label = normalize(element.getAttribute("aria-label"));
       const rendered = cellText(element);
-      return /^(son fiyat|last price|price)\s+/.test(label) || /^(?:[$€£]\s*|USD\s*|TRY\s*|₺\s*)\d/.test(rendered);
+      if (!(/^(son fiyat|last price|price)\s+/.test(label) || /^(?:[$€£]\s*|USD\s*|TRY\s*|₺\s*)\d/.test(rendered))) return false;
+      return isVisible(element);
     });
     // Atlas may render symbols as a different leaf element than span/div.
     const symbolNodes = leafNodes.filter(element => {
       if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(cellText(element).toUpperCase())) return false;
-      return isVisible(element) && isWatchlistModule(element);
+      return isVisible(element);
     });
     const rows = [];
     const seenSymbols = new Set();
+    const periodCache = new Map();
 
     function periodHeaders(element) {
       const map = label => {
@@ -302,12 +472,14 @@
         if (/^(1y|yillik|yearly)(\s|$)/.test(value)) return "1Y";
         return null;
       };
-      let current = element.parentElement;
-      for (let depth = 0; current && current !== document.body && depth < 24; depth += 1, current = current.parentElement) {
-        const periods = [...current.querySelectorAll("button, [role='columnheader']")].filter(isVisible).map(node => ({ label: cellText(node), period: map(cellText(node)) })).filter(item => item.period);
-        if (periods.length) return periods;
-      }
-      return [];
+      const root = roots.find(candidate => isInside(candidate, element)) || element;
+      if (periodCache.has(root)) return periodCache.get(root);
+      const periods = queryAllFrom(root, "button, [role='columnheader']")
+        .filter(isVisible)
+        .map(node => ({ label: cellText(node), period: map(cellText(node)) }))
+        .filter(item => item.period);
+      periodCache.set(root, periods);
+      return periods;
     }
 
     function visibleRow(element, minWidth, maxWidth) {
@@ -331,7 +503,7 @@
       if (!priceText || !/\d/.test(priceText)) continue;
 
       const row = visibleRow(priceNode, 180, Number.POSITIVE_INFINITY);
-      if (!row || !isWatchlistModule(row)) continue;
+      if (!row || !roots.some(root => isInside(root, row))) continue;
       const rect = row.getBoundingClientRect();
       if (rows.some(item => item.row === row)) continue;
 
@@ -344,7 +516,7 @@
       if (seenSymbols.has(symbol)) continue;
       seenSymbols.add(symbol);
       const periodLabels = periodHeaders(row);
-      const percentValues = [...row.querySelectorAll("*")].filter(element => element.children.length === 0 && isVisible(element)).map(cellText).filter(value => /^[+−-]?\s*\d+(?:[.,]\d+)?\s*%$/.test(value));
+      const percentValues = collectDescendants(row, 80, { budget: false }).filter(element => (element.children || []).length === 0 && isVisible(element)).map(cellText).filter(value => /^[+−-]?\s*\d+(?:[.,]\d+)?\s*%$/.test(value));
       const returns = Object.fromEntries(periodLabels.map((item, index) => [item.period, percentValues[index] || ""]));
       rows.push({ symbol, priceText, returns, row });
     }
@@ -479,7 +651,7 @@
     const hosts = queryAll("button, input, textarea, select, form, [role='dialog'], [aria-modal='true'], [data-testid], [data-gtm-handle]", scope);
     for (const host of hosts) {
       if (host.shadowRoot) roots.push(host.shadowRoot);
-      for (const child of queryAll("*", host)) {
+      for (const child of queryAll("button, input, textarea, select, form, [data-testid], [data-gtm-handle]", host)) {
         if (child.shadowRoot) roots.push(child.shadowRoot);
       }
     }
@@ -737,9 +909,10 @@
     if (!active) return;
     if (!force && document.hidden) return;
     lastSnapshotAt = Date.now();
-    const chartSent = sendVisibleCharts({ force });
-    const positions = extractVisibleTable();
+    beginSnapshotPass();
     const quotes = extractVisibleQuoteTable();
+    const positions = snapshotBudgetExceeded() ? null : extractVisibleTable();
+    const chartSent = sendVisibleCharts({ force });
     if (!positions && !quotes && !chartSent) {
       sendRuntimeMessage({ type: "atlas:bridge-status", status: "no-table" });
       return;
