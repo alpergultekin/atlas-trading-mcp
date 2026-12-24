@@ -477,6 +477,8 @@ function midasNode(fields) {
       if (name === "placeholder") return fields.placeholder || null;
       if (name === "data-testid") return fields.dataTestId || null;
       if (name === "data-gtm-handle") return fields.dataGtmHandle || null;
+      if (name === "data-gtm-dashboard-id") return fields.dashboardId || null;
+      if (name === "data-gtm-active") return fields.dashboardActive || null;
       if (name === "data-chart-instrument-price") return fields.chartPrice ? "" : null;
       if (name === "data-state") return fields.dataState || null;
       if (name === "data-chart-instrument-trigger") return fields.chartTrigger ? "true" : null;
@@ -1514,4 +1516,33 @@ test("without a chart the chart module is added before the order", async () => {
   assert.equal(choice.clicks, 1);
   assert.equal(other.clicks, 0);
   assert.equal(result.status, "dry_run_ok");
+});
+
+test("without a chart a separate view is used and a live order returns to the user's view", async () => {
+  const { dom } = liveDom({});
+  const attach = node => {
+    node.parentElement = dom.root;
+    dom.root.children.push(node);
+    return node;
+  };
+  dom.submit.hidden = true;
+  const tab = (id, active) => midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-tab-switch", dashboardId: id, dashboardActive: active });
+  const mine = attach(tab("mine", "true"));
+  const trigger = midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: "AAPL" })] });
+  let bot = null;
+  const create = attach(midasNode({ tag: "BUTTON", dataGtmHandle: "dashboard-create", onClick: () => {
+    bot = attach(tab("bot", "false"));
+    attach(midasNode({ tag: "BUTTON", dataGtmHandle: "module-add-open", onClick: () => {
+      attach(midasNode({ tag: "BUTTON", text: "Gelişmiş grafik", dataGtmHandle: "module-add-select", onClick: () => {
+        attach(trigger);
+        dom.submit.hidden = false;
+      } }));
+    } }));
+  } }));
+  const result = await runLiveOrder(dom);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(result.status, "submitted");
+  assert.equal(create.clicks, 1);
+  assert.equal(bot.clicks, 1);
+  assert.equal(mine.clicks, 1);
 });

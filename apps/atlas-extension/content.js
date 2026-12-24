@@ -1481,6 +1481,42 @@
     });
   }
 
+  const VIEW_TAB = '[data-gtm-handle="dashboard-tab-switch"]';
+  const VIEW_CREATE = '[data-gtm-handle="dashboard-create"]';
+  const BOT_VIEW_KEY = "atlasConnectView";
+
+  const viewId = tab => tab?.getAttribute("data-gtm-dashboard-id") || "";
+  const viewTab = id => id ? visibleNodes(VIEW_TAB).find(tab => viewId(tab) === id) : null;
+
+  function storedBotView(id) {
+    try {
+      if (id) window.localStorage.setItem(BOT_VIEW_KEY, id);
+      return window.localStorage.getItem(BOT_VIEW_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  // Keeps the user's layout untouched: the chart goes into a view of its own, created once and reused.
+  // Without such a view the chart is added to the current one.
+  async function openBotView(order, trace) {
+    const current = viewId(visibleNodes(VIEW_TAB).find(tab => tab.getAttribute("data-gtm-active") === "true"));
+    let target = viewTab(storedBotView());
+    if (!target) {
+      const create = visibleNodes(VIEW_CREATE)[0];
+      if (!create) return;
+      const known = new Set(visibleNodes(VIEW_TAB).map(viewId));
+      create.click();
+      target = await waitFor(() => visibleNodes(VIEW_TAB).find(tab => !known.has(viewId(tab))));
+      if (!target) return;
+      storedBotView(viewId(target));
+    }
+    target.click();
+    if (current && current !== viewId(target)) order.returnViewId = current;
+    trace.push({ step: "view", ok: true, detail: "Bot görünümü açıldı" });
+    await waitFor(() => visibleNodes(CHART_TRIGGER)[0] || visibleNodes('[data-gtm-handle="module-add-open"]')[0]);
+  }
+
   // Atlas is a workspace of modules; without a chart there is nothing to search or order from.
   async function addChartModule(trace) {
     const open = visibleNodes('[data-gtm-handle="module-add-open"]')[0];
@@ -1503,6 +1539,9 @@
   async function openOrderSymbol(order, trace) {
     const symbol = String(order?.symbol || "");
     const formOpen = () => visibleNodes(ORDER_SUBMIT).length > 0;
+    if (!visibleNodes(CHART_TRIGGER)[0] && !formOpen()) {
+      await openBotView(order, trace);
+    }
     if (!visibleNodes(CHART_TRIGGER)[0] && !formOpen()) {
       const failure = await addChartModule(trace);
       if (failure) return failure;
@@ -1726,7 +1765,10 @@
       return true;
     }
     if (message?.type === "atlas:execute-order") {
-      executeBrowserOrder(message.order, message.schema).then(result => {
+      executeBrowserOrder(message.order, message.schema).finally(() => {
+        // A Dry-Run stays on the bot view so the filled form can be checked.
+        if (message.order?.mode === "browser_live") viewTab(message.order.returnViewId)?.click();
+      }).then(result => {
         sendRuntimeMessage({ type: "atlas:order-result", clientOrderId: message.order?.clientOrderId, result });
       }).catch(error => {
         sendRuntimeMessage({
