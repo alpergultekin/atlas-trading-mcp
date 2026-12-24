@@ -54,7 +54,12 @@ probeButton?.addEventListener("click", async () => {
   try {
     const result = await chrome.runtime.sendMessage({ type: "atlas:probe-order-panel", tabId: tab.id });
     if (!result?.ok) throw new Error(result?.error || "Al/Sat paneli taranamadı");
-    renderStatus({ status: "connected", detail: "Al/Sat paneli tarandı. Hiçbir emir düğmesine basılmadı." });
+    const found = Number(result.detectedCount);
+    const total = Number(result.selectorTotal) || 7;
+    const detail = Number.isFinite(found)
+      ? `Al/Sat paneli tarandı (${found}/${total} seçici bulundu). Hiçbir emir düğmesine basılmadı.`
+      : "Al/Sat paneli tarandı. Hiçbir emir düğmesine basılmadı.";
+    renderStatus({ status: "connected", detail });
   } catch (error) {
     renderStatus({ status: "error", detail: error?.message || "Al/Sat paneli taranamadı" });
   } finally {

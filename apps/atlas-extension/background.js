@@ -7,11 +7,16 @@ const MAX_ROWS = 300;
 const CAPTURE_ALARM = "atlas-visible-quote-refresh";
 const CAPTURE_POLL_MS = 10_000;
 const NO_TABLE_GRACE_MS = 30_000;
+const PROBE_COOLDOWN_MS = 10_000;
+const SELECTOR_TOTAL = 7;
 let nativePort = null;
 let capturePollTimer = null;
 let orderPollTimer = null;
 let lastValidSnapshotAt = 0;
 let orderBusy = false;
+let probeInFlight = null;
+let lastProbeTriggeredAt = 0;
+let probeWaiter = null;
 
 function rememberValidSnapshot() {
   lastValidSnapshotAt = Date.now();
@@ -163,12 +168,99 @@ async function atlasTabForOrders() {
   return tabs[0] || null;
 }
 
-async function probeOrderPanel(tabId) {
-  const tab = tabId ? await chrome.tabs.get(tabId) : await atlasTabForOrders();
-  if (!tab?.id || !isAtlasTab(tab)) throw new Error("Al/Sat paneli için Atlas sekmesi açık olmalı");
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-  await chrome.tabs.sendMessage(tab.id, { type: "atlas:probe-order-panel" });
-  return { ok: true };
+function isMissingReceiver(error) {
+  const message = String(error?.message || chrome.runtime?.lastError?.message || error || "");
+  return /Receiving end does not exist/i.test(message);
+}
+
+async function sendToAtlasTab(tabId, message) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, message);
+  } catch (error) {
+    if (!isMissingReceiver(error)) throw error;
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    return chrome.tabs.sendMessage(tabId, message);
+  }
+}
+
+async function clearProbeRequested() {
+  try {
+    await localApi("/api/atlas/order-panel-schema", { method: "POST", body: { probeRequested: false } });
+  } catch {
+    // Keep the next poll from spinning if the local API is briefly unavailable.
+  }
+}
+
+function waitForProbePersist(timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (probeWaiter) probeWaiter = null;
+      reject(new Error("Al/Sat paneli tarama sonucu kaydedilemedi"));
+    }, timeoutMs);
+    probeWaiter = {
+      resolve(value) {
+        clearTimeout(timer);
+        probeWaiter = null;
+        resolve(value);
+      },
+      reject(error) {
+        clearTimeout(timer);
+        probeWaiter = null;
+        reject(error);
+      }
+    };
+  });
+}
+
+function probeSummary(schema) {
+  const detectedCount = Number(schema?.detectedCount);
+  return {
+    ok: true,
+    detectedCount: Number.isFinite(detectedCount) ? detectedCount : 0,
+    selectorTotal: SELECTOR_TOTAL,
+    schema
+  };
+}
+
+async function persistProbeReport(report) {
+  return localApi("/api/atlas/order-panel-schema", {
+    method: "POST",
+    body: { ...report, probeRequested: false }
+  });
+}
+
+async function probeOrderPanel(tabId, { force = false } = {}) {
+  if (probeInFlight) return probeInFlight;
+  const now = Date.now();
+  if (!force && lastProbeTriggeredAt && now - lastProbeTriggeredAt < PROBE_COOLDOWN_MS) {
+    const schema = await localApi("/api/atlas/order-panel-schema").catch(() => null);
+    return probeSummary(schema);
+  }
+  lastProbeTriggeredAt = now;
+  probeInFlight = (async () => {
+    try {
+      const tab = tabId ? await chrome.tabs.get(tabId) : await atlasTabForOrders();
+      if (!tab?.id || !isAtlasTab(tab)) throw new Error("Al/Sat paneli için Atlas sekmesi açık olmalı");
+      const pending = waitForProbePersist();
+      pending.catch(() => {});
+      const response = await sendToAtlasTab(tab.id, { type: "atlas:probe-order-panel" });
+      if (response?.ok === false) throw new Error(response.error || "Al/Sat paneli taranamadı");
+      if (response?.report) {
+        const saved = await persistProbeReport(response.report);
+        probeWaiter?.resolve(saved);
+        return probeSummary(saved);
+      }
+      const saved = await pending;
+      return probeSummary(saved);
+    } catch (error) {
+      probeWaiter?.reject(error);
+      await clearProbeRequested();
+      throw error;
+    } finally {
+      probeInFlight = null;
+    }
+  })();
+  return probeInFlight;
 }
 
 async function pollBrowserOrders() {
@@ -179,13 +271,18 @@ async function pollBrowserOrders() {
   orderBusy = true;
   try {
     const schema = await localApi("/api/atlas/order-panel-schema");
-    if (schema?.probeRequested) await probeOrderPanel(tab.id);
+    if (schema?.probeRequested) {
+      try {
+        await probeOrderPanel(tab.id);
+      } catch {
+        await clearProbeRequested();
+      }
+    }
     const listed = await localApi("/api/atlas/orders");
     if (listed?.claimed > 0) return;
     const claimed = await localApi("/api/atlas/orders/claim", { method: "POST", body: {} });
     if (!claimed?.order) return;
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-    await chrome.tabs.sendMessage(tab.id, {
+    await sendToAtlasTab(tab.id, {
       type: "atlas:execute-order",
       order: claimed.order,
       schema: claimed.schema || schema
@@ -261,8 +358,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === "atlas:probe-order-panel") {
     (async () => {
-      await probeOrderPanel(message.tabId);
-      sendResponse({ ok: true });
+      const result = await probeOrderPanel(message.tabId, { force: true });
+      sendResponse(result);
     })().catch(error => {
       sendResponse({ ok: false, error: error?.message || "Al/Sat paneli taranamadı" });
     });
@@ -277,9 +374,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     (async () => {
-      await localApi("/api/atlas/order-panel-schema", { method: "POST", body: { ...message.payload, probeRequested: false } });
-      sendResponse({ ok: true });
-    })().catch(error => {
+      const saved = await persistProbeReport(message.payload);
+      probeWaiter?.resolve(saved);
+      sendResponse({ ok: true, detectedCount: saved.detectedCount, selectorTotal: SELECTOR_TOTAL });
+    })().catch(async error => {
+      await clearProbeRequested();
+      probeWaiter?.reject(error);
       sendResponse({ ok: false, error: error?.message || "Kalibrasyon kaydedilemedi" });
     });
     return true;
