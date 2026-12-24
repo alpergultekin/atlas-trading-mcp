@@ -381,8 +381,8 @@ function attrSelectorMatch(node, raw) {
       const next = kids[kids.indexOf(node) + 1];
       return Boolean(next && attrSelectorMatch(next, inner.slice(2)));
     }
-    const descendants = node.querySelectorAll("*");
-    return descendants.some(child => attrSelectorMatch(child, inner) || child.querySelectorAll("*").some(grand => attrSelectorMatch(grand, inner)));
+    const descendants = Array.from(node.querySelectorAll("*"));
+    return descendants.some(child => attrSelectorMatch(child, inner) || Array.from(child.querySelectorAll("*")).some(grand => attrSelectorMatch(grand, inner)));
   }
   return attrs.length > 0 || Boolean(idEnds) || base.startsWith("#") || Boolean(tagMatch) || Boolean(not);
 }
@@ -503,7 +503,7 @@ function midasNode(fields) {
     },
     contains(other) {
       if (other === node) return true;
-      return node.querySelectorAll("*").includes(other);
+      return Array.from(node.querySelectorAll("*")).includes(other);
     },
     closest(selector) {
       let current = node;
@@ -591,7 +591,31 @@ function buildMidasOrderPanelDom() {
   return { root, nodes: flatten(root), search, symbol, price, buy, sell, mode, limitInput, amount, submit, form };
 }
 
-function runMidasContent(dom, { respond = false } = {}) {
+function asNodeList(nodes) {
+  const items = Array.from(nodes || []);
+  const list = {
+    length: items.length,
+    item(index) {
+      return items[index] ?? null;
+    },
+    forEach(callback, thisArg) {
+      items.forEach(callback, thisArg);
+    },
+    [Symbol.iterator]() {
+      return items[Symbol.iterator]();
+    }
+  };
+  for (let index = 0; index < items.length; index += 1) list[index] = items[index];
+  return list;
+}
+
+function wrapQuerySelectorAllAsNodeList(target) {
+  if (!target?.querySelectorAll) return;
+  const original = target.querySelectorAll.bind(target);
+  target.querySelectorAll = selector => asNodeList(original(selector));
+}
+
+function runMidasContent(dom, { respond = false, nodeList = false } = {}) {
   const messages = [];
   const listeners = [];
   const responses = [];
@@ -602,7 +626,7 @@ function runMidasContent(dom, { respond = false } = {}) {
       return flatten(dom.root).filter(node => matchesComplexSelector(node, selector) || matchesProbeSelector(node, selector));
     },
     querySelector(selector) {
-      return document.querySelectorAll(selector)[0] || null;
+      return Array.from(document.querySelectorAll(selector))[0] || null;
     },
     getElementById(id) {
       return flatten(dom.root).find(node => node.id === id) || null;
@@ -639,6 +663,11 @@ function runMidasContent(dom, { respond = false } = {}) {
     Event: class { constructor(type) { this.type = type; } }
   };
   context.globalThis = context;
+  if (nodeList) {
+    wrapQuerySelectorAllAsNodeList(document);
+    wrapQuerySelectorAllAsNodeList(document.body);
+    for (const node of flatten(dom.root)) wrapQuerySelectorAllAsNodeList(node);
+  }
   vm.runInNewContext(contentScript, context);
   const sendResponse = respond ? value => { responses.push(value); } : undefined;
   return { listeners, messages, responses, sendResponse, context };
@@ -1106,3 +1135,98 @@ test("browser_dry_run finds the Tutar input after Adet placeholder changes from 
   assert.equal(result.trace.some(step => step.step === "price" && step.ok), true);
   assert.equal(result.trace.some(step => step.step === "dry-run" && step.ok), true);
 });
+
+test("browser_dry_run succeeds when querySelectorAll returns a NodeList without Array methods", async () => {
+  const sample = asNodeList([{ id: "n1" }]);
+  assert.equal(typeof sample.find, "undefined");
+  assert.equal(typeof sample.filter, "undefined");
+  assert.equal(typeof sample.map, "undefined");
+  assert.equal(sample.length, 1);
+  const dom = buildLiveSoxlChartOrderPanelDom({ switchPlaceholder: true });
+  const { listeners, messages, responses, sendResponse } = runMidasContent(dom, { respond: true, nodeList: true });
+  listeners[0]({ type: "atlas:probe-order-panel" }, {}, sendResponse);
+  assert.equal(responses[0]?.ok, true);
+  const report = responses[0].report;
+  assert.equal(report.candidates.some(item => item.selector === "[data-chart-instrument-price]" && (item.kinds || []).includes("price")), true);
+  const selectors = mapProbeToSelectors(report.candidates);
+  assert.equal(selectors.priceSelector, "[data-chart-instrument-price]");
+  assert.notEqual(selectors.priceSelector, "span:has(+ [data-chart-instrument-price])");
+  listeners[0]({
+    type: "atlas:execute-order",
+    order: {
+      clientOrderId: "bo_nodelist_dry_run",
+      mode: "browser_dry_run",
+      symbol: "SOXL",
+      side: "buy",
+      notionalUsd: 5,
+      expectedPrice: 32.45,
+      maxSlippagePercent: 0.5
+    },
+    schema: { selectors: { ...selectors, confirmButtonSelector: "" } }
+  });
+  const result = await waitForOrderResult(messages);
+  assert.equal(result?.status, "dry_run_ok", `${result?.reason || "no result"} · ${JSON.stringify(result?.trace || [])}`);
+  assert.equal(/find is not a function|filter is not a function|map is not a function/.test(String(result?.reason || "")), false);
+  assert.equal(result.clickedSubmit, false);
+  assert.equal(dom.submit.clicks, 0);
+  assert.equal(dom.mode.fields.text, "Tutar");
+  assert.equal(String(dom.amount.value), "5");
+  assert.equal(result.trace.some(step => step.step === "amount-mode" && /Tutar/.test(step.detail)), true);
+  assert.equal(result.trace.some(step => step.step === "amount" && step.ok), true);
+  assert.equal(result.trace.some(step => step.step === "price" && step.ok), true);
+  assert.equal(result.trace.some(step => step.step === "dry-run" && step.ok), true);
+});
+
+test("span:has(+ [data-chart-instrument-price]) is never selected as priceSelector", () => {
+  const soxlSymbol = {
+    tag: "span",
+    text: "SOXL",
+    selector: "span:has(+ [data-chart-instrument-price])",
+    kinds: ["symbol", "price"]
+  };
+  const chartPrice = {
+    tag: "span",
+    text: "$32,45",
+    selector: "[data-chart-instrument-price]",
+    kinds: ["price"]
+  };
+  const mapped = mapProbeToSelectors([
+    soxlSymbol,
+    chartPrice,
+    { tag: "button", text: "Al", role: "tab", inOrderPanel: true, selector: `[data-gtm-handle="order-side-switch"][id$="-trigger-buy"]`, kinds: ["buy"] },
+    { tag: "button", text: "Sat", role: "tab", inOrderPanel: true, selector: `[data-gtm-handle="order-side-switch"][id$="-trigger-sell"]`, kinds: ["sell"] },
+    { tag: "input", placeholder: "0", nearbyText: "Adet", inOrderPanel: true, selector: `[data-state="active"] form input[placeholder="0"]`, kinds: ["amount"] },
+    { tag: "button", text: "Emir ver", inOrderPanel: true, selector: `[data-gtm-handle="order-submit"]`, kinds: ["submit"] }
+  ]);
+  assert.equal(mapped.priceSelector, "[data-chart-instrument-price]");
+  assert.notEqual(mapped.priceSelector, soxlSymbol.selector);
+  assert.equal(String(mapped.priceSelector).includes(":has("), false);
+  const withoutChart = mapProbeToSelectors([
+    soxlSymbol,
+    { tag: "input", type: "text", inputMode: "numeric", nearbyText: "Limit fiyatı", inOrderPanel: true, selector: `form input[inputmode="numeric"]:not([placeholder="0"])`, kinds: ["price"] }
+  ]);
+  assert.notEqual(withoutChart.priceSelector, soxlSymbol.selector);
+  assert.equal(String(withoutChart.priceSelector).includes(":has("), false);
+  const kinds = classifyOrderPanelCandidate({
+    tag: "span",
+    text: "SOXL",
+    selector: "span:has(+ [data-chart-instrument-price])"
+  });
+  assert.equal(kinds.includes("symbol"), true);
+  assert.equal(kinds.includes("price"), false);
+
+  const dom = buildLiveSoxlChartOrderPanelDom();
+  const { listeners, responses, sendResponse } = runMidasContent(dom, { respond: true });
+  listeners[0]({ type: "atlas:probe-order-panel" }, {}, sendResponse);
+  const report = responses[0]?.report;
+  const symbolCandidate = report.candidates.find(item => item.text === "SOXL");
+  const priceCandidate = report.candidates.find(item => item.selector === "[data-chart-instrument-price]");
+  assert.equal(Boolean(priceCandidate), true);
+  assert.equal((priceCandidate.kinds || []).includes("price"), true);
+  assert.equal((symbolCandidate?.kinds || []).includes("price"), false);
+  const selectors = mapProbeToSelectors(report.candidates);
+  assert.equal(selectors.symbolSelector, "span:has(+ [data-chart-instrument-price])");
+  assert.equal(selectors.priceSelector, "[data-chart-instrument-price]");
+  assert.notEqual(selectors.priceSelector, selectors.symbolSelector);
+});
+
