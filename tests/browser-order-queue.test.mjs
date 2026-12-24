@@ -201,3 +201,23 @@ test("runner aborts on symbol mismatch or slippage without submit", async () => 
   assert.match(slip.neden, /sapması/);
   assert.equal(clicks.includes("#gonder"), false);
 });
+
+test("the live value cap limits buys but not sells", () => {
+  const rails = { maxLiveOrderValue: 20, maxLiveOrdersPerDay: 3, requireDomCalibration: false };
+  const block = (side, extra = {}) => liveGuardrailBlock({ mode: "browser_live", side, notionalUsd: 21, liveGuardrails: rails, ...extra });
+  assert.match(block("buy"), /tutarı limiti/);
+  assert.match(block(undefined), /tutarı limiti/);
+  assert.equal(block("sell"), null);
+  assert.equal(block("stop"), null);
+  assert.match(block("sell", { killSwitch: true }), /Kill Switch/);
+  assert.match(block("buy", { notionalUsd: 5, liveOrdersToday: 3 }), /Günlük/);
+  assert.equal(block("sell", { liveOrdersToday: 3 }), null);
+});
+
+test("sells do not use up the daily live buy allowance", async () => {
+  const queue = createBrowserOrderQueue({ ...memoryStore(), nowFn: () => Date.parse("2026-12-23T12:00:00.000Z") });
+  const base = { mode: "browser_live", symbol: "AAPL", notionalUsd: 5, expectedPrice: 10 };
+  await queue.enqueue({ ...base, clientOrderId: "bo_buy", side: "buy" });
+  await queue.enqueue({ ...base, clientOrderId: "bo_sell", side: "sell" });
+  assert.equal(queue.liveOrdersToday("2026-12-23"), 1);
+});

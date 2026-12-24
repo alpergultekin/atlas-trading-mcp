@@ -102,8 +102,8 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /Tarayıcı Dry-Run/);
   assert.match(html, /Tarayıcı Canlı \(Otomatik\)/);
   assert.match(html, /Canlı Tarayıcı Güvenlik Limitleri/);
-  assert.match(html, /Maks\. Canlı Emir \(\$\)/);
-  assert.match(html, /Günlük Maks\. Canlı Emir/);
+  assert.match(html, /Maks\. Canlı Alım \(\$\)/);
+  assert.match(html, /Günlük Maks\. Canlı Alım/);
   assert.match(html, /Maks\. Fiyat Sapması \(\%\)/);
   assert.match(html, /Midas Atlas DOM Kalibrasyonu/);
   assert.match(html, /Dry-Run Test Emri Gönder/);

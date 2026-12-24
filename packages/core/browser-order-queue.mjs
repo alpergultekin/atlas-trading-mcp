@@ -327,6 +327,7 @@ export function createBrowserOrderQueue({
       expireStale();
       return orders.filter(order => (
         order.mode === "browser_live"
+        && order.side === "buy"
         && String(order.createdAt).slice(0, 10) === day
         && !["canceled", "expired"].includes(order.status)
       )).length;
