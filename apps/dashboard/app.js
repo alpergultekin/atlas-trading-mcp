@@ -92,6 +92,7 @@ const state = {
   sleeves: [],
   activeSleeveId: "sleeve-1",
   combined: null,
+  portfolioComparison: null,
   orderPanel: null,
   browserOrders: []
 };
@@ -690,7 +691,8 @@ function getPublicState() {
     killSwitch: state.killSwitch,
     sleeves: state.sleeves,
     activeSleeveId: state.activeSleeveId,
-    combined: state.combined
+    combined: state.combined,
+    portfolioComparison: state.portfolioComparison
   };
 }
 
@@ -732,11 +734,12 @@ async function savePolicy(policy) {
 }
 
 async function refresh() {
-  const [health, snapshot, quotes, botStatus, ledgerNew, decisionsNew, multi, schemaNew, ordersNew] = await Promise.all([
+  const [health, snapshot, quotes, botStatus, botPerformance, ledgerNew, decisionsNew, multi, schemaNew, ordersNew] = await Promise.all([
     request("/api/health"),
     request("/api/atlas/snapshot"),
     request("/api/atlas/quotes"),
     firstAvailable(["/api/bot/status"]),
+    firstAvailable(["/api/bot/performance"]),
     firstAvailable(["/api/paper/ledger", "/api/bot/ledger"]),
     firstAvailable(["/api/bot/decisions"]),
     request("/api/multi-asset-paper/status"),
@@ -757,6 +760,7 @@ async function refresh() {
     state.sleeves = Array.isArray(botStatus.data.sleeves) ? botStatus.data.sleeves : state.sleeves;
     state.activeSleeveId = botStatus.data.activeSleeveId || state.activeSleeveId;
     state.combined = botStatus.data.combined || state.combined;
+    state.portfolioComparison = botStatus.data.portfolioComparison || state.portfolioComparison;
     if (botStatus.data.policy) {
       state.policy = { ...state.policy, ...botStatus.data.policy, mode: botStatus.data.mode || state.policy.mode };
       if ($("#risk-capital") && document.activeElement !== $("#risk-capital")) $("#risk-capital").value = state.policy.capital;
@@ -806,6 +810,9 @@ async function refresh() {
   }
   if (schemaNew.ok && schemaNew.data) state.orderPanel = schemaNew.data;
   if (ordersNew.ok && Array.isArray(ordersNew.data?.orders)) state.browserOrders = ordersNew.data.orders;
+  if (botPerformance.ok && botPerformance.data?.portfolioComparison) {
+    state.portfolioComparison = botPerformance.data.portfolioComparison;
+  }
 
   renderAll();
 }

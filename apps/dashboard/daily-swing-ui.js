@@ -19,6 +19,171 @@ function currentState() {
   return window.AtlasApp?.getState?.() || { policy: { capital: 100 }, ledger: { cash: 100, equity: 100, dailyLoss: 0, positions: [], trades: [] }, quotes: null };
 }
 
+let compareScope = "sleeve";
+
+function signedPct(value) {
+  if (!Number.isFinite(value)) return "—";
+  const abs = Math.abs(value).toFixed(2).replace(".", ",");
+  if (value > 0) return `+%${abs}`;
+  if (value < 0) return `-%${abs}`;
+  return "%0,00";
+}
+
+function ageLabel(ageMs) {
+  if (!Number.isFinite(ageMs)) return "";
+  const seconds = Math.max(0, Math.round(ageMs / 1000));
+  if (seconds < 90) return `${seconds} sn önce`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `${minutes} dk önce`;
+  return `${Math.round(minutes / 60)} sa önce`;
+}
+
+function setHidden(node, hidden) {
+  if (!node) return;
+  node.hidden = hidden;
+  node.classList.toggle("hidden", hidden);
+}
+
+function paintSigned(node, value, text) {
+  if (!node) return;
+  node.textContent = text;
+  node.className = Number.isFinite(value) ? (value >= 0 ? "return-pos" : "return-neg") : "";
+}
+
+function barWidth(value, scale) {
+  if (!Number.isFinite(value) || !(scale > 0)) return 0;
+  return Math.max(4, Math.min(100, (Math.abs(value) / scale) * 100));
+}
+
+function renderPortfolioComparison() {
+  const card = $("#portfolio-comparison-card");
+  if (!card) return;
+  const comparison = currentState().portfolioComparison;
+  const empty = $("#compare-empty");
+  const freshness = $("#compare-freshness");
+  const tryNote = $("#compare-try-note");
+  const captured = $("#compare-captured");
+  const overlap = $("#compare-overlap");
+  const scopeSleeve = $("#compare-scope-sleeve");
+  const scopeTotal = $("#compare-scope-total");
+  if (scopeSleeve) scopeSleeve.setAttribute("aria-pressed", compareScope === "sleeve" ? "true" : "false");
+  if (scopeTotal) scopeTotal.setAttribute("aria-pressed", compareScope === "total" ? "true" : "false");
+
+  const bot = compareScope === "total" ? comparison?.total : comparison?.sleeve;
+  $("#compare-bot-title").textContent = bot?.name ? `Bot · ${bot.name}` : "Bot";
+
+  if (!comparison) {
+    freshness.textContent = "Portföy bekleniyor";
+    freshness.className = "badge";
+    empty.textContent = "Mevcut portföy verisi bekleniyor · Midas Atlas portföy tablosunu Atlas Connect ile bağla";
+    setHidden(empty, false);
+    setHidden(tryNote, true);
+    setHidden($("#compare-alpha-wrap"), true);
+    setHidden($("#compare-grid"), true);
+    setHidden($("#compare-bars"), true);
+    setHidden($("#compare-table-wrap"), true);
+    overlap.textContent = "";
+    captured.textContent = "";
+    return;
+  }
+
+  if (comparison.freshness === "fresh") {
+    freshness.textContent = `Taze${comparison.ageMs != null ? ` · ${ageLabel(comparison.ageMs)}` : ""}`;
+    freshness.className = "badge fresh";
+  } else if (comparison.freshness === "stale") {
+    freshness.textContent = `Bayat${comparison.ageMs != null ? ` · ${ageLabel(comparison.ageMs)}` : ""}`;
+    freshness.className = "badge stale";
+  } else {
+    freshness.textContent = "Portföy bekleniyor";
+    freshness.className = "badge";
+  }
+
+  if (comparison.tryNote) {
+    tryNote.textContent = comparison.tryNote;
+    setHidden(tryNote, false);
+  } else {
+    tryNote.textContent = "";
+    setHidden(tryNote, true);
+  }
+
+  captured.textContent = comparison.capturedAt
+    ? `Son Atlas yakalama: ${new Date(comparison.capturedAt).toLocaleString("tr-TR")}${comparison.stale ? " · bayat veri" : " · taze veri"}`
+    : "";
+
+  if (!comparison.available) {
+    empty.textContent = comparison.reason || "Mevcut portföy verisi bekleniyor · Midas Atlas portföy tablosunu Atlas Connect ile bağla";
+    setHidden(empty, false);
+    setHidden($("#compare-alpha-wrap"), true);
+    setHidden($("#compare-grid"), true);
+    setHidden($("#compare-bars"), true);
+    setHidden($("#compare-table-wrap"), true);
+    overlap.textContent = "";
+    return;
+  }
+
+  setHidden(empty, true);
+  const portfolio = comparison.portfolio;
+  const vs = compareScope === "total" ? comparison.vsTotal : comparison.vsSleeve;
+  const alpha = vs?.alphaPctPoints;
+  const alphaBadge = $("#compare-alpha");
+  alphaBadge.textContent = vs?.alphaLabel || "—";
+  alphaBadge.className = `badge ${!Number.isFinite(alpha) ? "" : alpha > 0.005 ? "alpha-ahead" : alpha < -0.005 ? "alpha-behind" : "alpha-flat"}`;
+  $("#compare-summary").textContent = vs?.summary || "Karşılaştırma özeti yok.";
+  setHidden($("#compare-alpha-wrap"), false);
+
+  $("#compare-bot-capital").textContent = money(bot?.capital);
+  $("#compare-bot-equity").textContent = money(bot?.equity);
+  paintSigned($("#compare-bot-pnl"), bot?.pnl, money(bot?.pnl));
+  paintSigned($("#compare-bot-return"), bot?.returnPct, signedPct(bot?.returnPct));
+  $("#compare-bot-positions").textContent = Number.isFinite(bot?.openPositions) ? String(bot.openPositions) : "—";
+  $("#compare-bot-trades").textContent = Number.isFinite(bot?.completedTrades) ? String(bot.completedTrades) : "—";
+
+  $("#compare-port-cost").textContent = money(portfolio?.costBasis);
+  $("#compare-port-value").textContent = money(portfolio?.marketValue);
+  paintSigned($("#compare-port-pnl"), portfolio?.unrealizedPnl, money(portfolio?.unrealizedPnl));
+  paintSigned($("#compare-port-return"), portfolio?.returnPct, signedPct(portfolio?.returnPct));
+  $("#compare-port-positions").textContent = Number.isFinite(portfolio?.openPositions) ? String(portfolio.openPositions) : "—";
+  const winner = portfolio?.topWinner;
+  const loser = portfolio?.topLoser;
+  $("#compare-port-leaders").textContent = winner && loser
+    ? `${winner.symbol} ${money(winner.unrealizedPnl)} · ${loser.symbol} ${money(loser.unrealizedPnl)}`
+    : "—";
+  setHidden($("#compare-grid"), false);
+
+  const scale = Math.max(Math.abs(bot?.returnPct || 0), Math.abs(portfolio?.returnPct || 0), 1);
+  const botBar = $("#compare-bar-bot");
+  const portBar = $("#compare-bar-port");
+  botBar.style.width = `${barWidth(bot?.returnPct, scale)}%`;
+  portBar.style.width = `${barWidth(portfolio?.returnPct, scale)}%`;
+  botBar.classList.toggle("neg", Number(bot?.returnPct) < 0);
+  portBar.classList.toggle("neg", Number(portfolio?.returnPct) < 0);
+  $("#compare-bar-bot-label").textContent = signedPct(bot?.returnPct);
+  $("#compare-bar-port-label").textContent = signedPct(portfolio?.returnPct);
+  setHidden($("#compare-bars"), false);
+
+  const rows = [
+    ["Getiri", signedPct(bot?.returnPct), signedPct(portfolio?.returnPct), vs?.alphaLabel || "—"],
+    ["Kâr / zarar", money(bot?.pnl), money(portfolio?.unrealizedPnl), "—"],
+    ["Açık pozisyon", String(bot?.openPositions ?? "—"), String(portfolio?.openPositions ?? "—"), "—"]
+  ];
+  $("#compare-table-body").innerHTML = rows.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
+  setHidden($("#compare-table-wrap"), false);
+
+  const common = Array.isArray(vs?.commonSymbols) ? vs.commonSymbols : [];
+  overlap.textContent = common.length
+    ? `Ortak semboller: ${common.join(", ")}`
+    : "Bot ile USD portföyünde ortak açık sembol yok.";
+}
+
+$("#compare-scope-sleeve")?.addEventListener("click", () => {
+  compareScope = "sleeve";
+  renderPortfolioComparison();
+});
+$("#compare-scope-total")?.addEventListener("click", () => {
+  compareScope = "total";
+  renderPortfolioComparison();
+});
+
 function closedTrades(trades) {
   return (trades || []).filter(trade => trade.side === "sell" || trade.side === "stop" || Number.isFinite(trade.pnl));
 }
@@ -68,6 +233,7 @@ function renderPerformance() {
   $("#perf-drawdown").textContent = Number.isFinite(ledger.maxDrawdownPct) ? `${Math.abs(ledger.maxDrawdownPct || 0).toFixed(2)}%` : "—";
   $("#perf-closed").textContent = String(closed);
   renderSleevePerformance();
+  renderPortfolioComparison();
 
   const trades = [...(ledger.trades || [])].reverse();
   if (!trades.length) {
