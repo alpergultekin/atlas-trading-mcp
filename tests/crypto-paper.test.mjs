@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cryptoTargets, getCryptoMode } from "../packages/core/crypto/modes.mjs";
+import { cryptoTargets, getCryptoMode, lastHour } from "../packages/core/crypto/modes.mjs";
 import { runCryptoBacktest } from "../packages/core/crypto/backtest.mjs";
 import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE } from "../packages/core/crypto/service.mjs";
 
@@ -24,7 +24,8 @@ function setup({ files = {}, series = {} } = {}) {
     writer: async (name, value) => { world.files[name] = structuredClone(value); world.writes += 1; },
     loadDaily: async symbol => bars(world.series[symbol] || flat, world.now),
     loadQuote: async symbol => symbol in world.quotes ? world.quotes[symbol]
-      : { price: (world.series[symbol] || flat).at(-1), capturedAt: new Date(world.now - 60_000).toISOString() }
+      : { price: (world.series[symbol] || flat).at(-1), capturedAt: new Date(world.now - 60_000).toISOString() },
+    loadFiveMinute: async symbol => { world.asked = [...(world.asked || []), symbol]; return world.minutes?.[symbol] || null; }
   });
   return { world, service };
 }
@@ -127,4 +128,59 @@ test("only the paper stage can be selected and settings are validated", async ()
   assert.deepEqual([cleared.running, cleared.ledger.cash, cleared.ledger.trades.length], [false, 500, 0]);
   await assert.rejects(service.cycle(), /başlat/);
   assert.equal(new Set(CRYPTO_UNIVERSE).size, CRYPTO_UNIVERSE.length);
+});
+
+// Thirteen completed bars that move by `change` percent over the last hour, then one unfinished bar.
+function hourOf(change, now, { rising = true } = {}) {
+  const end = Math.floor(now / 300_000) * 300_000;
+  const done = Array.from({ length: 13 }, (_, i) => {
+    const close = 100 * (1 + change / 100 * i / 12);
+    return { time: end - (13 - i) * 300_000, open: rising ? close * .99 : close * 1.01, close };
+  });
+  return [...done, { time: end, open: 1, close: 1 }];
+}
+
+test("the last hour uses completed, recent and unbroken bars", () => {
+  assert.ok(Math.abs(lastHour(hourOf(-12, NOW), NOW).change + 12) < 1e-9);
+  assert.equal(lastHour(hourOf(-12, NOW), NOW + 3_600_000), null);
+  assert.equal(lastHour(hourOf(-12, NOW).filter((_, i) => i !== 6), NOW), null);
+  assert.equal(lastHour(null, NOW), null);
+});
+
+test("panic mode buys only when Bitcoin and the coin crash together, and sells after 24 hours", async () => {
+  const { world, service } = setup();
+  await service.configure({ mode: "crypto_panic" });
+  world.minutes = { BTC: hourOf(-1, NOW), ETH: hourOf(-15, NOW) };
+  assert.equal((await service.start()).ledger.trades.length, 0);
+  assert.deepEqual(world.asked, ["BTC"]);
+
+  world.minutes = { BTC: hourOf(-4, NOW), ETH: hourOf(-15, NOW), SOL: hourOf(-20, NOW, { rising: false }), XRP: hourOf(-6, NOW) };
+  const bought = await service.cycle();
+  assert.deepEqual(bought.ledger.positions.map(p => p.symbol), ["ETH"]);
+  assert.ok(bought.ledger.cash > 899 && bought.ledger.cash < 901);
+  assert.equal((await service.cycle()).ledger.trades.length, 1);
+
+  world.now += DAY;
+  world.minutes = { BTC: hourOf(-4, world.now), ETH: hourOf(-15, world.now) };
+  const sold = await service.cycle();
+  assert.deepEqual(sold.ledger.trades.map(t => t.side), ["sell", "buy"]);
+  assert.match(sold.ledger.trades[0].reason, /24 saat/);
+});
+
+test("panic mode stops out, keeps an unpriced coin and obeys the kill switch", async () => {
+  const { world, service } = setup({ files: { "risk-policy.json": { killSwitch: true } } });
+  await service.configure({ mode: "crypto_panic" });
+  world.minutes = { BTC: hourOf(-4, NOW), ETH: hourOf(-15, NOW) };
+  assert.equal((await service.start()).ledger.trades.length, 0);
+  world.files["risk-policy.json"] = { killSwitch: false };
+  assert.equal((await service.cycle()).ledger.positions.length, 1);
+  world.minutes = {};
+  world.quotes.ETH = null;
+  world.now += 2 * DAY;
+  assert.equal((await service.cycle()).ledger.positions.length, 1);
+  world.now -= 2 * DAY - 600_000;
+  world.quotes.ETH = { price: 0.069, capturedAt: new Date(world.now).toISOString() };
+  const stopped = await service.cycle();
+  assert.equal(stopped.ledger.positions.length, 0);
+  assert.match(stopped.ledger.trades[0].reason, /stop/);
 });

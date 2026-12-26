@@ -1,5 +1,5 @@
-// Long-only crypto modes. Each looks at completed daily closes only and returns the coins to hold.
-// The backtest and the paper service call the same functions.
+// Long-only crypto modes. Daily modes look at completed daily closes and return the coins to hold; the backtest and
+// the paper service call the same functions. The panic mode looks at completed 5-minute bars.
 import { ema } from "../modes/daily-metrics.mjs";
 
 export const CRYPTO_MAX_POSITIONS = 3;
@@ -62,13 +62,20 @@ function breakout(history, held, { entry, exit, average }) {
 // See docs/crypto-research.tr.md. Yearly return and worst fall are percentages.
 export const CRYPTO_MODES = Object.freeze([
   { id: "crypto_breakout", label: "Kripto Kırılım", description: "BTC yükselirken yeni zirve yapan coinleri alır, dip kırılınca çıkar.",
-    params: { entry: 55, exit: 20, average: 50 }, pick: breakout, test: { yearly: 12.2, drawdown: 41, trades: 118 } },
+    params: { entry: 55, exit: 20, average: 50 }, pick: breakout,
+    result: "2022-2026 testi: yılda +%12,2, en derin düşüş %41" },
   { id: "crypto_momentum", label: "Kripto Momentum", description: "BTC yükselirken son iki haftanın en güçlü coinleri arasında geçiş yapar.",
-    params: { lookback: 14, average: 50 }, pick: momentum, test: { yearly: -4.0, drawdown: 63, trades: 796 } },
+    params: { lookback: 14, average: 50 }, pick: momentum,
+    result: "2022-2026 testi: yılda −%4,0, en derin düşüş %63" },
   { id: "crypto_trend", label: "Kripto Trend", description: "Kısa ortalaması uzun ortalamasının üstünde olan coinleri tutar.",
-    params: { fast: 30, slow: 50 }, pick: trend, test: { yearly: -8.6, drawdown: 64, trades: 374 } }
+    params: { fast: 30, slow: 50 }, pick: trend,
+    result: "2022-2026 testi: yılda −%8,6, en derin düşüş %64" },
+  { id: "crypto_panic", label: "Kripto Panik Alımı", intraday: true,
+    description: "Bütün piyasa bir saatte sert düşünce çakılan coinin tepkisini alır, 24 saat sonra satar.",
+    params: { marketDrop: 2, coinDrop: 10, holdMs: 24 * 3_600_000, stopPercent: 30, slots: 10 },
+    result: "2023-2026 testi: 26 panik günü, büyük coinlerde işlem başına +%11,4 (24 işlem). Sinyal yılda birkaç gün gelir." }
 ]);
-export const HOLD_BTC_TEST = Object.freeze({ yearly: 11.5, drawdown: 67 });
+export const HOLD_BTC_TEXT = "Kıyas: yalnızca BTC tutmak 2022-2026'da yılda +%11,5, en derin düşüş %67. Geçmiş sonuç gelecek için güvence değildir.";
 
 export function getCryptoMode(id) {
   const mode = CRYPTO_MODES.find(item => item.id === id);
@@ -77,7 +84,7 @@ export function getCryptoMode(id) {
 }
 
 export function listCryptoModes() {
-  return CRYPTO_MODES.map(({ id, label, description, test }) => ({ id, label, description, test }));
+  return CRYPTO_MODES.map(({ id, label, description, result, intraday = false }) => ({ id, label, description, result, intraday }));
 }
 
 /** Coins to hold until the next daily close, strongest first. `history` maps a symbol to its completed closes. */
@@ -86,4 +93,19 @@ export function cryptoTargets(mode, history, held = [], params = mode.params) {
     .sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol))
     .slice(0, CRYPTO_MAX_POSITIONS)
     .map(({ symbol, reason }) => ({ symbol, reason }));
+}
+
+const FIVE_MINUTES = 300_000;
+
+/** Percent change over the last hour of completed 5-minute bars, or null when bars are missing, old or have a gap. */
+export function lastHour(bars, now) {
+  const done = (bars || []).filter(bar => bar.time + FIVE_MINUTES <= now);
+  const last = done.at(-1), base = done.at(-13);
+  if (!last || !base || now - last.time > 3 * FIVE_MINUTES || last.time - base.time !== 12 * FIVE_MINUTES) return null;
+  return { change: pct(last.close, base.close), rising: last.close > last.open, time: last.time };
+}
+
+/** True for a coin that crashed together with Bitcoin and has just printed its first rising bar. */
+export function panicSignal(coin, market, { marketDrop, coinDrop }) {
+  return Boolean(coin && market && market.change <= -marketDrop && coin.change <= -coinDrop && coin.rising);
 }

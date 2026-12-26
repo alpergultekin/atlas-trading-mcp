@@ -35,8 +35,8 @@ function render(data) {
   $("#crypto-stop").disabled = !data.running;
   $("#crypto-stages").innerHTML = data.stages.map(stage => `<li><span class="badge ${stage.open ? "paper" : "locked"}">${escapeHtml(stage.label)}</span> ${escapeHtml(stage.note)}</li>`).join("");
   if (first) {
-    $("#crypto-modes").innerHTML = data.modes.map(mode => `<label class="mode-option"><input type="radio" name="crypto-mode" value="${escapeHtml(mode.id)}"><span class="mode-copy"><span class="mode-name">${escapeHtml(mode.label)}</span><span class="mode-desc">${escapeHtml(mode.description)}</span><span class="mode-desc">2022-2026 testi: yılda ${percent(mode.test.yearly)}, en derin düşüş %${mode.test.drawdown}</span></span></label>`).join("");
-    $("#crypto-hold").textContent = `Kıyas: yalnızca BTC tutmak aynı dönemde yılda ${percent(data.holdBtcTest.yearly)}, en derin düşüş %${data.holdBtcTest.drawdown}. Geçmiş sonuç gelecek için güvence değildir.`;
+    $("#crypto-modes").innerHTML = data.modes.map(mode => `<label class="mode-option"><input type="radio" name="crypto-mode" value="${escapeHtml(mode.id)}"><span class="mode-copy"><span class="mode-name">${escapeHtml(mode.label)}</span><span class="mode-desc">${escapeHtml(mode.description)}</span><span class="mode-desc">${escapeHtml(mode.result)}</span></span></label>`).join("");
+    $("#crypto-hold").textContent = data.comparison;
     $("#crypto-capital").value = data.capital;
     selectMode();
   }
@@ -44,7 +44,7 @@ function render(data) {
     money((item.lastPrice - item.averageEntry) * item.quantity)], "Açık kripto pozisyonu yok.");
   rows("#crypto-trades", ledger.trades.slice(0, 20), item => [when(item.at), item.side === "buy" ? "Alış" : "Satış", item.symbol, price(item.price),
     item.side === "buy" ? "—" : money(item.realizedPnl), item.reason], "Henüz paper işlem yok.");
-  $("#crypto-meta").textContent = `Karar günde bir kez, UTC gün kapanışından sonra verilir. Son karar: ${data.decidedFor || "yok"}. Fiyat: ${data.dataSource}, Atlas fiyatından farklı olabilir. Maliyet varsayımı: işlem başına %${number(data.feePercent)} komisyon ve %${number(data.spreadPercent)} fiyat farkı. Zirveden %${data.maxDrawdownPercent} düşüşte yeni alım durur.`;
+  $("#crypto-meta").textContent = `${data.modes.find(mode => mode.id === data.mode).intraday ? "Piyasa dakikada bir kontrol edilir; bilgisayar ve yerel sunucu açık kalmalı." : `Karar günde bir kez, UTC gün kapanışından sonra verilir. Son karar: ${data.decidedFor || "yok"}.`} Fiyat: ${data.dataSource}, Atlas fiyatından farklı olabilir. Maliyet varsayımı: işlem başına %${number(data.feePercent)} komisyon ve %${number(data.spreadPercent)} fiyat farkı. Zirveden %${data.maxDrawdownPercent} düşüşte yeni alım durur.`;
 }
 
 function selectMode() {

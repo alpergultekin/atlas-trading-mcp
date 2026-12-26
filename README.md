@@ -26,7 +26,7 @@ Public source repository: [github.com/alpergultekin/atlas-trading-mcp](https://g
 
 ## Crypto (paper only)
 
-The **Kripto** tab runs a separate virtual-money bot on 13 coins with daily Yahoo Finance prices. It has its own ledger and sends no orders. See [research and limits (Turkish)](docs/crypto-research.tr.md).
+The **Kripto** tab runs a separate virtual-money bot on 13 to 18 coins with Yahoo Finance prices. It has its own ledger and sends no orders. See [research and limits (Turkish)](docs/crypto-research.tr.md).
 
 ## Repository layout
 

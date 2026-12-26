@@ -1,14 +1,18 @@
-// Paper-only crypto bot with its own ledger. It decides once per completed UTC day and never sends an order.
+// Paper-only crypto bot with its own ledger. Daily modes decide once per completed UTC
+// day; the panic mode checks 5-minute bars on every cycle. It never sends an order.
 import { isDeepStrictEqual } from "node:util";
 import { loadDailyBars, loadExtendedHoursBars, YAHOO_EXTENDED_MAX_AGE_MS } from "../market-history.mjs";
 import { applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquity, markLedgerToMarket, publicLedger, rollLedgerDay } from "../paper-ledger.mjs";
 import { readResearchFile, writeResearchFile } from "../research-schedule.mjs";
 import { DEFAULT_RISK_POLICY } from "../risk-policy.mjs";
-import { CRYPTO_MAX_POSITIONS, cryptoTargets, getCryptoMode, HOLD_BTC_TEST, listCryptoModes } from "./modes.mjs";
+import { CRYPTO_MAX_POSITIONS, cryptoTargets, getCryptoMode, HOLD_BTC_TEXT, lastHour, listCryptoModes, panicSignal } from "./modes.mjs";
 
 export const CRYPTO_STATE_FILE = "crypto-paper.json";
 // Coins on the first page of Midas's own list (26 December 2026) that Yahoo quotes under the same ticker.
 export const CRYPTO_UNIVERSE = Object.freeze(["BTC", "ETH", "XRP", "SOL", "BNB", "DOGE", "ADA", "TRX", "LINK", "AVAX", "XLM", "BCH", "LTC"]);
+// The panic mode gains from more coins, the daily modes lose from them (docs/crypto-research.tr.md).
+export const PANIC_UNIVERSE = Object.freeze([...CRYPTO_UNIVERSE, "NEAR", "HBAR", "AAVE", "CRO", "QNT"]);
+const PANIC_COOLDOWN_MS = 30 * 60_000;
 export const FEE_PERCENT = 0.15;
 export const SPREAD_PERCENT = 0.15;
 export const MAX_DRAWDOWN_PERCENT = 30;
@@ -41,7 +45,8 @@ export function completedCloses(bars, now) {
 export function createCryptoPaperService({
   enabledTimer = false, intervalMs = 60_000, nowFn = Date.now, reader = readResearchFile, writer = writeResearchFile,
   loadDaily = symbol => loadDailyBars(`${symbol}-USD`),
-  loadQuote = async symbol => (await loadExtendedHoursBars(`${symbol}-USD`))?.quote || null
+  loadQuote = async symbol => (await loadExtendedHoursBars(`${symbol}-USD`))?.quote || null,
+  loadFiveMinute = async symbol => (await loadExtendedHoursBars(`${symbol}-USD`))?.bars || null
 } = {}) {
   let state = null;
   let queue = Promise.resolve();
@@ -77,7 +82,7 @@ export function createCryptoPaperService({
 
   function view() {
     return { schema: state.schema, running: state.running, mode: state.mode, capital: state.capital, modes: listCryptoModes(),
-      holdBtcTest: HOLD_BTC_TEST, stages: CRYPTO_STAGES, stage: "paper", universe: CRYPTO_UNIVERSE, feePercent: FEE_PERCENT,
+      comparison: HOLD_BTC_TEXT, stages: CRYPTO_STAGES, stage: "paper", universe: getCryptoMode(state.mode).intraday ? PANIC_UNIVERSE : CRYPTO_UNIVERSE, feePercent: FEE_PERCENT,
       spreadPercent: SPREAD_PERCENT, maxDrawdownPercent: MAX_DRAWDOWN_PERCENT, decidedFor: state.decidedFor,
       lastCycleAt: state.lastCycleAt, lastReason: state.lastReason, decisions: state.decisions,
       ledger: publicLedger(state.ledger), dataSource: "Yahoo Finance" };
@@ -100,6 +105,57 @@ export function createCryptoPaperService({
     state.ledger.trades[0].price = price;
   }
 
+  function buy(symbol, slot, quotePrice, reason, time) {
+    // Leaves room for the fee, so cash never goes below zero.
+    const value = Math.min(slot, state.ledger.cash) / (1 + FEE_PERCENT / 100) - .01;
+    const quantity = Math.floor(value / (quotePrice * (1 + SPREAD_PERCENT / 100)) * 1e6) / 1e6;
+    if (value < Math.max(MIN_ORDER_USD, slot * .2) || !(quantity > 0)) return false;
+    fill("buy", symbol, quantity, quotePrice, reason, time);
+    return true;
+  }
+
+  async function buyBlock() {
+    if ((await reader("risk-policy.json", null))?.killSwitch === true) return "Kill Switch açık · yeni alım yok";
+    const drawdown = ledgerDrawdownPercent(state.ledger);
+    return drawdown >= MAX_DRAWDOWN_PERCENT ? `Zirveden düşüş %${drawdown.toFixed(1)} · yeni alım yok` : null;
+  }
+
+  async function panicCycle({ params }, prices, now, time) {
+    const actions = [];
+    for (const { symbol, quantity, averageEntry, openedAt } of [...state.ledger.positions]) {
+      const price = prices.get(symbol);
+      const reason = price <= averageEntry * (1 - params.stopPercent / 100) ? `%${params.stopPercent} stop`
+        : now - Date.parse(openedAt) >= params.holdMs ? "24 saat doldu" : null;
+      if (!(price > 0) || !reason) continue;
+      fill("sell", symbol, quantity, price, reason, time);
+      actions.push({ side: "sell", symbol, reason });
+    }
+    const hour = async symbol => lastHour(await Promise.resolve(loadFiveMinute(symbol)).catch(() => null), now);
+    const market = await hour("BTC");
+    // Without a falling Bitcoin no coin can qualify, so the other downloads are skipped.
+    if (!market) state.lastReason = "5 dakikalık BTC verisi bekleniyor";
+    else if (market.change > -params.marketDrop) state.lastReason = `Panik yok · BTC son 1 saatte %${market.change.toFixed(1)}`;
+    else {
+      const recent = symbol => state.ledger.positions.some(item => item.symbol === symbol)
+        || state.ledger.trades.some(trade => trade.symbol === symbol && trade.side === "sell" && now - Date.parse(trade.at) < PANIC_COOLDOWN_MS);
+      const crashed = (await Promise.all(PANIC_UNIVERSE.filter(symbol => !recent(symbol)).map(async symbol => ({ symbol, hour: await hour(symbol) }))))
+        .filter(item => panicSignal(item.hour, market, params)).sort((a, b) => a.hour.change - b.hour.change);
+      const blocked = await buyBlock();
+      const quotes = blocked ? [] : await quotesFor(crashed.map(item => item.symbol), now);
+      const slot = ledgerEquity(state.ledger) / params.slots;
+      for (const { symbol, hour: { change } } of crashed) {
+        const price = quotes.find(quote => quote.symbol === symbol)?.price;
+        const reason = `Panik: 1 saatte %${change.toFixed(1)}, BTC %${market.change.toFixed(1)}`;
+        if (price && state.ledger.positions.length < params.slots && buy(symbol, slot, price, reason, time)) actions.push({ side: "buy", symbol, reason });
+      }
+      state.lastReason = blocked || `Piyasa düşüyor · BTC son 1 saatte %${market.change.toFixed(1)} · ${crashed.length} uygun coin`;
+    }
+    if (actions.length) {
+      state.lastReason = `${actions.length} paper işlem yapıldı`;
+      state.decisions = [{ at: time, mode: state.mode, actions, note: state.lastReason }, ...state.decisions].slice(0, 60);
+    }
+  }
+
   async function cycle() {
     const now = nowFn(), time = new Date(now).toISOString(), yesterday = utcDate(now - 86_400_000);
     state.ledger = rollLedgerDay(state.ledger, { date: utcDate(now) });
@@ -107,6 +163,8 @@ export function createCryptoPaperService({
     const held = state.ledger.positions.map(position => position.symbol);
     const marks = await quotesFor(held, now);
     if (marks.length) state.ledger = markLedgerToMarket(state.ledger, marks);
+    const mode = getCryptoMode(state.mode);
+    if (mode.intraday) return panicCycle(mode, new Map(marks.map(quote => [quote.symbol, quote.price])), now, time);
     if (state.decidedFor === yesterday) return;
 
     const history = {};
@@ -125,10 +183,7 @@ export function createCryptoPaperService({
     const targets = cryptoTargets(getCryptoMode(state.mode), ordered, held);
     const wanted = targets.map(target => target.symbol);
     const sells = held.filter(symbol => !wanted.includes(symbol));
-    const killSwitch = (await reader("risk-policy.json", null))?.killSwitch === true;
-    const drawdown = ledgerDrawdownPercent(state.ledger);
-    const blocked = killSwitch ? "Kill Switch açık · yeni alım yok"
-      : drawdown >= MAX_DRAWDOWN_PERCENT ? `Zirveden düşüş %${drawdown.toFixed(1)} · yeni alım yok` : null;
+    const blocked = await buyBlock();
     const buys = blocked ? [] : targets.filter(target => !held.includes(target.symbol));
     const quotes = new Map((await quotesFor([...new Set([...held, ...buys.map(target => target.symbol)])], now)).map(q => [q.symbol, q.price]));
     const unpriced = [...sells, ...buys.map(target => target.symbol)].filter(symbol => !quotes.has(symbol));
@@ -146,13 +201,7 @@ export function createCryptoPaperService({
     }
     const slot = ledgerEquity(state.ledger) / CRYPTO_MAX_POSITIONS;
     for (const { symbol, reason } of buys) {
-      // Leaves room for the fee, so cash never goes below zero.
-      const value = Math.min(slot, state.ledger.cash) / (1 + FEE_PERCENT / 100) - .01;
-      const price = quotes.get(symbol) * (1 + SPREAD_PERCENT / 100);
-      const quantity = Math.floor(value / price * 1e6) / 1e6;
-      if (value < Math.max(MIN_ORDER_USD, slot * .2) || !(quantity > 0)) continue;
-      fill("buy", symbol, quantity, quotes.get(symbol), reason, time);
-      actions.push({ side: "buy", symbol, reason });
+      if (buy(symbol, slot, quotes.get(symbol), reason, time)) actions.push({ side: "buy", symbol, reason });
     }
     state.decidedFor = yesterday;
     state.lastReason = blocked || (actions.length ? `${actions.length} paper işlem yapıldı`
