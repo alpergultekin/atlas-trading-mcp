@@ -1030,18 +1030,17 @@ async function clearKillSwitch() {
 }
 
 function setTab(tab) {
-  state.tab = tab === "performance" ? "performance" : "bot";
+  state.tab = ["performance", "crypto"].includes(tab) ? tab : "bot";
   for (const button of document.querySelectorAll(".tab")) {
     const active = button.dataset.tab === state.tab;
     button.classList.toggle("active", active);
     button.setAttribute("aria-selected", active ? "true" : "false");
   }
-  const bot = $("#view-bot");
-  const performance = $("#view-performance");
-  bot.classList.toggle("hidden", state.tab !== "bot");
-  performance.classList.toggle("hidden", state.tab !== "performance");
-  bot.hidden = state.tab !== "bot";
-  performance.hidden = state.tab !== "performance";
+  for (const name of ["bot", "performance", "crypto"]) {
+    const view = $(`#view-${name}`);
+    view.classList.toggle("hidden", state.tab !== name);
+    view.hidden = state.tab !== name;
+  }
 }
 
 function openSettings() {
@@ -1398,6 +1397,6 @@ $("#risk-conviction-enabled")?.addEventListener("change", () => {
   syncConvictionSettings(enabled);
   renderPipeline();
 });
-setTab(location.hash === "#performance" ? "performance" : "bot");
+setTab(location.hash.slice(1));
 loadPolicy().then(refresh);
 setInterval(refresh, 2500);

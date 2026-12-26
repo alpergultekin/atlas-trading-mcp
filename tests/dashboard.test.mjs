@@ -35,7 +35,7 @@ async function waitForServer(url, child) {
   throw new Error("Local server did not become ready");
 }
 
-test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
+test("dashboard uses three tabs, a settings drawer, and no sidebar", async () => {
   const html = await readDashboard("index.html");
   assert.equal(html.includes('class="sidebar"'), false);
   assert.equal(html.includes("Fırsat Tarayıcı"), false);
@@ -51,7 +51,8 @@ test("dashboard uses two tabs, a settings drawer, and no sidebar", async () => {
   assert.match(html, /id="kill-switch"/);
   assert.match(html, /CANLI · kilitli/);
   assert.match(html, /PAPER/);
-  assert.equal((html.match(/data-tab="/g) || []).length, 2);
+  assert.equal((html.match(/data-tab="/g) || []).length, 3);
+  assert.match(html, /id="tab-crypto"[^>]*>Kripto</);
   assert.match(html, /Aday Hisseler \(Araştırma\)/);
   assert.match(html, /Gün Sonu İnceleme \(Post-Mortem\)/);
   assert.match(html, /id="risk-consecutive"/);

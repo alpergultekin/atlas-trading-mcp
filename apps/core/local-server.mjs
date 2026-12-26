@@ -6,6 +6,7 @@ import { createAtlasPaperService } from "../../packages/core/atlas-paper-service
 import { createIntradayPaperService } from "../../packages/core/intraday-paper-service.mjs";
 import { loadPremarket } from "../../packages/core/premarket-check.mjs";
 import { createPaperParallelService } from "../../packages/core/paper-parallel.mjs";
+import { createCryptoPaperService } from "../../packages/core/crypto/service.mjs";
 import { createDailySwingService } from "../../packages/core/daily-swing-service.mjs";
 import { createPaperStrategyService } from "../../packages/core/paper-strategy-service.mjs";
 import { createMultiAssetPaperService } from "../../packages/core/multi-asset-orb-paper.mjs";
@@ -104,6 +105,7 @@ const atlasPaper=createAtlasPaperService({enabledTimer:port===4173});
 const dailySwing=createDailySwingService({enabledTimer:port===4173});
 const paperStrategies=createPaperStrategyService({enabledTimer:port===4173});
 const multiAssetPaper=createMultiAssetPaperService({enabledTimer:port===4173,loadVisibleQuotes:getWatchlistQuotes});
+const cryptoPaper=createCryptoPaperService({enabledTimer:port===4173});
 const research = createResearchService({getSnapshot,getQuotes,scheduleEnabled:port===4173 && process.env.ATLAS_RESEARCH_SCHEDULER!=="off"});
 const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes, loadPortfolio: getSnapshot, loadAlpaca: loadAlpacaQuotes });
 async function readJson(request) {
@@ -112,7 +114,7 @@ async function readJson(request) {
   return JSON.parse(body || "{}");
 }
 
-const services = [paperParallel, dailySwing, paperStrategies, research, atlasPaper, intradayPaper, multiAssetPaper];
+const services = [paperParallel, dailySwing, paperStrategies, research, atlasPaper, intradayPaper, multiAssetPaper, cryptoPaper];
 let lockPath = null;
 let shuttingDown = false;
 
@@ -133,6 +135,19 @@ const server = http.createServer(async (request, response) => {
       else if(request.method==="POST"&&op==="configure")result=await multiAssetPaper.configure(await readJson(request));
       else if(request.method==="POST"&&op==="start")result=await multiAssetPaper.start(await readJson(request));
       else if(request.method==="POST"&&op==="stop")result=await multiAssetPaper.stopSession();
+      else {response.writeHead(404).end("{}");return}
+      response.writeHead(200).end(JSON.stringify(result));return;
+    }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return}
+  }
+  if(pathname.startsWith("/api/crypto/")){
+    try{
+      const op=pathname.slice("/api/crypto/".length);let result;
+      if(request.method==="GET"&&op==="status")result=await cryptoPaper.status();
+      else if(request.method==="POST"&&op==="configure")result=await cryptoPaper.configure(await readJson(request));
+      else if(request.method==="POST"&&op==="start")result=await cryptoPaper.start();
+      else if(request.method==="POST"&&op==="stop")result=await cryptoPaper.stopSession();
+      else if(request.method==="POST"&&op==="cycle")result=await cryptoPaper.cycle();
+      else if(request.method==="POST"&&op==="reset")result=await cryptoPaper.reset();
       else {response.writeHead(404).end("{}");return}
       response.writeHead(200).end(JSON.stringify(result));return;
     }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return}
@@ -243,7 +258,7 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(200).end(JSON.stringify(await getQuotes()));
     return;
   }
-  if (request.method === "GET" && ["/", "/index.html", "/app.js", "/research-ui.js", "/daily-swing-ui.js", "/notifications.mjs", "/watchlist.mjs", "/paper-engine.mjs", "/council-engine.mjs", "/styles.css"].includes(pathname)) {
+  if (request.method === "GET" && ["/", "/index.html", "/app.js", "/research-ui.js", "/daily-swing-ui.js", "/crypto-ui.js", "/notifications.mjs", "/watchlist.mjs", "/paper-engine.mjs", "/council-engine.mjs", "/styles.css"].includes(pathname)) {
     const fileName = pathname === "/" ? "index.html" : pathname.slice(1);
     const packageModules = { "/paper-engine.mjs": "paper-engine.mjs", "/council-engine.mjs": "council-engine.mjs" };
     const filePath = packageModules[pathname]

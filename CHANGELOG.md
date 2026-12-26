@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Kripto** sekmesi eklendi: hisse kovalarından ayrı defterli, yalnızca paper çalışan bot ve dört mod (Kırılım, Momentum, Trend, Panik Alımı). İlk üçü günde bir kez, Panik Alımı dakikada bir kontrol eder. Dry-Run ve Canlı kilitlidir. Geçmiş testi ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
 - İsteğe bağlı Alpaca IEX fiyat kaynağı: sıra Atlas → Alpaca → Yahoo. Anahtar veri klasöründeki `alpaca.json` dosyasından okunur. Canlı alım Atlas veya Alpaca fiyatıyla yapılır.
 - Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.
 - Canlı alım tutarı, canlı emir sınırını aşıyorsa reddedilmek yerine sınıra küçültülür.
