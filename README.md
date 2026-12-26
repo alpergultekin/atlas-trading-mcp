@@ -24,6 +24,10 @@ Public source repository: [github.com/alpergultekin/atlas-trading-mcp](https://g
 - Research analysis can send market data to configured LLM providers (Gemini, OpenRouter, Groq, Cloudflare, and an optional local model). Real-order execution is not connected. MCP outputs can be sent to a model provider by the MCP client, so inspect provider privacy settings before enabling integrations.
 - Paper trading and live execution must remain separate. Any future live execution requires an authorized, documented broker interface and a separately enabled execution adapter.
 
+## Crypto (paper only)
+
+The **Kripto** tab runs a separate virtual-money bot on 13 coins with daily Yahoo Finance prices. It has its own ledger and sends no orders. See [research and limits (Turkish)](docs/crypto-research.tr.md).
+
 ## Repository layout
 
 ```text

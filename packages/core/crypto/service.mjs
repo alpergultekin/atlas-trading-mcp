@@ -1,0 +1,197 @@
+// Paper-only crypto bot with its own ledger. It decides once per completed UTC day and never sends an order.
+import { isDeepStrictEqual } from "node:util";
+import { loadDailyBars, loadExtendedHoursBars, YAHOO_EXTENDED_MAX_AGE_MS } from "../market-history.mjs";
+import { applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquity, markLedgerToMarket, publicLedger, rollLedgerDay } from "../paper-ledger.mjs";
+import { readResearchFile, writeResearchFile } from "../research-schedule.mjs";
+import { DEFAULT_RISK_POLICY } from "../risk-policy.mjs";
+import { CRYPTO_MAX_POSITIONS, cryptoTargets, getCryptoMode, HOLD_BTC_TEST, listCryptoModes } from "./modes.mjs";
+
+export const CRYPTO_STATE_FILE = "crypto-paper.json";
+// Coins on the first page of Midas's own list (26 December 2026) that Yahoo quotes under the same ticker.
+export const CRYPTO_UNIVERSE = Object.freeze(["BTC", "ETH", "XRP", "SOL", "BNB", "DOGE", "ADA", "TRX", "LINK", "AVAX", "XLM", "BCH", "LTC"]);
+export const FEE_PERCENT = 0.15;
+export const SPREAD_PERCENT = 0.15;
+export const MAX_DRAWDOWN_PERCENT = 30;
+const MIN_BARS = 150;
+const MIN_ORDER_USD = 1;
+
+export const CRYPTO_STAGES = Object.freeze([
+  { id: "paper", label: "Paper", open: true, note: "Sanal para. Emir gönderilmez." },
+  { id: "browser_dry_run", label: "Dry-Run", open: false,
+    note: "Kilitli. Atlas'ın kripto arama sonucu ve emir formu bilgisayarda tanıtılmalı." },
+  { id: "browser_live", label: "Canlı", open: false, note: "Kilitli. Önce paper sonuçları ve Dry-Run doğrulanmalı." }
+]);
+
+const utcDate = at => new Date(at).toISOString().slice(0, 10);
+const ledgerFor = (capital, saved) =>
+  createPaperLedger({ ...DEFAULT_RISK_POLICY, capital, maxOrderValue: Math.min(DEFAULT_RISK_POLICY.maxOrderValue, capital) }, saved);
+
+function checkedCapital(value) {
+  const capital = Number(value);
+  if (!Number.isFinite(capital) || capital < 10 || capital > 1_000_000) throw new Error("Sermaye 10 ile 1.000.000 USD arasında olmalı");
+  return Math.round(capital * 100) / 100;
+}
+
+/** Yahoo's last daily bar is today's unfinished one, so only days before `now` count. */
+export function completedCloses(bars, now) {
+  const today = utcDate(now);
+  return (bars || []).filter(bar => utcDate(bar.time) < today && bar.close > 0).map(bar => ({ date: utcDate(bar.time), close: bar.close }));
+}
+
+export function createCryptoPaperService({
+  enabledTimer = false, intervalMs = 60_000, nowFn = Date.now, reader = readResearchFile, writer = writeResearchFile,
+  loadDaily = symbol => loadDailyBars(`${symbol}-USD`),
+  loadQuote = async symbol => (await loadExtendedHoursBars(`${symbol}-USD`))?.quote || null
+} = {}) {
+  let state = null;
+  let queue = Promise.resolve();
+
+  const load = async () => {
+    if (state) return;
+    const saved = await reader(CRYPTO_STATE_FILE, null) || {};
+    let mode = "crypto_breakout", capital = 1000;
+    try { mode = getCryptoMode(saved.mode).id; } catch { /* first start or an old mode name */ }
+    try { capital = checkedCapital(saved.capital); } catch { /* first start */ }
+    state = { schema: "atlas.crypto-paper.v1", running: saved.running === true, mode, capital,
+      ledger: ledgerFor(capital, saved.ledger), decidedFor: saved.decidedFor || null, lastCycleAt: saved.lastCycleAt || null,
+      lastReason: saved.lastReason || "Bot durdu", decisions: Array.isArray(saved.decisions) ? saved.decisions.slice(0, 60) : [] };
+  };
+
+  // One operation at a time, saved only when something changed.
+  function run(action) {
+    const next = queue.then(async () => {
+      await load();
+      const before = structuredClone(state);
+      try {
+        await action();
+      } catch (error) {
+        state = before;
+        throw error;
+      }
+      if (!isDeepStrictEqual(before, state)) await writer(CRYPTO_STATE_FILE, state);
+      return view();
+    });
+    queue = next.catch(() => {});
+    return next;
+  }
+
+  function view() {
+    return { schema: state.schema, running: state.running, mode: state.mode, capital: state.capital, modes: listCryptoModes(),
+      holdBtcTest: HOLD_BTC_TEST, stages: CRYPTO_STAGES, stage: "paper", universe: CRYPTO_UNIVERSE, feePercent: FEE_PERCENT,
+      spreadPercent: SPREAD_PERCENT, maxDrawdownPercent: MAX_DRAWDOWN_PERCENT, decidedFor: state.decidedFor,
+      lastCycleAt: state.lastCycleAt, lastReason: state.lastReason, decisions: state.decisions,
+      ledger: publicLedger(state.ledger), dataSource: "Yahoo Finance" };
+  }
+
+  async function quotesFor(symbols, now) {
+    const rows = await Promise.all(symbols.map(async symbol => {
+      const quote = await Promise.resolve(loadQuote(symbol)).catch(() => null);
+      const age = now - Date.parse(quote?.capturedAt);
+      return quote?.price > 0 && age <= YAHOO_EXTENDED_MAX_AGE_MS ? { symbol, price: quote.price } : null;
+    }));
+    return rows.filter(Boolean);
+  }
+
+  function fill(side, symbol, quantity, quotePrice, reason, time) {
+    const price = quotePrice * (1 + (side === "buy" ? 1 : -1) * SPREAD_PERCENT / 100);
+    state.ledger = applyLedgerOrder({ ledger: state.ledger, side, symbol, quantity, price, reason, time, mode: state.mode,
+      fee: quantity * price * FEE_PERCENT / 100 });
+    // The shared ledger rounds a trade's price to cents, which would erase a coin worth a few cents.
+    state.ledger.trades[0].price = price;
+  }
+
+  async function cycle() {
+    const now = nowFn(), time = new Date(now).toISOString(), yesterday = utcDate(now - 86_400_000);
+    state.ledger = rollLedgerDay(state.ledger, { date: utcDate(now) });
+    state.lastCycleAt = time;
+    const held = state.ledger.positions.map(position => position.symbol);
+    const marks = await quotesFor(held, now);
+    if (marks.length) state.ledger = markLedgerToMarket(state.ledger, marks);
+    if (state.decidedFor === yesterday) return;
+
+    const history = {};
+    await Promise.all(CRYPTO_UNIVERSE.map(async symbol => {
+      const closes = completedCloses(await Promise.resolve(loadDaily(symbol)).catch(() => null), now);
+      if (closes.length >= MIN_BARS && closes.at(-1).date === yesterday) history[symbol] = closes.map(bar => bar.close);
+    }));
+    const missing = ["BTC", ...held].filter(symbol => !history[symbol]);
+    if (missing.length) {
+      state.lastReason = `Günlük kapanış verisi bekleniyor · ${[...new Set(missing)].join(", ")}`;
+      return;
+    }
+
+    // Same coins in the same order as the replay, whatever order the downloads finished in.
+    const ordered = Object.fromEntries(CRYPTO_UNIVERSE.filter(symbol => history[symbol]).map(symbol => [symbol, history[symbol]]));
+    const targets = cryptoTargets(getCryptoMode(state.mode), ordered, held);
+    const wanted = targets.map(target => target.symbol);
+    const sells = held.filter(symbol => !wanted.includes(symbol));
+    const killSwitch = (await reader("risk-policy.json", null))?.killSwitch === true;
+    const drawdown = ledgerDrawdownPercent(state.ledger);
+    const blocked = killSwitch ? "Kill Switch açık · yeni alım yok"
+      : drawdown >= MAX_DRAWDOWN_PERCENT ? `Zirveden düşüş %${drawdown.toFixed(1)} · yeni alım yok` : null;
+    const buys = blocked ? [] : targets.filter(target => !held.includes(target.symbol));
+    const quotes = new Map((await quotesFor([...new Set([...held, ...buys.map(target => target.symbol)])], now)).map(q => [q.symbol, q.price]));
+    const unpriced = [...sells, ...buys.map(target => target.symbol)].filter(symbol => !quotes.has(symbol));
+    if (unpriced.length) {
+      state.lastReason = `Güncel fiyat bekleniyor · ${unpriced.join(", ")}`;
+      return;
+    }
+
+    const actions = [];
+    for (const symbol of sells) {
+      const position = state.ledger.positions.find(item => item.symbol === symbol);
+      const reason = "Mod koşulu artık sağlanmıyor";
+      fill("sell", symbol, position.quantity, quotes.get(symbol), reason, time);
+      actions.push({ side: "sell", symbol, reason });
+    }
+    const slot = ledgerEquity(state.ledger) / CRYPTO_MAX_POSITIONS;
+    for (const { symbol, reason } of buys) {
+      // Leaves room for the fee, so cash never goes below zero.
+      const value = Math.min(slot, state.ledger.cash) / (1 + FEE_PERCENT / 100) - .01;
+      const price = quotes.get(symbol) * (1 + SPREAD_PERCENT / 100);
+      const quantity = Math.floor(value / price * 1e6) / 1e6;
+      if (value < Math.max(MIN_ORDER_USD, slot * .2) || !(quantity > 0)) continue;
+      fill("buy", symbol, quantity, quotes.get(symbol), reason, time);
+      actions.push({ side: "buy", symbol, reason });
+    }
+    state.decidedFor = yesterday;
+    state.lastReason = blocked || (actions.length ? `${actions.length} paper işlem yapıldı`
+      : wanted.length ? "Pozisyonlar korunuyor" : "Koşulu sağlayan coin yok · nakitte bekleniyor");
+    state.decisions = [{ at: time, closeDate: yesterday, mode: state.mode, targets, actions, note: state.lastReason }, ...state.decisions].slice(0, 60);
+  }
+
+  const timer = enabledTimer ? setInterval(() => {
+    run(async () => { if (state.running) await cycle(); }).catch(() => {});
+  }, intervalMs) : null;
+  timer?.unref?.();
+
+  return {
+    status: () => run(async () => {}),
+    start: () => run(async () => { state.running = true; await cycle(); }),
+    stopSession: () => run(async () => { state.running = false; state.lastReason = "Bot durdu"; }),
+    cycle: () => run(async () => { if (!state.running) throw new Error("Önce kripto botu başlat"); await cycle(); }),
+    configure: body => run(async () => {
+      if (body?.stage != null && body.stage !== "paper") throw new Error("Kripto için yalnızca paper aşaması açık");
+      if (body?.mode != null && body.mode !== state.mode) {
+        state.mode = getCryptoMode(body.mode).id;
+        state.decidedFor = null;
+      }
+      if (body?.capital != null) {
+        const capital = checkedCapital(body.capital);
+        if (capital !== state.capital) {
+          if (state.ledger.trades.length || state.ledger.positions.length) throw new Error("Sermayeyi değiştirmek için önce kripto defterini sıfırla");
+          state.capital = capital;
+          state.ledger = ledgerFor(capital);
+        }
+      }
+    }),
+    reset: () => run(async () => {
+      state.running = false;
+      state.ledger = ledgerFor(state.capital);
+      state.decidedFor = null;
+      state.decisions = [];
+      state.lastReason = "Kripto defteri sıfırlandı";
+    }),
+    stop: () => { if (timer) clearInterval(timer); }
+  };
+}

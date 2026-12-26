@@ -1,0 +1,89 @@
+const $ = selector => document.querySelector(selector);
+const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+const number = (value, digits = 2) => value.toLocaleString("tr-TR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const money = value => Number.isFinite(value) ? `${value < 0 ? "−" : ""}$${number(Math.abs(value))}` : "—";
+const price = value => Number.isFinite(value) ? `$${number(value, value >= 1 ? 2 : 5)}` : "—";
+const percent = value => `${value < 0 ? "−" : "+"}%${number(Math.abs(value), 1)}`;
+const when = value => value ? new Date(value).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }) : "—";
+let current = null;
+let busy = false;
+
+async function call(operation, body) {
+  const response = await fetch(`/api/crypto/${operation}`, body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "İşlem tamamlanamadı");
+  return result;
+}
+
+function rows(target, items, columns, empty) {
+  $(target).innerHTML = items.length ? items.map(item => `<tr>${columns(item).map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")
+    : `<tr><td colspan="6" class="empty-state">${escapeHtml(empty)}</td></tr>`;
+}
+
+function render(data) {
+  const first = !current;
+  current = data;
+  const { ledger } = data;
+  const change = (ledger.equity / ledger.capital - 1) * 100;
+  $("#crypto-state").textContent = `${data.running ? "Çalışıyor" : "Durdu"} · ${data.lastReason}`;
+  $("#crypto-equity").textContent = money(ledger.equity);
+  $("#crypto-change").textContent = percent(change);
+  $("#crypto-cash").textContent = money(ledger.cash);
+  $("#crypto-drawdown").textContent = `%${number(ledger.drawdownPercent, 1)}`;
+  $("#crypto-start").disabled = data.running;
+  $("#crypto-stop").disabled = !data.running;
+  $("#crypto-stages").innerHTML = data.stages.map(stage => `<li><span class="badge ${stage.open ? "paper" : "locked"}">${escapeHtml(stage.label)}</span> ${escapeHtml(stage.note)}</li>`).join("");
+  if (first) {
+    $("#crypto-modes").innerHTML = data.modes.map(mode => `<label class="mode-option"><input type="radio" name="crypto-mode" value="${escapeHtml(mode.id)}"><span class="mode-copy"><span class="mode-name">${escapeHtml(mode.label)}</span><span class="mode-desc">${escapeHtml(mode.description)}</span><span class="mode-desc">2022-2026 testi: yılda ${percent(mode.test.yearly)}, en derin düşüş %${mode.test.drawdown}</span></span></label>`).join("");
+    $("#crypto-hold").textContent = `Kıyas: yalnızca BTC tutmak aynı dönemde yılda ${percent(data.holdBtcTest.yearly)}, en derin düşüş %${data.holdBtcTest.drawdown}. Geçmiş sonuç gelecek için güvence değildir.`;
+    $("#crypto-capital").value = data.capital;
+    selectMode();
+  }
+  rows("#crypto-positions", ledger.positions, item => [item.symbol, number(item.quantity, 6), price(item.averageEntry), price(item.lastPrice),
+    money((item.lastPrice - item.averageEntry) * item.quantity)], "Açık kripto pozisyonu yok.");
+  rows("#crypto-trades", ledger.trades.slice(0, 20), item => [when(item.at), item.side === "buy" ? "Alış" : "Satış", item.symbol, price(item.price),
+    item.side === "buy" ? "—" : money(item.realizedPnl), item.reason], "Henüz paper işlem yok.");
+  $("#crypto-meta").textContent = `Karar günde bir kez, UTC gün kapanışından sonra verilir. Son karar: ${data.decidedFor || "yok"}. Fiyat: ${data.dataSource}, Atlas fiyatından farklı olabilir. Maliyet varsayımı: işlem başına %${number(data.feePercent)} komisyon ve %${number(data.spreadPercent)} fiyat farkı. Zirveden %${data.maxDrawdownPercent} düşüşte yeni alım durur.`;
+}
+
+function selectMode() {
+  const input = document.querySelector(`input[name="crypto-mode"][value="${current.mode}"]`);
+  if (input) input.checked = true;
+}
+
+async function act(operation, body = {}) {
+  if (busy) return;
+  busy = true;
+  $("#crypto-message").textContent = "";
+  try {
+    render(await call(operation, body));
+  } catch (error) {
+    $("#crypto-message").textContent = error.message;
+    if (current) selectMode();
+  } finally {
+    busy = false;
+  }
+}
+
+async function refresh() {
+  if (busy || $("#view-crypto").hidden) return;
+  try {
+    render(await call("status"));
+  } catch {
+    $("#crypto-state").textContent = "Kripto durumu alınamadı. Yerel sunucu çalışıyor mu?";
+  }
+}
+
+$("#crypto-start").addEventListener("click", () => act("start"));
+$("#crypto-stop").addEventListener("click", () => act("stop"));
+$("#crypto-reset").addEventListener("click", () => {
+  if (window.confirm("Kripto paper pozisyonları ve geçmişi silinsin mi?")) act("reset");
+});
+$("#crypto-form").addEventListener("submit", event => {
+  event.preventDefault();
+  act("configure", { mode: document.querySelector('input[name="crypto-mode"]:checked')?.value, capital: Number($("#crypto-capital").value) });
+});
+$("#tab-crypto").addEventListener("click", refresh);
+setInterval(refresh, 5000);
+refresh();

@@ -18,6 +18,7 @@
       <nav class="tabs" aria-label="Ana sekmeler">
         <button type="button" class="tab active" id="tab-bot" data-tab="bot" aria-controls="view-bot" aria-selected="true">Bot</button>
         <button type="button" class="tab" id="tab-performance" data-tab="performance" aria-controls="view-performance" aria-selected="false">Performans</button>
+        <button type="button" class="tab" id="tab-crypto" data-tab="crypto" aria-controls="view-crypto" aria-selected="false">Kripto</button>
       </nav>
       <button type="button" class="icon-button" id="settings-open" aria-label="Ayarlar" aria-controls="settings-drawer" aria-expanded="false">
         <span aria-hidden="true">⚙</span>
@@ -456,6 +457,51 @@
           <div id="watchlist-items" class="watchlist-items"></div>
         </article>
       </section>
+      <section class="view hidden" id="view-crypto" aria-labelledby="tab-crypto" hidden>
+        <p class="state-banner" id="crypto-state" role="status">Kripto durumu yükleniyor.</p>
+        <div class="bot-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Kripto botu</h2>
+              <p>Hisse kovalarından ayrı bir defterle, yalnızca sanal parayla çalışır.</p>
+            </div>
+            <form id="crypto-form">
+              <div class="mode-list" id="crypto-modes" role="radiogroup" aria-label="Kripto modu"></div>
+              <p class="hint" id="crypto-hold"></p>
+              <div class="risk-grid">
+                <label>Sanal sermaye (USD)<input id="crypto-capital" type="number" min="10" max="1000000" step="1" inputmode="decimal" required></label>
+              </div>
+              <div class="card-actions">
+                <button type="submit" class="button primary">Kaydet</button>
+                <button type="button" class="button primary" id="crypto-start">Kripto botu başlat</button>
+                <button type="button" class="button secondary" id="crypto-stop" disabled>Durdur</button>
+                <button type="button" class="button danger-outline" id="crypto-reset">Defteri sıfırla</button>
+              </div>
+              <p class="hint" id="crypto-message" role="alert"></p>
+            </form>
+          </article>
+          <article class="card">
+            <div class="card-head"><h2>Durum</h2></div>
+            <dl class="crypto-figures">
+              <div><dt>Toplam değer</dt><dd id="crypto-equity">—</dd></div>
+              <div><dt>Getiri</dt><dd id="crypto-change">—</dd></div>
+              <div><dt>Nakit</dt><dd id="crypto-cash">—</dd></div>
+              <div><dt>Zirveden düşüş</dt><dd id="crypto-drawdown">—</dd></div>
+            </dl>
+            <h3>Aşamalar</h3>
+            <ul class="crypto-stages" id="crypto-stages"></ul>
+            <p class="hint" id="crypto-meta"></p>
+          </article>
+        </div>
+        <article class="card">
+          <div class="card-head"><h2>Açık pozisyonlar</h2></div>
+          <div class="crypto-table"><table><thead><tr><th>Coin</th><th>Adet</th><th>Alış</th><th>Son fiyat</th><th>Kâr/zarar</th></tr></thead><tbody id="crypto-positions"></tbody></table></div>
+        </article>
+        <article class="card">
+          <div class="card-head"><h2>Son işlemler</h2></div>
+          <div class="crypto-table"><table><thead><tr><th>Zaman</th><th>Yön</th><th>Coin</th><th>Fiyat</th><th>Kâr/zarar</th><th>Neden</th></tr></thead><tbody id="crypto-trades"></tbody></table></div>
+        </article>
+      </section>
     </main>
 
     <div class="drawer-backdrop hidden" id="settings-backdrop" hidden></div>
@@ -633,5 +679,6 @@
     <script type="module" src="/app.js"></script>
     <script type="module" src="/daily-swing-ui.js"></script>
     <script type="module" src="/research-ui.js"></script>
+    <script type="module" src="/crypto-ui.js"></script>
   </body>
 </html>
