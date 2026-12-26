@@ -104,3 +104,36 @@ Gönderilerin içi okunamadı, yalnızca arama başlıkları görüldü. Öne ç
 ## Tekrar çalıştırma
 
 `python research/crypto_intraday_test.py --help`. Mart 2024 sonrası için [crypto-dataset](https://github.com/Speirsy11/crypto-dataset) (CC0) kullanıldı.
+
+# Üçüncü araştırma: sonucu ölçülmüş depolar ve kullanıcı yorumları
+
+26 Aralık 2026. Bu kez yıldız sayısına değil, yayınlanan sonuca ve başarısızlığını da yazan projelere bakıldı. Mod eklenmedi.
+
+| Kaynak | Kendi sonucu | Not |
+| --- | --- | --- |
+| [overreact](https://github.com/DanielGodriNeto/overreact) | Çöküş sonrası alım, 4 saat sonra satış: işlem başına +%1,36, aralık +0,28 / +2,29, 293 işlem | Kural sonuç görülmeden yazıldı. Asıl hedefi olan 1 saat tutmayı geçemedi, ikinci hedefi geçti. En iyi 3 gün çıkınca aralık sıfırı içeriyor |
+| [crypto-edge](https://github.com/cmd-lopez/crypto-edge) | Üç trend kuralı 2021-2026'da BTC tutmayı geçemedi | Kapanan 77 coin dahil, yön başına %0,8 maliyet |
+| [walk-forward-crypto](https://github.com/AKzar1el/walk-forward-crypto) | 2024 – Haziran 2026: +%144,5, düşüş %28 | Açığa satış kullanıyor. Paper. 2026 geliştirme dönemi |
+| [validated-crypto-strategies](https://github.com/miighty/validated-crypto-strategies) | RSI 30 altı alım −%92,5. 4 saatlik kırılım 2024-2026'da +%28 | Kırılım aşağıda sınandı |
+| [crypto-momentum-reversion](https://github.com/dannylin314/crypto-momentum-reversion) | 4 saatte +%30 yükseleni açığa satma: üç paper hesabı −%0,5, +%1,1, +%3,8 | Yazarı "sonuçsuz" diyor |
+| [Cascade fade](https://curupira.dev/blog/cascade-fade-scalper-fading-liquidation-overshoots/) | Geriye dönük testte çok iyi, canlıda 45 işlemde net zarar | Test hatası sonradan bulundu |
+| [41 Freqtrade stratejisi](https://freqtradestrategy.com/guides/freqtrade-strategies-github/) | 15'i kârda, hiçbiri BTC tutmayı geçemedi | Site borsa ortaklığından gelir elde ediyor |
+| [Passivbot #2519](https://github.com/enarjord/passivbot/issues/2519) | Kullanıcı: %96,8 kazanma oranı, −%13,33 net | Yüksek kazanma oranı kâr demek değil |
+
+## Bizim sınavımız
+
+5 dakikalık fiyat verisi, yön başına %0,30 maliyet, 5 eşit parça. 10 büyük coin.
+
+| Kural | Haziran 2023 – Mayıs 2025 | Haziran 2025 – 21 Aralık 2026 | Aynısı, ZEC hariç |
+| --- | ---: | ---: | ---: |
+| ReinforcedAverage (41 stratejinin birincisi) | +%53 | +%28 | −%7 |
+| 4 saatlik kırılım | +%80 | +%2 | −%17 |
+
+- İkisi de tek coine (ZEC) dayandı. ReinforcedAverage, dönem başında en hacimli 10 coinle 2021-2022'de −%41, 2022-2023'te −%12 yaptı. Yükselen piyasada kazanıp düşende kaybediyor. **Eklenmedi.**
+- `overreact` kuralı açık pozisyon verisi olmadan denendi: 15 dakikada −%4, BTC 1 saatte −%2, 24 saat tut. Ocak 2024 – Eylül 2025'te gün ortalaması +%4,5 (aralık +2,2 / +7,0). Ekim 2025 – Aralık 2026'da +%0,4 (aralık −5,0 / +6,0, 15 gün).
+
+## Botun kendi kodunun geçmiş fiyatlarla denemesi
+
+9 coin, 1.000 USD, 15 Mart 2024 – 21 Aralık 2026: Panik Alımı +%20,7 (20 işlem, 18'i kârda, düşüş %5,4), Kırılım −%27,5, Momentum −%24,5, Trend −%28,4, BTC tutmak −%36,9. Son üç mod %30 frenine takılıp durdu. Panik Alımı kârının çoğu 10 Ekim 2025'ten geldi. Son 3 ayda −%0,6.
+
+**Karar:** Panik alımı fikrini bağımsız bir proje de destekliyor, ama son bir yılda etkisi zayıflamış olabilir. Eşikler değiştirilmedi. Yeni kanıt yalnızca canlı paper'dan gelebilir.
