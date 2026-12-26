@@ -1032,5 +1032,5 @@ td { font-size: 15px; }
 .crypto-figures dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .crypto-stages { display: grid; gap: 10px; margin: 10px 0 14px; padding: 0; list-style: none; }
 .crypto-table { overflow-x: auto; }
-.crypto-table table { width: 100%; border-collapse: collapse; }
+.crypto-table table { width: 100%; table-layout: auto; border-collapse: collapse; }
 .crypto-table th, .crypto-table td { padding: 8px 10px; border-top: 1px solid var(--line); text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }
