@@ -221,3 +221,14 @@ test("sells do not use up the daily live buy allowance", async () => {
   await queue.enqueue({ ...base, clientOrderId: "bo_sell", side: "sell" });
   assert.equal(queue.liveOrdersToday("2026-12-23"), 1);
 });
+
+test("a crypto order keeps its asset class and can never be live", async () => {
+  const store = memoryStore();
+  const queue = createBrowserOrderQueue({ ...store });
+  const order = { mode: "browser_dry_run", symbol: "BTC", side: "buy", notionalUsd: 5, expectedPrice: 90_000 };
+  assert.equal((await queue.enqueue(order)).order.assetClass, "stock");
+  assert.equal((await queue.enqueue({ ...order, assetClass: "crypto" })).order.assetClass, "crypto");
+  assert.deepEqual((await createBrowserOrderQueue({ ...store }).list()).map(item => item.assetClass).sort(), ["crypto", "stock"]);
+  await assert.rejects(() => queue.enqueue({ ...order, assetClass: "crypto", mode: "browser_live" }), /Kripto.*canlı/);
+  await assert.rejects(() => queue.enqueue({ ...order, assetClass: "coin" }), /varlık türü/);
+});

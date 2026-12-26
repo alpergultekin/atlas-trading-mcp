@@ -104,6 +104,7 @@ export function createBrowserOrderExecutor({
         clientOrderId: order?.clientOrderId,
         sleeveId: order?.sleeveId,
         mode: live ? "browser_live" : "browser_dry_run",
+        assetClass: order?.assetClass,
         symbol: order?.symbol,
         side: order?.side === "stop" ? "sell" : order?.side,
         notionalUsd,

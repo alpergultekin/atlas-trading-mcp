@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tarayıcı emirleri varlık türü taşır (hisse veya kripto). Kripto emri canlı kuyruğa giremez ve eklenti, kripto formu tanıtılana kadar onu hiçbir düğmeye basmadan reddeder. Böylece `BTC` coini aynı adlı ABD fonuyla karışmaz.
 - **Kripto** sekmesi eklendi: hisse kovalarından ayrı defterli, yalnızca paper çalışan bot ve dört mod (Kırılım, Momentum, Trend, Panik Alımı). İlk üçü günde bir kez, Panik Alımı dakikada bir kontrol eder. Dry-Run ve Canlı kilitlidir. Geçmiş testi ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
 - İsteğe bağlı Alpaca IEX fiyat kaynağı: sıra Atlas → Alpaca → Yahoo. Anahtar veri klasöründeki `alpaca.json` dosyasından okunur. Canlı alım Atlas veya Alpaca fiyatıyla yapılır.
 - Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.

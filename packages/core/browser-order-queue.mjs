@@ -5,6 +5,8 @@ import { SYMBOL_PATTERN } from "./risk-policy.mjs";
 export const BROWSER_ORDERS_FILE = "browser-orders.json";
 export const BROWSER_ORDER_TTL_MS = 30_000;
 export const BROWSER_ORDER_MODES = Object.freeze(["browser_dry_run", "browser_live"]);
+// Tickers overlap: BTC is a coin and also a US-listed fund.
+export const ASSET_CLASSES = Object.freeze(["stock", "crypto"]);
 export const BROWSER_ORDER_STATUSES = Object.freeze([
   "pending",
   "claimed",
@@ -46,6 +48,9 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
   if (!clientOrderId) throw new Error("clientOrderId zorunludur");
   const mode = BROWSER_ORDER_MODES.includes(source.mode) ? source.mode : null;
   if (!mode) throw new Error("Tarayıcı emir kipi geçersiz");
+  const assetClass = source.assetClass ?? "stock";
+  if (!ASSET_CLASSES.includes(assetClass)) throw new Error("Emrin varlık türü geçersiz");
+  if (assetClass === "crypto" && mode === "browser_live") throw new Error("Kripto için canlı emir kapalı");
   const symbol = String(source.symbol || "").trim().toUpperCase();
   if (!SYMBOL_PATTERN.test(symbol)) throw new Error("Geçersiz sembol");
   const side = source.side === "sell" ? "sell" : source.side === "buy" ? "buy" : null;
@@ -62,6 +67,7 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
     clientOrderId,
     sleeveId: clip(source.sleeveId || "sleeve-1", 40),
     mode,
+    assetClass,
     symbol,
     side,
     notionalUsd: Math.round(notionalUsd * 100) / 100,

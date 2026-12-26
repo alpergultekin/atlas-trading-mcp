@@ -1633,6 +1633,11 @@
       return reject("Sayfa kökeni https://atlas.getmidas.com değil · emir durduruldu");
     }
     trace.push({ step: "origin", ok: true, detail: "Atlas kökeni doğrulandı" });
+    // The search below only knows US listings, where BTC is a fund and not the coin.
+    if (order.assetClass === "crypto") {
+      trace.push({ step: "asset-class", ok: false, detail: "Kripto" });
+      return reject("Kripto emir formu henüz tanıtılmadı · emir durduruldu");
+    }
     const navigationFailure = await openOrderSymbol(order, trace);
     if (navigationFailure) {
       trace.push({ step: "search", ok: false, detail: navigationFailure });

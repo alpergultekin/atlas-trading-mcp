@@ -1367,11 +1367,11 @@ function searchDom({ startSymbol = "AAPL", results, ignoredClicks = 0 }) {
   return { dom, trigger, buy, clicked };
 }
 
-async function runSearchOrder(dom, symbol) {
+async function runSearchOrder(dom, symbol, extra = {}) {
   const { listeners, messages } = runMidasContent(dom);
   listeners[0]({
     type: "atlas:execute-order",
-    order: { clientOrderId: "bo_search", mode: "browser_dry_run", symbol, side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5 },
+    order: { clientOrderId: "bo_search", mode: "browser_dry_run", symbol, side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5, ...extra },
     schema: {
       selectors: {
         symbolSelector: "span:has(+ [data-chart-instrument-price])",
@@ -1408,6 +1408,18 @@ test("a look-alike or non-US result is never chosen", async () => {
   assert.equal(result.status, "rejected");
   assert.match(result.reason, /bulunamadı/);
   assert.equal(dom.submit.clicks, 0);
+});
+
+test("a crypto order never lands on the US fund with the same ticker", async () => {
+  for (const mode of ["browser_dry_run", "browser_live"]) {
+    // BTC is also a US-listed Bitcoin fund, so the ticker alone cannot tell them apart.
+    const { dom, trigger, buy, clicked } = searchDom({ results: [["BTC", "ARCA"]] });
+    const result = await runSearchOrder(dom, "BTC", { assetClass: "crypto", mode });
+    assert.equal(result.status, "rejected");
+    assert.match(result.reason, /Kripto/);
+    assert.deepEqual(clicked, []);
+    assert.equal(trigger.clicks + buy.clicks + dom.submit.clicks, 0);
+  }
 });
 
 test("a swallowed first click on the chart button is retried once", async () => {
