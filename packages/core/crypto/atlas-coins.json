@@ -1,0 +1,32 @@
+{
+  "source": "https://www.getmidas.com/canli-kripto/",
+  "capturedAt": "2026-12-27",
+  "confirmedInAtlas": false,
+  "symbols": [
+    "BTC", "ETH", "USDT", "USDC", "BNB", "XRP", "SOL", "TRX", "HYPE", "WSTETH", "DOGE", "LINK", "ADA", "XLM", "BCH",
+    "LTC", "NEAR", "UNI", "AVAX", "PYUSD", "SUI", "TAO", "HBAR", "SHIB", "ENA", "OKB", "CRO", "VVV", "PEPE", "PAXG",
+    "PUMP", "AAVE", "QNT", "JST", "PIEVERSE", "RAIN", "ASTER", "MORPHO", "SKY", "WLD", "ALGO", "DOT", "ICP", "ONDO",
+    "ARB", "KAS", "JUP", "LIT", "PI", "MNT", "POL", "RENDER", "XDC", "CAKE", "INJ", "ATOM", "ZRO", "STRK", "EURC", "FIL",
+    "BTT", "VET", "RAY", "AERO", "FLR", "STX", "ETHFI", "NEXO", "DRV", "PYTH", "APT", "TRUMP", "SPX", "SUN", "TIA",
+    "SEI", "CRV", "VIRTUAL", "PENGU", "FET", "SENT", "BEAM", "KITE", "LDO", "GNO", "WLFI", "BONK", "PENDLE", "KAIA",
+    "CFX", "GRT", "OP", "FLOKI", "FF", "VSN", "IMX", "AR", "JASMY", "XPL", "ENS", "USELESS", "IOTA", "S", "WIF", "TRAC",
+    "THETA", "TWT", "TIBBIR", "XCN", "SKYAI", "COMP", "NEO", "AXS", "MET", "MANA", "JTO", "DIEM", "SYRUP", "PONS",
+    "SAND", "GRASS", "EGLD", "EIGEN", "TAG", "ZAMA", "NPC", "ZK", "1INCH", "ARIA", "DEXE", "CHZ", "GENIUS", "FARTCOIN",
+    "SUPER", "COW", "CKB", "ORCA", "NMR", "PLUME", "ZEN", "QTUM", "ONE", "INIT", "SPK", "WAL", "CASHCAT", "ACA", "RED",
+    "APE", "HOT", "MINA", "ORDI", "SOMI", "DYDX", "GALA", "2Z", "W", "SAFE", "SKR", "GPS", "LPT", "MARSCOIN", "MEGA",
+    "HOME", "SNX", "AMP", "CHIP", "KSM", "ZETA", "MERL", "SUSHI", "BARD", "LINEA", "ALLO", "QUBIC", "CFG", "TRB", "0G",
+    "BIO", "ASTR", "AXL", "TURBO", "QANX", "VELVET", "ENJ", "ACX", "IO", "ACH", "COAI", "O", "BOME", "EDU", "TOSHI",
+    "NOT", "G", "ROSE", "FUN", "KAITO", "MAGIC", "BERA", "BRETT", "ANKR", "ARK", "CSPR", "CATI", "MEW", "MEME",
+    "MOODENG", "STEEM", "PHA", "NOCK", "RON", "SIGN", "VELO", "LSK", "SAHARA", "REZ", "MASK", "HUMA", "MOVE", "SOLV",
+    "BNKR", "MOG", "USUAL", "ME", "EDEN", "UMA", "VANA", "LAYER", "BEAT", "COTI", "NEIRO", "ZORA", "BREV", "CTSI", "SKL",
+    "SXT", "FLOCK", "MANTA", "GRVT", "METIS", "AEVO", "AUCTION", "BASED", "DOS", "GMT", "CYBER", "ARKM", "SHELL",
+    "CETUS", "KERNEL", "API3", "OGN", "BMT", "AUDIO", "CORE", "ORDER", "FAI", "WCT", "DOGS", "ARPA", "ANIME", "ZKC",
+    "SAPIEN", "AIXBT", "UP", "NEWT", "PLAY", "GOAT", "DEGEN", "PRL", "SPELL", "PNUT", "XAI", "DRB", "H", "CVC", "NAORIS",
+    "CAT", "AKE", "SERV", "TUT", "MEY", "CLANKER", "KAT", "BLUR", "REPPO", "RARE", "RAD", "BLEND", "ACE", "DYM", "VINE",
+    "ENSO", "FOGO", "ACT", "CYS", "TNSR", "CP", "ATM", "BEL", "HMSTR", "WET", "LUMIA", "ROBO", "QUID", "ASR", "BAR",
+    "SAGA", "PSG", "BB", "OPN", "BASECAT", "PORTO", "DOGINME", "KEYCAT", "ZEUS", "AUKI", "TREE", "LAZIO", "AEON", "JUV",
+    "SCR", "MAMO", "CITY", "AFC", "STORJ", "ACM", "ELIZAOS", "OWB", "LMTS", "CMC20", "PRCL", "BID", "NOICE", "MIGGLES",
+    "VFY", "ARG", "OVPP", "POR", "REI", "SUP", "BAKE", "TROY", "SEDA", "WELL", "TIG", "IP", "BELIEVE", "OM", "BNX",
+    "OMNI", "MKR", "SLF", "EOS"
+  ]
+}

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { cryptoTargets, getCryptoMode, lastHour } from "../packages/core/crypto/modes.mjs";
 import { runCryptoBacktest } from "../packages/core/crypto/backtest.mjs";
-import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE } from "../packages/core/crypto/service.mjs";
+import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE, PANIC_UNIVERSE } from "../packages/core/crypto/service.mjs";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-26T00:05:00Z");
@@ -128,6 +129,12 @@ test("only the paper stage can be selected and settings are validated", async ()
   assert.deepEqual([cleared.running, cleared.ledger.cash, cleared.ledger.trades.length], [false, 500, 0]);
   await assert.rejects(service.cycle(), /başlat/);
   assert.equal(new Set(CRYPTO_UNIVERSE).size, CRYPTO_UNIVERSE.length);
+});
+
+test("the bot scans only coins on the Midas list", async () => {
+  const { symbols } = JSON.parse(await readFile(new URL("../packages/core/crypto/atlas-coins.json", import.meta.url), "utf8"));
+  assert.equal(new Set(symbols).size, symbols.length);
+  assert.deepEqual([...CRYPTO_UNIVERSE, ...PANIC_UNIVERSE].filter(symbol => !symbols.includes(symbol)), []);
 });
 
 // Thirteen completed bars that move by `change` percent over the last hour, then one unfinished bar.

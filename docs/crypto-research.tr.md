@@ -137,3 +137,38 @@ Gönderilerin içi okunamadı, yalnızca arama başlıkları görüldü. Öne ç
 9 coin, 1.000 USD, 15 Mart 2024 – 21 Aralık 2026: Panik Alımı +%20,7 (20 işlem, 18'i kârda, düşüş %5,4), Kırılım −%27,5, Momentum −%24,5, Trend −%28,4, BTC tutmak −%36,9. Son üç mod %30 frenine takılıp durdu. Panik Alımı kârının çoğu 10 Ekim 2025'ten geldi. Son 3 ayda −%0,6.
 
 **Karar:** Panik alımı fikrini bağımsız bir proje de destekliyor, ama son bir yılda etkisi zayıflamış olabilir. Eşikler değiştirilmedi. Yeni kanıt yalnızca canlı paper'dan gelebilir.
+
+# Dördüncü araştırma: yalnızca Midas'ın listelediği coinler
+
+27 Aralık 2026. Araştırma artık yalnızca Atlas'ta işlem yapılabilecek coinlere bakar.
+
+## Liste
+
+- Kaynak: Midas'ın herkese açık [Canlı Kripto](https://www.getmidas.com/canli-kripto/) sayfası, 355 coin. Dosya: `packages/core/crypto/atlas-coins.json`.
+- **Atlas içinden henüz doğrulanmadı.** Midas 400'den fazla coin sunduğunu yazıyor ve bu sayfa hangilerinin alınıp satıldığını söylemiyor. Liste eksik veya fazla olabilir.
+- 24 saatlik hacmi 20 milyon USD'nin üstünde 58, 5-20 milyon arasında 100 coin var. 20 coinin hacmi 100 bin USD'nin altında (MKR, EOS, OM gibi).
+- Botun taradığı 18 coinin hepsi listede. Üçüncü araştırmada kârı taşıyan ZEC listede yok.
+
+## Sonuç
+
+5 dakikalık mum, yön başına %0,30 maliyet, son 24 saatte en az 5 milyon USD hacim. Panik Alımı kuralı ve eşikleri değiştirilmedi.
+
+| Dönem | Coin | Panik günü | İşlem | İşlem başına | Gün ortalaması, %95 aralık | %1 maliyetle aralık |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| 2021-2022 | 89 | 68 | 755 | +%7,4 | +1,9 / +7,7 | +0,4 / +6,2 |
+| 2023 – Mart 2024 | 105 | 16 | 267 | +%6,4 | +1,0 / +6,0 | −0,5 / +4,5 |
+| Mart 2024 – 21 Aralık 2026 | 9 | 8 | 20 | +%9,8 | +3,7 / +18,2 | +2,3 / +16,6 |
+| Yalnızca son 1 yıl | 9 | 2 | 6 | +%2,6 | −1,2 / +21,1 | |
+
+- Panik Alımı listedeki coinlerle de üç dönemde artıda kaldı. En iyi gün çıkarılınca da artıda.
+- Sıçrama kovalayan kurallar ve ClucMay dip alımı 2021 – Mart 2024'te yine zarar etti. Tek istisna 1 saatte +%20 kuralı: 2023 – Mart 2024'te +%0,7, ama aralık sıfırı içeriyor ve 2021-2022'de −%2,0.
+- Bugünkü hacme göre büyük, orta ve küçük coinlerde sonuç benzer (2021-2022: +%8,2, +%7,4, +%7,0).
+
+## Sınırlar
+
+- Bunlar yeni bir sınav değil: dönemler ve eşikler önceki araştırmayla aynı.
+- Bugünkü listeyi geçmişe uygulamak batan ve listeden çıkan coinleri dışarıda bırakır. Dip alımını olduğundan iyi gösterir.
+- Listedeki 355 coinin yalnızca 105'inin Mart 2024'e kadar, 9'unun bugüne kadar 5 dakikalık verisi bulundu. Yeni coinlerin çoğu test edilmedi.
+- LIT verisi Litentry'ye ait, Midas'taki LIT ise Lighter. Bu yüzden teste girmedi.
+
+**Karar:** Botun coin listesi değişmedi. Panik Alımı'na coin eklemek için önce Atlas listesi, sonra her coinin Yahoo'daki doğru kodu doğrulanmalı.
