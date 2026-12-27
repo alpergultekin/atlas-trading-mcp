@@ -150,6 +150,7 @@ function applyTrailingStop(ledger, decision) {
 }
 
 const REJECTED_RETRY_MS = 5 * 60_000;
+const CRYPTO_DRY_RUN_TTL_MS = 5 * 60_000;
 // Cheaper shares have wide spreads and can collapse or become unsellable; real money never buys them.
 const MIN_LIVE_BUY_PRICE = 5;
 const LIVE_BUY_SOURCES = new Set(["atlas-live", "alpaca-iex"]);
@@ -1711,6 +1712,20 @@ export function createBotService({
       const order = await orderQueue.resolve(clientOrderId, body.outcome);
       if (!runningCycle && await settleLiveFills()) await persist();
       return { order };
+    },
+    async sendCryptoDryRun({ symbol, side, notionalUsd, expectedPrice, maxSlippagePercent }) {
+      await ready;
+      if (policy.killSwitch) throw new Error("Kill Switch açık · Dry-Run emri gönderilemez");
+      return (await orderQueue.enqueue({
+        sleeveId: "crypto", mode: "browser_dry_run", assetClass: "crypto", symbol, side, notionalUsd,
+        quantity: notionalUsd / expectedPrice, expectedPrice, maxSlippagePercent,
+        expiresAt: new Date(nowFn() + CRYPTO_DRY_RUN_TTL_MS).toISOString()
+      })).order;
+    },
+    async cryptoDryRuns(limit = 10) {
+      await ready;
+      return (await orderQueue.list({ limit: 200 })).filter(order => order.assetClass === "crypto").slice(0, limit)
+        .map(({ createdAt, symbol, side, notionalUsd, status, reason }) => ({ createdAt, symbol, side, notionalUsd, status, reason }));
     },
     async testDryRun(body = {}) {
       await ready;
