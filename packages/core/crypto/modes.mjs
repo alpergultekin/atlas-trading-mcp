@@ -68,7 +68,7 @@ export const CRYPTO_MODES = Object.freeze([
   { id: "crypto_dip", label: "Kripto Dip Tepkisi", intraday: true,
     description: "Son 24 saatin ortalamasından en az %8 aşağı düşen coini ilk yükselişinde alır, 24 saat sonra satar.",
     params: { belowAverage: 8, holdMs: 24 * 3_600_000, stopPercent: 10, slots: 10 },
-    result: "Test, işlem başına: 2022 −%0,3, 2023-Mart 2024 +%3,0, Mart 2024-2026 +%1,6. 2022'de hesap yarıya indi, son 1 yılda −%8." },
+    result: "Test, işlem başına: 2022 −%0,3, 2023-Mart 2024 +%3,0, Mart 2024-2026 +%1,6. 2022'de hesap yarıya indi, son 1 yılda −%8, Yahoo'nun son 60 gününde 55 coinle −%15." },
   { id: "crypto_breakout", label: "Kripto Kırılım", description: "BTC yükselirken yeni zirve yapan coinleri alır, dip kırılınca çıkar.",
     params: { entry: 55, exit: 20, average: 50 }, pick: breakout,
     result: "2022-2026 testi: yılda +%12,2, en derin düşüş %41" },
