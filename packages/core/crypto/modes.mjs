@@ -1,5 +1,5 @@
 // Long-only crypto modes. Daily modes look at completed daily closes and return the coins to hold; the backtest and
-// the paper service call the same functions. The panic and dip modes look at completed 5-minute bars.
+// the paper service call the same functions. The panic mode looks at completed 5-minute bars.
 import { ema } from "../modes/daily-metrics.mjs";
 
 export const CRYPTO_MAX_POSITIONS = 3;
@@ -65,10 +65,6 @@ export const CRYPTO_MODES = Object.freeze([
     description: "Bütün piyasa bir saatte sert düşünce çakılan coinin tepkisini alır, 24 saat sonra satar.",
     params: { marketDrop: 2, coinDrop: 10, holdMs: 24 * 3_600_000, stopPercent: 30, slots: 10 },
     result: "2023-2026 testi: 26 panik günü, büyük coinlerde işlem başına +%11,4 (24 işlem). Sinyal yılda birkaç gün gelir." },
-  { id: "crypto_dip", label: "Kripto Dip Tepkisi", intraday: true,
-    description: "Son 24 saatin ortalamasından en az %8 aşağı düşen coini ilk yükselişinde alır, 24 saat sonra satar.",
-    params: { belowAverage: 8, holdMs: 24 * 3_600_000, stopPercent: 10, slots: 10 },
-    result: "Test, işlem başına: 2022 −%0,3, 2023-Mart 2024 +%3,0, Mart 2024-2026 +%1,6. 2022'de hesap yarıya indi, son 1 yılda −%8, Yahoo'nun son 60 gününde 55 coinle −%15." },
   { id: "crypto_breakout", label: "Kripto Kırılım", description: "BTC yükselirken yeni zirve yapan coinleri alır, dip kırılınca çıkar.",
     params: { entry: 55, exit: 20, average: 50 }, pick: breakout,
     result: "2022-2026 testi: yılda +%12,2, en derin düşüş %41" },
@@ -112,19 +108,4 @@ export function lastHour(bars, now) {
 /** True for a coin that crashed together with Bitcoin and has just printed its first rising bar. */
 export function panicSignal(coin, market, { marketDrop, coinDrop }) {
   return Boolean(coin && market && market.change <= -marketDrop && coin.change <= -coinDrop && coin.rising);
-}
-
-const DAY_BARS = 288;
-// Yahoo leaves out some 5-minute bars, so a day with a few holes still counts.
-const MIN_DAY_BARS = 230;
-
-/** Percent distance of the last completed bar from the mean close of the last 24 hours, or null when too few bars exist. */
-export function belowDayAverage(bars, now) {
-  const done = (bars || []).filter(bar => bar.time + FIVE_MINUTES <= now);
-  const last = done.at(-1);
-  if (!last || now - last.time > 3 * FIVE_MINUTES) return null;
-  const day = done.filter(bar => bar.time > last.time - DAY_BARS * FIVE_MINUTES);
-  if (day.length < MIN_DAY_BARS) return null;
-  const average = day.reduce((sum, bar) => sum + bar.close, 0) / day.length;
-  return { change: pct(last.close, average), rising: last.close > last.open, time: last.time };
 }

@@ -12,8 +12,8 @@ filled at the next bar's open. A target counts only when a bar closes above it, 
 bot polls and has no resting order. The stop comes first inside a bar. The best setting of each family is picked on the
 first period by the lower end of its daily interval, then checked on later periods without changes.
 
-The bot's dip mode uses BOT_RULE, added afterwards: the chosen VWAP rule without volume, because Yahoo's 5-minute crypto
-volume is unreliable. `check` without --rules replays it.
+BOT_RULE was added afterwards: the chosen VWAP rule without volume, because Yahoo's 5-minute crypto volume is
+unreliable. It lost money on Yahoo's last 60 days and was not added to the bot. `check` without --rules replays it.
 """
 import argparse
 import json

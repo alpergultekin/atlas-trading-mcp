@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { belowDayAverage, cryptoTargets, getCryptoMode, lastHour } from "../packages/core/crypto/modes.mjs";
+import { cryptoTargets, getCryptoMode, lastHour } from "../packages/core/crypto/modes.mjs";
 import { runCryptoBacktest } from "../packages/core/crypto/backtest.mjs";
 import { loadExtendedHoursBars } from "../packages/core/market-history.mjs";
 import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE, PANIC_UNIVERSE, yahooTicker } from "../packages/core/crypto/service.mjs";
@@ -206,47 +206,6 @@ test("panic mode stops out, keeps an unpriced coin and obeys the kill switch", a
   const stopped = await service.cycle();
   assert.equal(stopped.ledger.positions.length, 0);
   assert.match(stopped.ledger.trades[0].reason, /stop/);
-});
-
-// A flat day whose last completed bar sits `change` percent lower and is rising, then one unfinished bar.
-function dayOf(change, now, { rising = true } = {}) {
-  const end = Math.floor(now / 300_000) * 300_000;
-  const done = Array.from({ length: 288 }, (_, i) => ({ time: end - (288 - i) * 300_000, open: 100, close: 100 }));
-  const close = 100 * (1 + change / 100);
-  done[287] = { ...done[287], open: close * (rising ? .99 : 1.01), close };
-  return [...done, { time: end, open: 1, close: 1 }];
-}
-
-test("the distance from the day's average uses completed, recent bars and needs most of the day", () => {
-  assert.ok(Math.abs(belowDayAverage(dayOf(-10, NOW), NOW).change + 9.97) < .01);
-  assert.equal(belowDayAverage(dayOf(-10, NOW), NOW + 3_600_000), null);
-  assert.ok(belowDayAverage(dayOf(-10, NOW).filter((_, i) => i % 6), NOW));
-  assert.equal(belowDayAverage(dayOf(-10, NOW).slice(100), NOW), null);
-  assert.equal(belowDayAverage(null, NOW), null);
-});
-
-test("dip mode buys the deepest rising dips without a Bitcoin crash, looks once per bar, and sells on stop or after 24 hours", async () => {
-  const { world, service } = setup();
-  await service.configure({ mode: "crypto_dip" });
-  world.minutes = { BTC: dayOf(0, NOW), ETH: dayOf(-10, NOW), SOL: dayOf(-20, NOW, { rising: false }), XRP: dayOf(-6, NOW), ADA: dayOf(-15, NOW) };
-  const bought = await service.start();
-  assert.deepEqual(bought.ledger.trades.map(t => t.symbol).toReversed(), ["ADA", "ETH"]);
-  assert.match(bought.ledger.trades[0].reason, /24 saat ortalamasından %-10/);
-  const asked = world.asked.length;
-  assert.equal(asked, PANIC_UNIVERSE.length);
-  world.now += 60_000;
-  await service.cycle();
-  assert.equal(world.asked.length, asked);
-
-  world.minutes = {};
-  world.quotes.ETH = { price: 0.089, capturedAt: new Date(world.now).toISOString() };
-  const stopped = await service.cycle();
-  assert.deepEqual(stopped.ledger.positions.map(p => p.symbol), ["ADA"]);
-  assert.match(stopped.ledger.trades[0].reason, /%10 stop/);
-  world.now += DAY;
-  const sold = await service.cycle();
-  assert.equal(sold.ledger.positions.length, 0);
-  assert.match(sold.ledger.trades[0].reason, /24 saat doldu/);
 });
 
 test("Dry-Run copies each paper trade to Atlas and paper keeps working without it", async () => {

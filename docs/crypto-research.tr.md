@@ -226,7 +226,7 @@ Tekrar: `node research/crypto_yahoo_check.mjs`. Yahoo'ya erişen bir bilgisayard
 
 # Altıncı araştırma: gün içi al-sat
 
-28 Aralık 2026. Soru: gün içindeki küçük iniş çıkışlardan kazanan bir kural var mı? **Küçük dalgalanmalarda yok.** Yalnızca sert düşüşten sonraki tepki maliyeti aşıyor. O kural **Kripto Dip Tepkisi** adıyla sanal para modu oldu.
+28 Aralık 2026. Soru: gün içindeki küçük iniş çıkışlardan kazanan bir kural var mı? **Küçük dalgalanmalarda yok.** Yalnızca sert düşüşten sonraki tepki maliyeti aşıyor. O kural da Yahoo'nun son 60 gününde zarar etti. **Mod eklenmedi.**
 
 ## Yöntem
 
@@ -251,9 +251,11 @@ Tekrar: `node research/crypto_yahoo_check.mjs`. Yahoo'ya erişen bir bilgisayard
 - Hızlı al-sat kurallarının maliyetsiz kazancı işlem başına %0,04 ile %0,22 arasında. Al-sat maliyeti %0,60 olduğu için hepsi zarar etti.
 - Geçen iki kuralın kazancı küçük hareketten değil, sert düşüşten geliyor. BTC'nin son 24 saatte panik yaşamadığı günlerde etkisi çoğunlukla kayboluyor.
 
-## Kripto Dip Tepkisi
+## Dip Tepkisi (denendi, eklenmedi)
 
-Yahoo'nun 5 dakikalık kripto hacmine güvenilmediği için bot VWAP yerine 24 saatlik düz fiyat ortalamasını kullanır. Bu değişiklik sonuçlar görüldükten sonra yapıldı, aynı dönemlerle denendi:
+Kural: 24 saatlik ortalamanın en az %8 altındaki coin ilk yükselen mumda alınır, 24 saat sonra veya %10 zararda satılır.
+
+Yahoo'nun 5 dakikalık kripto hacmine güvenilmediği için VWAP yerine 24 saatlik düz fiyat ortalaması kullanıldı. Bu değişiklik sonuçlar görüldükten sonra yapıldı, aynı dönemlerle denendi:
 
 | Dönem | Coin | Gün | İşlem | İşlem başına | Gün ortalaması, %95 aralık | Hesap | En derin düşüş |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
@@ -263,19 +265,19 @@ Yahoo'nun 5 dakikalık kripto hacmine güvenilmediği için bot VWAP yerine 24 s
 | Mart 2024 – Aralık 2026 | 9 | 69 | 235 | +%1,6 | +0,6 / +3,3 | +%1 | %9 |
 | Yalnızca son 1 yıl | 9 | 17 | 50 | +%0,6 | −2,0 / +4,4 | −%8 | %8 |
 
-**Yahoo'nun son 60 günü, 55 coin, botun kendi sinyali (28 Aralık 2026):** 33 günde 221 işlem, işlem başına −%0,06, hesap **−%15,5**. 4 Aralık'ta 64 işlem ortalama −%4,6 kaybetti, 5 Aralık'ta 18 işlem ortalama +%10,5 kazandı. BLUR, 26-30 Kasım'da art arda sekiz kez %10 stop'a takıldı. Bu deneme kural seçildikten sonra yapıldı ve kuralı desteklemedi.
+**Yahoo'nun son 60 günü, 55 coin (28 Aralık 2026):** 33 günde 221 işlem, işlem başına −%0,06, hesap **−%15,5**. 4 Aralık'ta 64 işlem ortalama −%4,6 kaybetti, 5 Aralık'ta 18 işlem ortalama +%10,5 kazandı. BLUR, 26-30 Kasım'da art arda sekiz kez %10 stop'a takıldı. Bu deneme kural seçildikten sonra yapıldı ve kuralı desteklemedi.
 
 - 15 dakika gecikmeyle dört dönemin işaretleri aynı kaldı. En iyi gün çıkarılınca ilk dört dönem artıda.
 - Panik Alımı'ndan sık işlem açar: 9 coinle Mart 2024'ten beri 69 gün, Panik Alımı 8 gün.
 
 ## Sınırlar
 
-- **Uzun düşen piyasada kaybettirir.** 2022'de hesabın yarısı gitti. Botun %30 freni bu yüzden önemli.
+- **Uzun düşen piyasada kaybettirir.** 2022'de hesabın yarısı gitti.
 - Dayanağı ince: gün ortalaması artıda olduğu halde hesap 2024-2026'da yerinde saydı. Son 1 yılda ve son 60 günde hesap zarar etti.
 - Maliyete çok duyarlı: yön başına %1 maliyetle hesap dört dönemde de zarar ediyor (−%51, −%85, −%13, −%25). Panik anında alış-satış farkı açılabilir.
 - Son dönemde yalnızca 9 büyük coin var, 55 coinin tamamı yalnızca son 60 günde denendi. Batan coinler eksik, bu da dip alımını iyi gösterir.
-- Testte stop'tan hemen sonra yeni alım serbestti, bot 30 dakika bekler.
+- Tabloda stop'tan hemen sonra yeni alım serbestti, Yahoo denemesinde 30 dakika beklendi.
 
-**Karar:** Yalnızca sanal parayla eklendi, ilk açılış modu Panik Alımı kaldı. Canlı kilitli.
+**Karar:** Alper modu eklememeyi seçti. Botun modları değişmedi.
 
-Tekrar: `python research/crypto_daytrade_test.py --help`. Yahoo'ya erişen bir bilgisayarda botun kendi sinyaliyle son 60 gün: `node research/crypto_dip_yahoo.mjs`.
+Tekrar: `python research/crypto_daytrade_test.py --help`. Yahoo'ya erişen bir bilgisayarda son 60 gün: `node research/crypto_dip_yahoo.mjs`.

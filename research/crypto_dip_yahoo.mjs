@@ -1,18 +1,31 @@
-// Replays the bot's dip mode on Yahoo's last 60 days of 5-minute prices, with the bot's own signal function.
+// Replays the rejected dip rule (docs/crypto-research.tr.md, sixth research) on Yahoo's last 60 days of 5-minute prices:
+// buy a coin 8% below its 24-hour mean on its first rising bar, sell after 24 hours or at a 10% loss.
 //
 //   node research/crypto_dip_yahoo.mjs
 //
 // Read-only, about 2 minutes. A signal uses completed bars and is filled at the next bar's open. The stop comes first.
 import { pathToFileURL } from "node:url";
-import { belowDayAverage, getCryptoMode } from "../packages/core/crypto/modes.mjs";
 import { PANIC_UNIVERSE, yahooTicker } from "../packages/core/crypto/service.mjs";
 import { toBars } from "./crypto_yahoo_check.mjs";
 
 const STEP = 300_000, COOLDOWN = 30 * 60_000, COST = .003;
-const { params } = getCryptoMode("crypto_dip");
+const params = { belowAverage: 8, holdMs: 24 * 3_600_000, stopPercent: 10, slots: 10 };
+const DAY_BARS = 288;
+const MIN_DAY_BARS = 230; // Yahoo leaves out some 5-minute bars.
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** One coin's trades and the share of bars at which the bot could compute the signal. */
+/** Percent distance of the last completed bar from the mean close of the last 24 hours, or null when too few bars exist. */
+function belowDayAverage(bars, now) {
+  const done = bars.filter(bar => bar.time + STEP <= now);
+  const last = done.at(-1);
+  if (!last || now - last.time > 3 * STEP) return null;
+  const day = done.filter(bar => bar.time > last.time - DAY_BARS * STEP);
+  if (day.length < MIN_DAY_BARS) return null;
+  const average = day.reduce((sum, bar) => sum + bar.close, 0) / day.length;
+  return { change: (last.close / average - 1) * 100, rising: last.close > last.open };
+}
+
+/** One coin's trades and the share of bars at which the signal could be computed. */
 export function replayDip(bars) {
   const found = [];
   let ready = 0, looked = 0, free = 0;
