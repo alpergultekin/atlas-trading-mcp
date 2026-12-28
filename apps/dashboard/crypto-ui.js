@@ -5,6 +5,7 @@ const money = value => Number.isFinite(value) ? `${value < 0 ? "−" : ""}$${num
 const price = value => Number.isFinite(value) ? `$${number(value, value >= 1 ? 2 : 5)}` : "—";
 const percent = value => `${value < 0 ? "−" : "+"}%${number(Math.abs(value), 1)}`;
 const when = value => value ? new Date(value).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }) : "—";
+const DRY_RUN_STATUS = { pending: "Bekliyor", claimed: "Dolduruluyor", dry_run_ok: "Tamam", rejected: "Reddedildi", expired: "Süresi doldu", canceled: "İptal" };
 let current = null;
 let busy = false;
 
@@ -38,12 +39,21 @@ function render(data) {
     $("#crypto-modes").innerHTML = data.modes.map(mode => `<label class="mode-option"><input type="radio" name="crypto-mode" value="${escapeHtml(mode.id)}"><span class="mode-copy"><span class="mode-name">${escapeHtml(mode.label)}</span><span class="mode-desc">${escapeHtml(mode.description)}</span><span class="mode-desc">${escapeHtml(mode.result)}</span></span></label>`).join("");
     $("#crypto-hold").textContent = data.comparison;
     $("#crypto-capital").value = data.capital;
+    $("#crypto-stage").innerHTML = data.stages.filter(stage => stage.open).map(stage => `<option value="${escapeHtml(stage.id)}">${escapeHtml(stage.label)}</option>`).join("");
+    $("#crypto-stage").value = data.stage;
     selectMode();
   }
   rows("#crypto-positions", ledger.positions, item => [item.symbol, number(item.quantity, 6), price(item.averageEntry), price(item.lastPrice),
     money((item.lastPrice - item.averageEntry) * item.quantity)], "Açık kripto pozisyonu yok.");
   rows("#crypto-trades", ledger.trades.slice(0, 20), item => [when(item.at), item.side === "buy" ? "Alış" : "Satış", item.symbol, price(item.price),
     item.side === "buy" ? "—" : money(item.realizedPnl), item.reason], "Henüz paper işlem yok.");
+  const coins = data.universe.join();
+  if ($("#crypto-test-coin").dataset.coins !== coins) {
+    $("#crypto-test-coin").innerHTML = data.universe.map(coin => `<option>${escapeHtml(coin)}</option>`).join("");
+    $("#crypto-test-coin").dataset.coins = coins;
+  }
+  rows("#crypto-dry-runs", data.dryRuns, item => [when(item.createdAt), item.side === "buy" ? "Alış" : "Satış", item.symbol, money(item.notionalUsd),
+    DRY_RUN_STATUS[item.status] || item.status, item.reason || "—"], "Henüz Dry-Run denemesi yok.");
   $("#crypto-meta").textContent = `${data.modes.find(mode => mode.id === data.mode).intraday ? "Piyasa dakikada bir kontrol edilir; bilgisayar ve yerel sunucu açık kalmalı." : `Karar günde bir kez, UTC gün kapanışından sonra verilir. Son karar: ${data.decidedFor || "yok"}.`} Fiyat: ${data.dataSource}, Atlas fiyatından farklı olabilir. Maliyet varsayımı: işlem başına %${number(data.feePercent)} komisyon ve %${number(data.spreadPercent)} fiyat farkı. Zirveden %${data.maxDrawdownPercent} düşüşte yeni alım durur.`;
 }
 
@@ -82,8 +92,11 @@ $("#crypto-reset").addEventListener("click", () => {
 });
 $("#crypto-form").addEventListener("submit", event => {
   event.preventDefault();
-  act("configure", { mode: document.querySelector('input[name="crypto-mode"]:checked')?.value, capital: Number($("#crypto-capital").value) });
+  act("configure", { mode: document.querySelector('input[name="crypto-mode"]:checked')?.value, capital: Number($("#crypto-capital").value), stage: $("#crypto-stage").value });
 });
+for (const side of ["buy", "sell"]) {
+  $(`#crypto-test-${side}`).addEventListener("click", () => act("test-dry-run", { symbol: $("#crypto-test-coin").value, side }));
+}
 $("#tab-crypto").addEventListener("click", refresh);
 setInterval(refresh, 5000);
 refresh();

@@ -19,7 +19,8 @@ function bars(closes, now) {
 }
 
 function setup({ files = {}, series = {} } = {}) {
-  const world = { now: NOW, series, quotes: {}, files, writes: 0 };
+  // The daily rules are tested with breakout unless a test saves another mode.
+  const world = { now: NOW, series, quotes: {}, files: { [CRYPTO_STATE_FILE]: { mode: "crypto_breakout" }, ...files }, writes: 0 };
   const service = createCryptoPaperService({
     nowFn: () => world.now,
     reader: async (name, fallback) => structuredClone(world.files[name] ?? fallback),
@@ -27,7 +28,9 @@ function setup({ files = {}, series = {} } = {}) {
     loadDaily: async symbol => bars(world.series[symbol] || flat, world.now),
     loadQuote: async symbol => symbol in world.quotes ? world.quotes[symbol]
       : { price: (world.series[symbol] || flat).at(-1), capturedAt: new Date(world.now - 60_000).toISOString() },
-    loadFiveMinute: async symbol => { world.asked = [...(world.asked || []), symbol]; return world.minutes?.[symbol] || null; }
+    loadFiveMinute: async symbol => { world.asked = [...(world.asked || []), symbol]; return world.minutes?.[symbol] || null; },
+    sendDryRun: async order => { world.sent = [...(world.sent || []), order]; if (world.noQueue) throw new Error("Kill Switch açık"); },
+    loadDryRuns: async () => world.sent || []
   });
   return { world, service };
 }
@@ -116,9 +119,9 @@ test("kill switch and drawdown stop buys but not sells", async () => {
   assert.match(result.lastReason, /Zirveden düşüş/);
 });
 
-test("only the paper stage can be selected and settings are validated", async () => {
+test("live stays locked and settings are validated", async () => {
   const { service, world } = setup({ series: { BTC: rising } });
-  for (const stage of ["browser_dry_run", "browser_live"]) await assert.rejects(service.configure({ stage }), /yalnızca paper/);
+  for (const stage of ["browser_live", "live"]) await assert.rejects(service.configure({ stage }), /yalnızca Paper ve Dry-Run/);
   await assert.rejects(service.configure({ mode: "day" }), /Bilinmeyen/);
   await assert.rejects(service.configure({ mode: "crypto_trend", capital: 1 }), /Sermaye/);
   assert.equal((await service.status()).mode, "crypto_breakout");
@@ -203,4 +206,37 @@ test("panic mode stops out, keeps an unpriced coin and obeys the kill switch", a
   const stopped = await service.cycle();
   assert.equal(stopped.ledger.positions.length, 0);
   assert.match(stopped.ledger.trades[0].reason, /stop/);
+});
+
+test("Dry-Run copies each paper trade to Atlas and paper keeps working without it", async () => {
+  const paper = setup({ series: { BTC: rising, ETH: rising } });
+  await paper.service.start();
+  assert.equal(paper.world.sent, undefined);
+
+  for (const noQueue of [false, true]) {
+    const { service, world } = setup({ series: { BTC: rising, ETH: rising } });
+    world.noQueue = noQueue;
+    await service.configure({ stage: "browser_dry_run" });
+    const status = await service.start();
+    assert.equal(status.stage, "browser_dry_run");
+    assert.equal(world.files[CRYPTO_STATE_FILE].stage, "browser_dry_run");
+    assert.deepEqual(world.sent.map(order => order.symbol).sort(), status.ledger.positions.map(item => item.symbol).sort());
+    assert.ok(world.sent.length > 0 && world.sent.every(order => order.side === "buy" && order.expectedPrice === rising.at(-1) && order.notionalUsd > 0));
+  }
+});
+
+test("a single Dry-Run can be tried without touching the paper ledger", async () => {
+  const { service, world } = setup({ series: { BTC: rising } });
+  const status = await service.testDryRun({ symbol: "btc", side: "sell" });
+  assert.deepEqual([world.sent[0].symbol, world.sent[0].side, world.sent[0].notionalUsd], ["BTC", "sell", 10]);
+  assert.equal(status.ledger.trades.length, 0);
+  await assert.rejects(service.testDryRun({ symbol: "COIN" }), /listede yok/);
+});
+
+test("a first start uses panic buying, a saved choice is kept", async () => {
+  const fresh = setup({ files: { [CRYPTO_STATE_FILE]: null } });
+  const status = await fresh.service.status();
+  assert.equal(status.mode, "crypto_panic");
+  assert.equal(status.modes[0].id, "crypto_panic");
+  assert.equal((await setup().service.status()).mode, "crypto_breakout");
 });

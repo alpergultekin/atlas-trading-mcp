@@ -61,6 +61,10 @@ function breakout(history, held, { entry, exit, average }) {
 // Settings were chosen on 2018-2021 closes; `test` is one later run on 2022 to May 2026 with 0.3% cost per side.
 // See docs/crypto-research.tr.md. Yearly return and worst fall are percentages.
 export const CRYPTO_MODES = Object.freeze([
+  { id: "crypto_panic", label: "Kripto Panik Alımı", intraday: true,
+    description: "Bütün piyasa bir saatte sert düşünce çakılan coinin tepkisini alır, 24 saat sonra satar.",
+    params: { marketDrop: 2, coinDrop: 10, holdMs: 24 * 3_600_000, stopPercent: 30, slots: 10 },
+    result: "2023-2026 testi: 26 panik günü, büyük coinlerde işlem başına +%11,4 (24 işlem). Sinyal yılda birkaç gün gelir." },
   { id: "crypto_breakout", label: "Kripto Kırılım", description: "BTC yükselirken yeni zirve yapan coinleri alır, dip kırılınca çıkar.",
     params: { entry: 55, exit: 20, average: 50 }, pick: breakout,
     result: "2022-2026 testi: yılda +%12,2, en derin düşüş %41" },
@@ -69,11 +73,7 @@ export const CRYPTO_MODES = Object.freeze([
     result: "2022-2026 testi: yılda −%4,0, en derin düşüş %63" },
   { id: "crypto_trend", label: "Kripto Trend", description: "Kısa ortalaması uzun ortalamasının üstünde olan coinleri tutar.",
     params: { fast: 30, slow: 50 }, pick: trend,
-    result: "2022-2026 testi: yılda −%8,6, en derin düşüş %64" },
-  { id: "crypto_panic", label: "Kripto Panik Alımı", intraday: true,
-    description: "Bütün piyasa bir saatte sert düşünce çakılan coinin tepkisini alır, 24 saat sonra satar.",
-    params: { marketDrop: 2, coinDrop: 10, holdMs: 24 * 3_600_000, stopPercent: 30, slots: 10 },
-    result: "2023-2026 testi: 26 panik günü, büyük coinlerde işlem başına +%11,4 (24 işlem). Sinyal yılda birkaç gün gelir." }
+    result: "2022-2026 testi: yılda −%8,6, en derin düşüş %64" }
 ]);
 export const HOLD_BTC_TEXT = "Kıyas: yalnızca BTC tutmak 2022-2026'da yılda +%11,5, en derin düşüş %67. Geçmiş sonuç gelecek için güvence değildir.";
 

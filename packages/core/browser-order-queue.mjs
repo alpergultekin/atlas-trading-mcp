@@ -4,7 +4,11 @@ import { SYMBOL_PATTERN } from "./risk-policy.mjs";
 
 export const BROWSER_ORDERS_FILE = "browser-orders.json";
 export const BROWSER_ORDER_TTL_MS = 30_000;
+// Reading a coin's pairs takes longer than a stock form.
+export const CRYPTO_CLAIM_TTL_MS = 60_000;
 export const BROWSER_ORDER_MODES = Object.freeze(["browser_dry_run", "browser_live"]);
+// Tickers overlap: BTC is a coin and also a US-listed fund.
+export const ASSET_CLASSES = Object.freeze(["stock", "crypto"]);
 export const BROWSER_ORDER_STATUSES = Object.freeze([
   "pending",
   "claimed",
@@ -46,6 +50,9 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
   if (!clientOrderId) throw new Error("clientOrderId zorunludur");
   const mode = BROWSER_ORDER_MODES.includes(source.mode) ? source.mode : null;
   if (!mode) throw new Error("Tarayıcı emir kipi geçersiz");
+  const assetClass = source.assetClass ?? "stock";
+  if (!ASSET_CLASSES.includes(assetClass)) throw new Error("Emrin varlık türü geçersiz");
+  if (assetClass === "crypto" && mode === "browser_live") throw new Error("Kripto için canlı emir kapalı");
   const symbol = String(source.symbol || "").trim().toUpperCase();
   if (!SYMBOL_PATTERN.test(symbol)) throw new Error("Geçersiz sembol");
   const side = source.side === "sell" ? "sell" : source.side === "buy" ? "buy" : null;
@@ -62,6 +69,7 @@ export function normalizeBrowserOrder(value = {}, { nowFn = () => Date.now(), tt
     clientOrderId,
     sleeveId: clip(source.sleeveId || "sleeve-1", 40),
     mode,
+    assetClass,
     symbol,
     side,
     notionalUsd: Math.round(notionalUsd * 100) / 100,
@@ -219,7 +227,11 @@ export function createBrowserOrderQueue({
     async claim() {
       await load();
       expireStale();
-      const next = orders.find(item => item.status === "pending" && Date.parse(item.expiresAt) > nowFn());
+      // All orders share one Atlas screen: a crypto Dry-Run waits for any running order and any stock order goes first.
+      const claimed = orders.filter(item => item.status === "claimed");
+      const waiting = claimed.some(item => item.assetClass === "crypto") ? []
+        : orders.filter(item => item.status === "pending" && Date.parse(item.expiresAt) > nowFn());
+      const next = waiting.find(item => item.assetClass !== "crypto") || (claimed.length ? null : waiting[0]);
       if (!next) {
         await persist();
         return null;
@@ -229,6 +241,7 @@ export function createBrowserOrderQueue({
       }
       next.status = "claimed";
       next.claimedAt = nowIso(nowFn);
+      if (next.assetClass === "crypto") next.expiresAt = new Date(nowFn() + CRYPTO_CLAIM_TTL_MS).toISOString();
       claimedIds.add(next.clientOrderId);
       await persist();
       return { ...next, trace: [...next.trace] };

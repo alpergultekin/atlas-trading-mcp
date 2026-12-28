@@ -34,7 +34,11 @@
 ## Aşamalar
 
 1. **Paper:** açık.
-2. **Dry-Run:** kilitli. Eklenti aramada yalnızca ABD hisse sonucunu kabul ediyor. Atlas'ın kripto arama sonucu, emir formu, adet alanı ve para birimi açık bir Atlas oturumunda tanıtılmalı. `COIN` gibi hisse adları coinlerle karışmamalı.
+2. **Dry-Run:** açık. Sanal işlem Atlas'ta coinin TL çiftindeki "Kolay al/sat" formuna yazılır, gönderilmez. 27 Aralık 2026'da Atlas ekranından okunanlar:
+   - Arama sonucu `BTC/TL`, `BTC/USD`, `BTC/USDT` diye çıkar ve üçü aynı enstrüman kimliğini taşır. Hisselerin ikinci satırı borsa adıyla başlar. Al/Sat ve Emir ver düğmeleri coini `data-gtm-asset-vertical="crypto"` ile belirtir.
+   - TL çiftinde en az tutar ₺350. Daha küçük tutar, alandan çıkınca kendiliğinden ₺350 olur. Bu yüzden tutar alandan çıkıldıktan sonra tekrar okunur.
+   - Komisyon tutarın %0,15'i. Bir okumada BTC/TL alış ve satış fiyatı arasında yaklaşık %0,27 fark vardı.
+   - Yalnızca TL çifti olan coinin dolar fiyatı okunamadığı için Dry-Run reddedilir.
 3. **Canlı:** kilitli. Dry-Run doğrulanmadan ve paper sonuçları görülmeden açılmaz.
 
 # İkinci araştırma: açık kaynak botlar ve kısa süreli sinyaller

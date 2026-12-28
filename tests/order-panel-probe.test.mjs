@@ -482,6 +482,11 @@ function midasNode(fields) {
       if (name === "data-chart-instrument-price") return fields.chartPrice ? "" : null;
       if (name === "data-state") return fields.dataState || null;
       if (name === "data-chart-instrument-trigger") return fields.chartTrigger ? "true" : null;
+      if (name === "data-slot") return fields.dataSlot || null;
+      if (name === "data-gtm-asset-vertical") return fields.vertical || null;
+      if (name === "data-gtm-order-side") return fields.orderSide || null;
+      if (name === "data-gtm-order-type") return fields.orderType || null;
+      if (name === "data-gtm-mode-key") return fields.modeKey || null;
       if (name === "data-gtm-instrument-id") return fields.instrumentId || null;
       if (name === "role") return fields.role || null;
       if (name === "type") return fields.type || null;
@@ -666,6 +671,7 @@ function runMidasContent(dom, { respond = false, nodeList = false } = {}) {
     HTMLTextAreaElement: function HTMLTextAreaElement() {},
     Event: class { constructor(type) { this.type = type; } }
   };
+  context.FocusEvent = context.Event;
   context.KeyboardEvent = class { constructor(type, init) { this.type = type; this.key = init?.key; } };
   document.dispatchEvent = () => true;
   context.globalThis = context;
@@ -1367,11 +1373,11 @@ function searchDom({ startSymbol = "AAPL", results, ignoredClicks = 0 }) {
   return { dom, trigger, buy, clicked };
 }
 
-async function runSearchOrder(dom, symbol) {
+async function runSearchOrder(dom, symbol, extra = {}) {
   const { listeners, messages } = runMidasContent(dom);
   listeners[0]({
     type: "atlas:execute-order",
-    order: { clientOrderId: "bo_search", mode: "browser_dry_run", symbol, side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5 },
+    order: { clientOrderId: "bo_search", mode: "browser_dry_run", symbol, side: "buy", notionalUsd: 5, expectedPrice: 190.25, maxSlippagePercent: 0.5, ...extra },
     schema: {
       selectors: {
         symbolSelector: "span:has(+ [data-chart-instrument-price])",
@@ -1408,6 +1414,121 @@ test("a look-alike or non-US result is never chosen", async () => {
   assert.equal(result.status, "rejected");
   assert.match(result.reason, /bulunamadı/);
   assert.equal(dom.submit.clicks, 0);
+});
+
+// The crypto screen as read from Atlas on 27 December 2026.
+function cryptoDom({ results, shown = "AAPL", minimum = 350, prices = { TL: "₺2.590.383", USD: "Alış: $50.170,60", USDT: "50.206,80 USDT" }, funded = true, wrongId = false }) {
+  const ID = "id-coin";
+  const clicked = [];
+  const root = midasNode({ tag: "DIV", children: [] });
+  const add = (parent, node) => { node.parentElement = parent; parent.children.push(node); return node; };
+  const remove = node => { root.children = root.children.filter(child => child !== node); };
+  const pairNodes = (coin, quote, onNext) => {
+    const next = midasNode({ tag: "SPAN", role: "button", ariaLabel: "Sonraki işlem çiftine geç", text: quote, onClick: onNext });
+    return { next, title: midasNode({ tag: "SPAN", children: [midasNode({ tag: "I", text: coin }), next] }) };
+  };
+  const world = { clicked, submitClicks: 0, amount: null, card: null };
+  const trigger = add(root, midasNode({ tag: "BUTTON", chartTrigger: true, children: [midasNode({ tag: "SPAN", text: shown })], onClick() {
+    const opened = [add(root, midasNode({ tag: "INPUT", type: "text", dataGtmHandle: "instrument-search-input-focus" }))];
+    for (const [name, detail] of results) {
+      opened.push(add(root, midasNode({ tag: "DIV", dataGtmHandle: "instrument-search-result-select", instrumentId: ID,
+        children: [midasNode({ tag: "P", text: name }), midasNode({ tag: "P", text: detail })], onClick() {
+          clicked.push(name);
+          opened.forEach(remove);
+          const [coin, quote] = name.split("/");
+          trigger.children = [];
+          add(trigger, pairNodes(coin, quote).title);
+        } })));
+    }
+  } }));
+  function openCard(side) {
+    const quotes = Object.keys(prices);
+    let index = quotes.indexOf("TL");
+    const pair = pairNodes("BTC", "TL", () => {
+      // As on the real screen: both names show during the change and the form is replaced by a spinner.
+      const before = quotes[index];
+      index = (index + 1) % quotes.length;
+      pair.next.textContent = `${before}${quotes[index]}`;
+      form.hidden = true;
+      setTimeout(() => {
+        pair.next.textContent = quotes[index];
+        subtitle.textContent = prices[quotes[index]];
+        form.hidden = false;
+      }, 150);
+    });
+    const subtitle = midasNode({ tag: "P", dataSlot: "floating-popover-subtitle", text: prices.TL });
+    const attributes = { type: "submit", dataGtmHandle: "order-submit", instrumentId: wrongId ? "id-other" : ID, vertical: "crypto", orderType: "market", orderSide: side };
+    const submit = midasNode({ tag: "BUTTON", text: "Emir ver", ...attributes, onClick() { world.submitClicks += 1; } });
+    submit.disabled = !funded;
+    const step = midasNode({ tag: "BUTTON", dataGtmHandle: "multi-mode-input-step", modeKey: side === "buy" ? "AMOUNT_BASED" : "QUANTITY_BASED" });
+    const cycle = midasNode({ tag: "BUTTON", dataGtmHandle: "multi-mode-input-cycle", text: "Adet", ariaLabel: "Switch to Tutar", onClick() { step.fields.modeKey = "AMOUNT_BASED"; } });
+    const amount = world.amount = midasNode({ tag: "INPUT", type: "text", inputMode: "numeric", placeholder: "0" });
+    amount.dispatchEvent = event => {
+      if (event.type === "focusout" && Number(amount.value.replace(",", ".")) < minimum) amount.value = `₺${minimum}`;
+      return true;
+    };
+    const form = midasNode({ tag: "FORM", children: [...(side === "sell" ? [cycle] : []), step, amount, submit] });
+    const tab = name => midasNode({ tag: "BUTTON", role: "tab", id: `radix-1-trigger-${name}`, text: name === "buy" ? "Al" : "Sat" });
+    world.card = add(root, midasNode({ tag: "DIV", dataSlot: "floating-popover-shell", children: [
+      midasNode({ tag: "BUTTON", dataSlot: "floating-popover-close", onClick() { remove(world.card); } }),
+      pair.title, subtitle, tab("buy"), tab("sell"), midasNode({ tag: "DIV", dataState: "active", children: [form] })
+    ] }));
+  }
+  for (const side of ["buy", "sell"]) {
+    add(root, midasNode({ tag: "BUTTON", dataGtmHandle: `chart-${side}`, instrumentId: ID, vertical: "crypto", onClick() { openCard(side); } }));
+  }
+  return { dom: { root }, world, openCard };
+}
+
+const BTC_RESULTS = [["BTC", "ARCA • Grayscale Bitcoin Mini Trust"], ["BTC/USD", "Bitcoin"], ["BTC/TL", "Bitcoin"], ["BTC/USDT", "Bitcoin"]];
+const cryptoOrder = { assetClass: "crypto", notionalUsd: 10, expectedPrice: 50_000, maxSlippagePercent: 1.5 };
+
+test("a crypto Dry-Run picks the coin's TL pair, converts the amount and never submits", async () => {
+  for (const side of ["buy", "sell"]) {
+    const { dom, world } = cryptoDom({ results: BTC_RESULTS });
+    const result = await runSearchOrder(dom, "BTC", { ...cryptoOrder, side });
+    assert.equal(result.status, "dry_run_ok", JSON.stringify(result));
+    assert.deepEqual(world.clicked, ["BTC/TL"]);
+    // 10 dollars at 2.590.383 / 50.206,80 lira per dollar.
+    assert.equal(world.amount.value, "515,94");
+    assert.equal(world.submitClicks, 0);
+  }
+});
+
+test("a crypto Dry-Run passes without money but says the button is off", async () => {
+  const { dom, world } = cryptoDom({ results: BTC_RESULTS, funded: false });
+  const result = await runSearchOrder(dom, "BTC", cryptoOrder);
+  assert.equal(result.status, "dry_run_ok");
+  assert.match(result.reason, /bakiye/);
+  assert.equal(world.submitClicks, 0);
+});
+
+test("a crypto order is refused when anything on the form disagrees", async () => {
+  const cases = [
+    [{ results: BTC_RESULTS.slice(0, 1) }, {}, /bulunamadı/],
+    [{ results: BTC_RESULTS }, { mode: "browser_live" }, /canlı emir kapalı/],
+    [{ results: BTC_RESULTS }, { notionalUsd: 2 }, /en az tutarı ₺350/],
+    [{ results: BTC_RESULTS }, { expectedPrice: 40_000 }, /sapması/],
+    [{ results: BTC_RESULTS, prices: { TL: "₺2.590.383" } }, {}, /dolar fiyatı|geçmedi|geri/],
+    [{ results: BTC_RESULTS, wrongId: true }, {}, /göstermiyor/]
+  ];
+  await Promise.all(cases.map(async ([screen, change, reason]) => {
+    const { dom, world } = cryptoDom(screen);
+    const result = await runSearchOrder(dom, "BTC", { ...cryptoOrder, ...change });
+    assert.equal(result?.status, "rejected", String(reason));
+    assert.match(result.reason, reason);
+    assert.equal(world.submitClicks, 0);
+    assert.ok(!world.amount?.value, "no amount may be left behind");
+  }));
+});
+
+test("a stock order closes an open coin form instead of using it", async () => {
+  const { dom, world, openCard } = cryptoDom({ results: [["BTC", "ARCA • Grayscale Bitcoin Mini Trust"]] });
+  openCard("buy");
+  const result = await runSearchOrder(dom, "BTC", { mode: "browser_live" });
+  assert.equal(result.status, "rejected");
+  assert.equal(world.submitClicks, 0);
+  assert.ok(!world.amount.value);
 });
 
 test("a swallowed first click on the chart button is retried once", async () => {

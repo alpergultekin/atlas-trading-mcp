@@ -1,5 +1,6 @@
 // Paper-only crypto bot with its own ledger. Daily modes decide once per completed UTC
-// day; the panic mode checks 5-minute bars on every cycle. It never sends an order.
+// day; the panic mode checks 5-minute bars on every cycle. In the Dry-Run stage each paper trade is
+// also typed into the Atlas order form, which is never submitted.
 import { isDeepStrictEqual } from "node:util";
 import { loadDailyBars, loadExtendedHoursBars, mapPool, YAHOO_EXTENDED_MAX_AGE_MS } from "../market-history.mjs";
 import { applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquity, markLedgerToMarket, publicLedger, rollLedgerDay } from "../paper-ledger.mjs";
@@ -27,11 +28,14 @@ export const SPREAD_PERCENT = 0.15;
 export const MAX_DRAWDOWN_PERCENT = 30;
 const MIN_BARS = 150;
 const MIN_ORDER_USD = 1;
+// Yahoo's price is a few minutes old and Atlas adds its own buy/sell gap.
+const DRY_RUN_SLIPPAGE_PERCENT = 1.5;
+const TEST_ORDER_USD = 10;
 
 export const CRYPTO_STAGES = Object.freeze([
   { id: "paper", label: "Paper", open: true, note: "Sanal para. Emir gönderilmez." },
-  { id: "browser_dry_run", label: "Dry-Run", open: false,
-    note: "Kilitli. Atlas'ın kripto arama sonucu ve emir formu bilgisayarda tanıtılmalı." },
+  { id: "browser_dry_run", label: "Dry-Run", open: true,
+    note: "Sanal işlem ayrıca Atlas'taki TL formuna yazılır. Emir ver'e basılmaz." },
   { id: "browser_live", label: "Canlı", open: false, note: "Kilitli. Önce paper sonuçları ve Dry-Run doğrulanmalı." }
 ]);
 
@@ -55,18 +59,21 @@ export function createCryptoPaperService({
   enabledTimer = false, intervalMs = 60_000, nowFn = Date.now, reader = readResearchFile, writer = writeResearchFile,
   loadDaily = symbol => loadDailyBars(yahooTicker(symbol)),
   loadQuote = async symbol => (await loadExtendedHoursBars(yahooTicker(symbol)))?.quote || null,
-  loadFiveMinute = async symbol => (await loadExtendedHoursBars(yahooTicker(symbol)))?.bars || null
+  loadFiveMinute = async symbol => (await loadExtendedHoursBars(yahooTicker(symbol)))?.bars || null,
+  sendDryRun = async () => { throw new Error("Atlas emir kuyruğu yok"); }, loadDryRuns = async () => []
 } = {}) {
   let state = null;
   let queue = Promise.resolve();
+  let dryRuns = [];
 
   const load = async () => {
     if (state) return;
     const saved = await reader(CRYPTO_STATE_FILE, null) || {};
-    let mode = "crypto_breakout", capital = 1000;
+    let mode = "crypto_panic", capital = 1000;
     try { mode = getCryptoMode(saved.mode).id; } catch { /* first start or an old mode name */ }
     try { capital = checkedCapital(saved.capital); } catch { /* first start */ }
     state = { schema: "atlas.crypto-paper.v1", running: saved.running === true, mode, capital,
+      stage: saved.stage === "browser_dry_run" ? saved.stage : "paper",
       ledger: ledgerFor(capital, saved.ledger), decidedFor: saved.decidedFor || null, lastCycleAt: saved.lastCycleAt || null,
       lastReason: saved.lastReason || "Bot durdu", decisions: Array.isArray(saved.decisions) ? saved.decisions.slice(0, 60) : [] };
   };
@@ -76,6 +83,7 @@ export function createCryptoPaperService({
     const next = queue.then(async () => {
       await load();
       const before = structuredClone(state);
+      dryRuns = [];
       try {
         await action();
       } catch (error) {
@@ -83,7 +91,9 @@ export function createCryptoPaperService({
         throw error;
       }
       if (!isDeepStrictEqual(before, state)) await writer(CRYPTO_STATE_FILE, state);
-      return view();
+      // The paper trade stands even when Atlas cannot take the Dry-Run.
+      for (const order of dryRuns) await sendDryRun(order).catch(() => {});
+      return { ...view(), dryRuns: await loadDryRuns().catch(() => []) };
     });
     queue = next.catch(() => {});
     return next;
@@ -91,7 +101,7 @@ export function createCryptoPaperService({
 
   function view() {
     return { schema: state.schema, running: state.running, mode: state.mode, capital: state.capital, modes: listCryptoModes(),
-      comparison: HOLD_BTC_TEXT, stages: CRYPTO_STAGES, stage: "paper", universe: getCryptoMode(state.mode).intraday ? PANIC_UNIVERSE : CRYPTO_UNIVERSE, feePercent: FEE_PERCENT,
+      comparison: HOLD_BTC_TEXT, stages: CRYPTO_STAGES, stage: state.stage, universe: getCryptoMode(state.mode).intraday ? PANIC_UNIVERSE : CRYPTO_UNIVERSE, feePercent: FEE_PERCENT,
       spreadPercent: SPREAD_PERCENT, maxDrawdownPercent: MAX_DRAWDOWN_PERCENT, decidedFor: state.decidedFor,
       lastCycleAt: state.lastCycleAt, lastReason: state.lastReason, decisions: state.decisions,
       ledger: publicLedger(state.ledger), dataSource: "Yahoo Finance" };
@@ -112,7 +122,11 @@ export function createCryptoPaperService({
       fee: quantity * price * FEE_PERCENT / 100 });
     // The shared ledger rounds a trade's price to cents, which would erase a coin worth a few cents.
     state.ledger.trades[0].price = price;
+    if (state.stage === "browser_dry_run") dryRuns.push(dryRunOrder(side, symbol, quantity * price, quotePrice));
   }
+
+  const dryRunOrder = (side, symbol, notionalUsd, expectedPrice) =>
+    ({ side, symbol, notionalUsd, expectedPrice, maxSlippagePercent: DRY_RUN_SLIPPAGE_PERCENT });
 
   function buy(symbol, slot, quotePrice, reason, time) {
     // Leaves room for the fee, so cash never goes below zero.
@@ -229,7 +243,10 @@ export function createCryptoPaperService({
     stopSession: () => run(async () => { state.running = false; state.lastReason = "Bot durdu"; }),
     cycle: () => run(async () => { if (!state.running) throw new Error("Önce kripto botu başlat"); await cycle(); }),
     configure: body => run(async () => {
-      if (body?.stage != null && body.stage !== "paper") throw new Error("Kripto için yalnızca paper aşaması açık");
+      if (body?.stage != null) {
+        if (!CRYPTO_STAGES.some(stage => stage.open && stage.id === body.stage)) throw new Error("Kripto için yalnızca Paper ve Dry-Run açık");
+        state.stage = body.stage;
+      }
       if (body?.mode != null && body.mode !== state.mode) {
         state.mode = getCryptoMode(body.mode).id;
         state.decidedFor = null;
@@ -242,6 +259,13 @@ export function createCryptoPaperService({
           state.ledger = ledgerFor(capital);
         }
       }
+    }),
+    testDryRun: body => run(async () => {
+      const symbol = String(body?.symbol || "BTC").toUpperCase();
+      if (!PANIC_UNIVERSE.includes(symbol)) throw new Error("Bu coin listede yok");
+      const [quote] = await quotesFor([symbol], nowFn());
+      if (!quote) throw new Error(`${symbol} için güncel fiyat yok`);
+      await sendDryRun(dryRunOrder(body?.side === "sell" ? "sell" : "buy", symbol, TEST_ORDER_USD, quote.price));
     }),
     reset: () => run(async () => {
       state.running = false;

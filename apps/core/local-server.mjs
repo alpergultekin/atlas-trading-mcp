@@ -105,7 +105,7 @@ const atlasPaper=createAtlasPaperService({enabledTimer:port===4173});
 const dailySwing=createDailySwingService({enabledTimer:port===4173});
 const paperStrategies=createPaperStrategyService({enabledTimer:port===4173});
 const multiAssetPaper=createMultiAssetPaperService({enabledTimer:port===4173,loadVisibleQuotes:getWatchlistQuotes});
-const cryptoPaper=createCryptoPaperService({enabledTimer:port===4173});
+const cryptoPaper=createCryptoPaperService({enabledTimer:port===4173,sendDryRun:order=>bot.sendCryptoDryRun(order),loadDryRuns:()=>bot.cryptoDryRuns()});
 const research = createResearchService({getSnapshot,getQuotes,scheduleEnabled:port===4173 && process.env.ATLAS_RESEARCH_SCHEDULER!=="off"});
 const bot = createBotService({ enabledTimer: port === 4173, loadQuotes: getQuotes, loadPortfolio: getSnapshot, loadAlpaca: loadAlpacaQuotes });
 async function readJson(request) {
@@ -148,6 +148,7 @@ const server = http.createServer(async (request, response) => {
       else if(request.method==="POST"&&op==="stop")result=await cryptoPaper.stopSession();
       else if(request.method==="POST"&&op==="cycle")result=await cryptoPaper.cycle();
       else if(request.method==="POST"&&op==="reset")result=await cryptoPaper.reset();
+      else if(request.method==="POST"&&op==="test-dry-run")result=await cryptoPaper.testDryRun(await readJson(request));
       else {response.writeHead(404).end("{}");return}
       response.writeHead(200).end(JSON.stringify(result));return;
     }catch(error){response.writeHead(400).end(JSON.stringify({error:String(error.message).slice(0,150)}));return}

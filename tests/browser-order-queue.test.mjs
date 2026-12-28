@@ -221,3 +221,31 @@ test("sells do not use up the daily live buy allowance", async () => {
   await queue.enqueue({ ...base, clientOrderId: "bo_sell", side: "sell" });
   assert.equal(queue.liveOrdersToday("2026-12-23"), 1);
 });
+
+test("a crypto order keeps its asset class and can never be live", async () => {
+  const store = memoryStore();
+  const queue = createBrowserOrderQueue({ ...store });
+  const order = { mode: "browser_dry_run", symbol: "BTC", side: "buy", notionalUsd: 5, expectedPrice: 90_000 };
+  assert.equal((await queue.enqueue(order)).order.assetClass, "stock");
+  assert.equal((await queue.enqueue({ ...order, assetClass: "crypto" })).order.assetClass, "crypto");
+  assert.deepEqual((await createBrowserOrderQueue({ ...store }).list()).map(item => item.assetClass).sort(), ["crypto", "stock"]);
+  await assert.rejects(() => queue.enqueue({ ...order, assetClass: "crypto", mode: "browser_live" }), /Kripto.*canlı/);
+  await assert.rejects(() => queue.enqueue({ ...order, assetClass: "coin" }), /varlık türü/);
+});
+
+test("a crypto Dry-Run never overlaps another order and lets stock orders go first", async () => {
+  let now = Date.parse("2026-12-27T12:00:00.000Z");
+  const queue = createBrowserOrderQueue({ ...memoryStore(), nowFn: () => now });
+  const order = { mode: "browser_dry_run", side: "buy", notionalUsd: 5, expectedPrice: 100, expiresAt: "2026-12-27T12:05:00.000Z" };
+  for (const symbol of ["BTC", "ETH"]) await queue.enqueue({ ...order, clientOrderId: symbol, symbol, assetClass: "crypto" });
+  await queue.enqueue({ ...order, clientOrderId: "AAPL", symbol: "AAPL" });
+  assert.equal((await queue.claim()).symbol, "AAPL");
+  assert.equal(await queue.claim(), null);
+  await queue.report("AAPL", { status: "dry_run_ok" });
+  assert.equal((await queue.claim()).symbol, "BTC");
+  await queue.enqueue({ ...order, clientOrderId: "MSFT", symbol: "MSFT" });
+  assert.equal(await queue.claim(), null);
+  // An extension that died must not block the screen for long.
+  now += 61_000;
+  assert.equal((await queue.claim()).symbol, "MSFT");
+});

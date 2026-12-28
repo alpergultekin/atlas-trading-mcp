@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+- Tarayıcı emirleri varlık türü taşır (hisse veya kripto). Böylece `BTC` coini aynı adlı ABD fonuyla karışmaz. Kripto emri canlı kuyruğa giremez.
+- Kripto için Dry-Run aşaması: botun sanal işlemi Atlas’ta coinin TL çiftindeki “Kolay al/sat” formuna da yazılır, Emir ver’e basılmaz. Dolar tutarı, coinin formda görünen TL ve dolar fiyatıyla çevrilir. Atlas tutarı kendi alt sınırına (₺350 görüldü) yükseltirse deneme reddedilir. Kripto sekmesinden tek deneme de yapılabilir.
+- Kripto botunun ilk açılıştaki modu Panik Alımı oldu; diğer üç mod seçilebilir kalır, kayıtlı seçim değişmez.
 - Kripto Panik Alımı 18 yerine 55 coin tarar. Eklenen 37 coinin Yahoo kodu adıyla doğrulandı. Sonuç ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
 - Kripto araştırması yalnızca Atlas aramasında bulunan coinlerle yapılır (`packages/core/crypto/atlas-coins.json`, 345 coin).
-- **Kripto** sekmesi eklendi: hisse kovalarından ayrı defterli, yalnızca paper çalışan bot ve dört mod (Kırılım, Momentum, Trend, Panik Alımı). İlk üçü günde bir kez, Panik Alımı dakikada bir kontrol eder. Dry-Run ve Canlı kilitlidir. Geçmiş testi ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
+- **Kripto** sekmesi eklendi: hisse kovalarından ayrı defterli, yalnızca paper çalışan bot ve dört mod (Kırılım, Momentum, Trend, Panik Alımı). İlk üçü günde bir kez, Panik Alımı dakikada bir kontrol eder. Canlı kilitlidir. Geçmiş testi ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
 - İsteğe bağlı Alpaca IEX fiyat kaynağı: sıra Atlas → Alpaca → Yahoo. Anahtar veri klasöründeki `alpaca.json` dosyasından okunur. Canlı alım Atlas veya Alpaca fiyatıyla yapılır.
 - Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.
 - Canlı alım tutarı, canlı emir sınırını aşıyorsa reddedilmek yerine sınıra küçültülür.

@@ -470,6 +470,7 @@
               <p class="hint" id="crypto-hold"></p>
               <div class="risk-grid">
                 <label>Sanal sermaye (USD)<input id="crypto-capital" type="number" min="10" max="1000000" step="1" inputmode="decimal" required></label>
+                <label>Aşama<select id="crypto-stage"></select></label>
               </div>
               <div class="card-actions">
                 <button type="submit" class="button primary">Kaydet</button>
@@ -500,6 +501,15 @@
         <article class="card">
           <div class="card-head"><h2>Son işlemler</h2></div>
           <div class="crypto-table"><table><thead><tr><th>Zaman</th><th>Yön</th><th>Coin</th><th>Fiyat</th><th>Kâr/zarar</th><th>Neden</th></tr></thead><tbody id="crypto-trades"></tbody></table></div>
+        </article>
+        <article class="card">
+          <div class="card-head"><h2>Dry-Run denemeleri</h2><p>Atlas sekmesi ve eklenti bağlantısı açık olmalı. Form doldurulur, Emir ver'e basılmaz.</p></div>
+          <div class="card-actions">
+            <label>Coin <select id="crypto-test-coin"></select></label>
+            <button type="button" class="button secondary" id="crypto-test-buy">10 $ alış dene</button>
+            <button type="button" class="button secondary" id="crypto-test-sell">10 $ satış dene</button>
+          </div>
+          <div class="crypto-table"><table><thead><tr><th>Zaman</th><th>Yön</th><th>Coin</th><th>Tutar</th><th>Sonuç</th><th>Açıklama</th></tr></thead><tbody id="crypto-dry-runs"></tbody></table></div>
         </article>
       </section>
     </main>

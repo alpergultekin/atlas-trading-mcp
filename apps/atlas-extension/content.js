@@ -1481,6 +1481,23 @@
     });
   }
 
+  const CARD_CLOSE = '[data-gtm-handle="order-popover-close"], [data-slot="floating-popover-close"]';
+  const isCrypto = node => node?.getAttribute?.("data-gtm-asset-vertical") === "crypto";
+
+  // Atlas swaps the form for a spinner while a pair loads, so the card is found by its tabs, not by the submit button.
+  const orderCard = () => visibleNodes('[data-slot="floating-popover-shell"]').find(card => visibleNodes("[role='tab']", card).length) || null;
+
+  // The crypto card has no close handle of its own, only the shared close slot.
+  async function closeOrderForm() {
+    const formOpen = () => visibleNodes(ORDER_SUBMIT).length > 0 || orderCard() !== null;
+    if (!formOpen()) return true;
+    // Escape does not close the Atlas order card; its close button does.
+    const close = visibleNodes(CARD_CLOSE)[0];
+    if (close) close.click();
+    else pressEscape();
+    return Boolean(await waitFor(() => !formOpen()));
+  }
+
   const VIEW_TAB = '[data-gtm-handle="dashboard-tab-switch"]';
   const VIEW_CREATE = '[data-gtm-handle="dashboard-create"]';
   const BOT_VIEW_KEY = "atlasConnectView";
@@ -1576,12 +1593,8 @@
       return null;
     }
     if (chartSymbol() === symbol && formOpen()) return null;
-    if (formOpen()) {
-      // Escape does not close the Atlas order card; its close button does.
-      const close = visibleNodes('[data-gtm-handle="order-popover-close"]')[0];
-      if (close) close.click();
-      else pressEscape();
-      if (!await waitFor(() => !formOpen())) return "Açık emir formu kapatılamadı";
+    if (formOpen() || orderCard()) {
+      if (!await closeOrderForm()) return "Açık emir formu kapatılamadı";
     }
 
     let instrumentId = null;
@@ -1611,6 +1624,7 @@
     const handle = order.side === "sell" ? "chart-sell" : "chart-buy";
     const openButton = await waitFor(() => {
       const buttons = visibleNodes(`[data-gtm-handle="${handle}"]`)
+        .filter(button => !isCrypto(button))
         .filter(button => !instrumentId || button.getAttribute("data-gtm-instrument-id") === instrumentId);
       return buttons.length === 1 ? buttons[0] : null;
     });
@@ -1624,6 +1638,151 @@
     return null;
   }
 
+  const NEXT_PAIR = '[aria-label="Sonraki işlem çiftine geç"]';
+  const CRYPTO_PAIR = "TL";
+  const AMOUNT_INPUT = '[data-state="active"] form input[placeholder="0"]';
+
+  // "BTC/TL" from the chart header or the order card; empty when the pair cannot be read.
+  function pairLabel(root) {
+    const next = root ? visibleNodes(NEXT_PAIR, root)[0] : null;
+    const quote = cellText(next);
+    const base = cellText(next?.parentElement).slice(0, -quote.length || undefined).trim();
+    // While Atlas animates the change both names are on screen ("TLUSD").
+    return base && ["TL", "USD", "USDT"].includes(quote) ? `${base}/${quote}` : "";
+  }
+
+  // Atlas writes 2.590.383,50 for two and a half million.
+  function parseTurkishNumber(value) {
+    const match = String(value || "").match(/\d[\d.]*(?:,\d+)?/);
+    return match ? Number(match[0].replace(/\./g, "").replace(",", ".")) : 0;
+  }
+
+  function cardPrice(quote) {
+    const text = cellText(orderCard()?.querySelector('[data-slot="floating-popover-subtitle"]'));
+    const shown = text.includes("USDT") ? "USDT" : text.includes("$") ? "USD" : text.includes("₺") ? "TL" : "";
+    return shown === quote ? parseTurkishNumber(text) : 0;
+  }
+
+  // Steps the card once through its pairs, ending on the one it started with.
+  async function readPairPrices() {
+    const prices = {};
+    for (let step = 0; step < 3; step += 1) {
+      const label = await waitFor(() => pairLabel(orderCard())) || "";
+      const quote = label.split("/")[1];
+      if (!quote || quote in prices) break;
+      prices[quote] = await waitFor(() => cardPrice(quote)) || 0;
+      visibleNodes(NEXT_PAIR, orderCard())[0].click();
+      if (!await waitFor(() => { const now = pairLabel(orderCard()); return now && now !== label; })) break;
+    }
+    return prices;
+  }
+
+  // Fills the crypto order form for a Dry-Run. It has no submit click at all.
+  async function fillCryptoOrder(order, trace, reject) {
+    const fail = (step, reason) => {
+      trace.push({ step, ok: false, detail: reason });
+      return reject(reason);
+    };
+    if (order.mode !== "browser_dry_run") return fail("asset-class", "Kripto için canlı emir kapalı");
+    const pair = `${order.symbol}/${CRYPTO_PAIR}`;
+    if (!await closeOrderForm()) return fail("search", "Açık emir formu kapatılamadı");
+    if (!visibleNodes(CHART_TRIGGER)[0]) await openBotView(order, trace);
+    if (!visibleNodes(CHART_TRIGGER)[0]) {
+      const failure = await addChartModule(trace);
+      if (failure) return fail("search", failure);
+    }
+    const trigger = visibleNodes(CHART_TRIGGER)[0];
+    if (!trigger) return fail("search", "Atlas grafiği açılamadı");
+
+    let instrumentId = null;
+    if (pairLabel(trigger) !== pair) {
+      trigger.click();
+      const input = await waitFor(() => visibleNodes(SEARCH_INPUT)[0]);
+      if (!input) return fail("search", "Atlas arama penceresi açılamadı");
+      setNativeValue(input, order.symbol);
+      // A listing shows its exchange ("ARCA • ..."); a coin shows only its name.
+      const found = await waitFor(() => {
+        const results = visibleNodes(SEARCH_RESULT).filter(result => {
+          const lines = [...queryAll("p", result)].map(node => cellText(node));
+          return lines[0] === pair && !(lines[1] || "").includes("•");
+        });
+        return results.length ? results : null;
+      });
+      if (found?.length !== 1) {
+        pressEscape();
+        return fail("search", found ? "Aramada birden fazla aynı çift çıktı" : `${pair} Atlas aramasında bulunamadı`);
+      }
+      instrumentId = found[0].getAttribute("data-gtm-instrument-id");
+      found[0].click();
+      if (!await waitFor(() => pairLabel(visibleNodes(CHART_TRIGGER)[0]) === pair)) return fail("search", `Grafik ${pair} çiftine geçmedi`);
+      await waitFor(() => !visibleNodes(SEARCH_INPUT).length);
+      await waitMs(400);
+    }
+    trace.push({ step: "search", ok: true, detail: pair });
+
+    const open = await waitFor(() => {
+      const buttons = visibleNodes(`[data-gtm-handle="${order.side === "sell" ? "chart-sell" : "chart-buy"}"]`)
+        .filter(button => isCrypto(button) && (!instrumentId || button.getAttribute("data-gtm-instrument-id") === instrumentId));
+      return buttons.length === 1 ? buttons[0] : null;
+    });
+    if (!open) return fail("open-form", "Grafikte bu coinin Al/Sat düğmesi tek olarak bulunamadı");
+    instrumentId = open.getAttribute("data-gtm-instrument-id");
+    open.click();
+    if (!await waitFor(orderCard, 2000)) {
+      open.click();
+      if (!await waitFor(orderCard)) return fail("open-form", "Emir formu açılamadı");
+    }
+    const sideTab = visibleNodes(`[id$="-trigger-${order.side}"]`, orderCard())[0];
+    if (!sideTab) return fail("side", order.side === "sell" ? "Sat kontrolü bulunamadı" : "Al kontrolü bulunamadı");
+    sideTab.click();
+    // The submit button names the instrument, side and order type the form would really send.
+    const submit = () => visibleNodes(ORDER_SUBMIT).find(node => isCrypto(node)
+      && node.getAttribute("data-gtm-instrument-id") === instrumentId
+      && node.getAttribute("data-gtm-order-side") === order.side
+      && node.getAttribute("data-gtm-order-type") === "market");
+    if (!await waitFor(() => submit() && pairLabel(orderCard()) === pair)) return fail("side", `Form ${pair} için kolay ${order.side === "sell" ? "satış" : "alış"} göstermiyor`);
+    trace.push({ step: "side", ok: true, detail: order.side === "sell" ? "Kolay sat" : "Kolay al" });
+
+    // The plan is in dollars and the form in lira, so the coin's own two prices give the rate.
+    const prices = await readPairPrices();
+    const dollar = prices.USDT || prices.USD;
+    if (!await waitFor(() => pairLabel(orderCard()) === pair && submit())) return fail("price", `Form ${pair} çiftine geri dönmedi`);
+    if (!(dollar > 0) || !(prices.TL > 0) || !(order.expectedPrice > 0)) return fail("price", "Coinin TL ve dolar fiyatı birlikte okunamadı");
+    const slip = Math.abs(dollar - order.expectedPrice) / order.expectedPrice * 100;
+    if (slip > Number(order.maxSlippagePercent)) return fail("price", `Fiyat sapması limiti aşıldı · %${slip.toFixed(2)} > %${order.maxSlippagePercent}`);
+    trace.push({ step: "price", ok: true, detail: `${dollar} dolar · ₺${prices.TL} · sapma %${slip.toFixed(2)}` });
+
+    const modeOf = () => visibleNodes('[data-gtm-handle="multi-mode-input-step"]', orderCard())[0]?.getAttribute("data-gtm-mode-key");
+    if (modeOf() !== "AMOUNT_BASED") {
+      visibleModeToggle()?.click();
+      if (!await waitFor(() => modeOf() === "AMOUNT_BASED")) return fail("amount-mode", "Tutar kipine geçilemedi");
+    }
+    const amountNode = visibleNodes(AMOUNT_INPUT, orderCard())[0];
+    if (!amountNode) return fail("amount", "Tutar alanı bulunamadı");
+    const amount = Math.floor(order.notionalUsd * prices.TL / dollar * 100) / 100;
+    setNativeValue(amountNode, String(amount).replace(".", ","));
+    // Leaving the field is when Atlas raises a small amount to its minimum, so read it only afterwards.
+    amountNode.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await waitMs(500);
+    const typed = parseTurkishNumber(amountNode.value);
+    if (Math.abs(typed - amount) > 0.011) {
+      setNativeValue(amountNode, "");
+      return fail("amount", typed > amount ? `Tutar ₺${amount}, Atlas'ın en az tutarı ₺${typed}` : "Tutar alanı yazılan değeri tutmadı");
+    }
+    trace.push({ step: "amount", ok: true, detail: `₺${amount}` });
+    const button = submit();
+    if (!button) {
+      setNativeValue(amountNode, "");
+      return fail("submit", "Emir ver düğmesi bulunamadı");
+    }
+    // Dry-Run needs no money, so a switched-off button is reported but does not fail it.
+    const ready = !button.disabled;
+    trace.push({ step: "submit", ok: ready, detail: ready ? "Emir ver hazır" : "Emir ver kapalı · bakiye yetmiyor olabilir" });
+    trace.push({ step: "dry-run", ok: true, detail: "Emir ver tıklanmadı" });
+    const reason = `Dry-Run tamam · ${pair} ₺${amount} yazıldı, gönderilmedi${ready ? "" : " · Emir ver kapalı, bakiye yetmiyor olabilir"}`;
+    return { status: "dry_run_ok", reason, neden: reason, trace, clickedSubmit: false };
+  }
+
   async function executeBrowserOrder(order, schema) {
     const trace = [];
     const reject = reason => ({ status: "rejected", reason, neden: reason, trace, clickedSubmit: false });
@@ -1633,10 +1792,15 @@
       return reject("Sayfa kökeni https://atlas.getmidas.com değil · emir durduruldu");
     }
     trace.push({ step: "origin", ok: true, detail: "Atlas kökeni doğrulandı" });
+    if (order.assetClass === "crypto") return fillCryptoOrder(order, trace, reject);
     const navigationFailure = await openOrderSymbol(order, trace);
     if (navigationFailure) {
       trace.push({ step: "search", ok: false, detail: navigationFailure });
       return reject(navigationFailure);
+    }
+    if (visibleNodes(ORDER_SUBMIT).some(isCrypto)) {
+      trace.push({ step: "symbol", ok: false, detail: "Kripto formu" });
+      return reject("Açık form bir coine ait · hisse emri durduruldu");
     }
     const symbolNode = querySelectorSafe(selectors.symbolSelector);
     const visibleSymbol = visibleOrderSymbol(symbolNode, order.symbol);
