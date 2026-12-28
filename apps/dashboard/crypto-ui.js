@@ -52,6 +52,10 @@ function render(data) {
     money((item.lastPrice - item.averageEntry) * item.quantity)], "Açık kripto pozisyonu yok.");
   rows("#crypto-trades", ledger.trades.slice(0, 20), item => [when(item.at), item.side === "buy" ? "Alış" : "Satış", item.symbol, price(item.price),
     item.side === "buy" ? "—" : money(item.realizedPnl), item.reason], "Henüz paper işlem yok.");
+  $("#crypto-signal-note").textContent = `Bitcoin sert düşerken en az %5 düşen her coin, alınsa da alınmasa da yazılır. Kayıt ileride kuralları sınamak içindir, işlem kararını etkilemez. Toplam ${data.signals.total} kayıt, ${data.signals.bought} alım. Defteri sıfırlamak bu kaydı silmez.`;
+  const outcome = value => value === undefined ? "Bekleniyor" : value === null ? "Fiyat bulunamadı" : percent(value);
+  rows("#crypto-signals", data.signals.recent, item => [when(item.at), item.symbol, `${percent(item.change)} / ${percent(item.btcChange)}`,
+    item.reason, outcome(item.after24h), outcome(item.low24h)], "Henüz panik sinyali görülmedi.");
   const coins = data.universe.join();
   if ($("#crypto-test-coin").dataset.coins !== coins) {
     $("#crypto-test-coin").innerHTML = data.universe.map(coin => `<option>${escapeHtml(coin)}</option>`).join("");
