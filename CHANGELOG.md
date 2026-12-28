@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Kripto Dip Tepkisi modu: 24 saat ortalamasından en az %8 düşen coini alır, 24 saat sonra veya %10 zararda satar. 55 coini 5 dakikada bir tarar, yalnızca sanal parayla çalışır, ilk açılış modu değişmedi. Test sonucu ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
 - Tarayıcı emirleri varlık türü taşır (hisse veya kripto). Böylece `BTC` coini aynı adlı ABD fonuyla karışmaz. Kripto emri canlı kuyruğa giremez.
 - Kripto için Dry-Run aşaması: botun sanal işlemi Atlas’ta coinin TL çiftindeki “Kolay al/sat” formuna da yazılır, Emir ver’e basılmaz. Dolar tutarı, coinin formda görünen TL ve dolar fiyatıyla çevrilir. Atlas tutarı kendi alt sınırına (₺350 görüldü) yükseltirse deneme reddedilir. Kripto sekmesinden tek deneme de yapılabilir.
 - Kripto botunun ilk açılıştaki modu Panik Alımı oldu; diğer üç mod seçilebilir kalır, kayıtlı seçim değişmez.
