@@ -1,6 +1,6 @@
 // Finds the Yahoo Finance ticker of every coin in atlas-coins.json, then replays the panic rule on the liquid ones.
 //
-//   node research/crypto_yahoo_check.mjs [output.json]
+//   node research/crypto_yahoo_check.mjs [output.json] [coin ...]
 //
 // Yahoo gives a coin whose code was already taken a numbered ticker (SUI is SUI20947-USD), and the plain ticker is then
 // another coin. So a ticker counts only when Yahoo's name for it is the Atlas name. Read-only, about 15 minutes.
@@ -14,6 +14,8 @@ export const MIN_DAILY_VOLUME_USD = 20_000_000;
 export const MIN_DAYS = 365;
 const HOUR = 3_600_000, FIVE_MINUTES = 300_000;
 const DOLLAR_COINS = new Set(["USDC", "USDT", "PYUSD", "USDE", "DAI", "TUSD", "USDP", "RLUSD", "USD1", "FDUSD", "USDS"]);
+// Same coin under two names, checked by hand on 28 December 2026: Aerodrome became Aero and Toncoin became Gram.
+const YAHOO_NAMES = { AERO: "Aerodrome Finance", CRV: "Curve DAO Token", GRAM: "Gram (prev. Toncoin)", XRP: "XRP" };
 const { params } = getCryptoMode("crypto_panic");
 
 const plain = name => String(name || "").toLowerCase().replace(/\s+usd$/, "").replace(/[^a-z0-9]/g, "");
@@ -26,7 +28,7 @@ export function matchTickers(code, name, quotes) {
   for (const quote of quotes) {
     if (quote.quoteType !== "CRYPTOCURRENCY" || !own.test(quote.symbol)) continue;
     const title = quote.longname || quote.shortname || "";
-    seen.set(quote.symbol, { ticker: quote.symbol, name: title.replace(/\s+USD$/, ""), same: plain(title) === plain(name) });
+    seen.set(quote.symbol, { ticker: quote.symbol, name: title.replace(/\s+USD$/, ""), same: plain(title) === plain(YAHOO_NAMES[code] || name) });
   }
   return [...seen.values()];
 }
@@ -86,13 +88,13 @@ const chart = async (ticker, interval, range) => {
   return series?.meta?.symbol === ticker && series.meta.currency === "USD" ? toBars(series) : [];
 };
 
-async function main(output = "crypto-yahoo-check.json") {
+async function main(output = "crypto-yahoo-check.json", only = []) {
   const { coins } = JSON.parse(await readFile(new URL("../packages/core/crypto/atlas-coins.json", import.meta.url), "utf8"));
   const result = { capturedAt: new Date().toISOString(), coins: {}, trades: [] };
   const save = () => writeFile(output, JSON.stringify(result, null, 1));
   const today = new Date().toISOString().slice(0, 10);
   for (const [code, { name }] of Object.entries(coins)) {
-    if (DOLLAR_COINS.has(code)) continue;
+    if (DOLLAR_COINS.has(code) || (only.length && !only.includes(code))) continue;
     const row = result.coins[code] = { name };
     try {
       row.candidates = matchTickers(code, name, [...await search(name), ...await search(`${code}-USD`)]);
@@ -125,6 +127,9 @@ async function main(output = "crypto-yahoo-check.json") {
     await save();
   }
 
+  // A crash with missing hours leaves no trade behind, so say where Bitcoin's own bars have a hole.
+  const holes = market.hour.flatMap((bar, i, all) => i && bar.time - all[i - 1].time > HOUR ? [`${new Date(all[i - 1].time).toISOString().slice(0, 16)}+${(bar.time - all[i - 1].time) / HOUR}h`] : []);
+  console.log(`BTC HOURLY HOLES: ${holes.join(" ") || "none"}`);
   const rows = Object.entries(result.coins);
   console.log("TESTED code|ticker|days|volumeM|hours|from|ready%");
   for (const [code, row] of rows.filter(([, row]) => row.tested)) {
@@ -143,4 +148,4 @@ async function main(output = "crypto-yahoo-check.json") {
   console.log(`Saved ${output}`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) await main(process.argv[2]);
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href) await main(process.argv[2], process.argv.slice(3));
