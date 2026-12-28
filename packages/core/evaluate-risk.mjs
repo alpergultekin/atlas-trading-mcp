@@ -40,6 +40,14 @@ function isFresh(quotes, clockNow) {
   return age <= maxQuoteAgeMs(quotes);
 }
 
+// The snapshot's age is that of its newest quote; a thinly traded symbol in it can be much older.
+function quoteIsCurrent(quote, quotes, clockNow) {
+  const captured = Date.parse(quote?.capturedAt || "");
+  if (!Number.isFinite(captured) || !Number.isFinite(clockNow)) return true;
+  const fromYahoo = quote.origin === "yahoo" || quote.source === "yahoo-extended";
+  return clockNow - captured <= (fromYahoo ? MAX_YAHOO_QUOTE_AGE_MS : maxQuoteAgeMs(quotes));
+}
+
 function visibleUsdSymbols(quotes) {
   const list = Array.isArray(quotes?.snapshot?.quotes) ? quotes.snapshot.quotes
     : Array.isArray(quotes?.quotes) ? quotes.quotes
@@ -100,7 +108,7 @@ export function evaluateRisk({ decision = {}, ledger, policy, quotes, clock, reg
   const killBlocked = Boolean(risk.killSwitch) && isEntry;
   check(checks, reasons, "killSwitch", !killBlocked, "Kill Switch açık · yeni giriş yok");
 
-  const fresh = isFresh(quotes, now);
+  const fresh = isFresh(quotes, now) && quoteIsCurrent(quote, quotes, now);
   if (isEntry) check(checks, reasons, "dataFreshness", fresh, "Veri eski veya yok · yeni giriş yok");
   else check(checks, reasons, "dataFreshness", Boolean(quote) || Number.isFinite(price), "Çıkış için güncel fiyat yok");
 

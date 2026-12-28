@@ -1019,10 +1019,11 @@ export function createBotService({
       const localHistory = await reader("daily-history.json", {});
 
       const funnels = {};
-      const liveSymbols = [];
+      // Yahoo serves a limited number of symbols per cycle, so open positions come first: without a price no stop can fire.
+      const liveSymbols = targets.flatMap(sleeve => sleeve.ledger.positions.map(position => position.symbol));
       for (const sleeve of targets) {
         funnels[sleeve.id] = await screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory });
-        liveSymbols.push(...(funnels[sleeve.id].shortlist || []), ...sleeve.ledger.positions.map(position => position.symbol));
+        liveSymbols.push(...(funnels[sleeve.id].shortlist || []));
       }
 
       const live = await loadLiveQuotesFor(uniqueUsSymbols(liveSymbols), atlasQuotes, now);
