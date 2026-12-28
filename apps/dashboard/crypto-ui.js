@@ -43,6 +43,11 @@ function render(data) {
     $("#crypto-stage").value = data.stage;
     selectMode();
   }
+  const need = data.forwardTest;
+  $("#crypto-score-rule").textContent = `Yalnızca bu defterdeki sanal işlemler sayılır, geçmiş testi sayılmaz. Karar için en az ${need.trades} biten işlem ve ilk alıştan sonra ${need.days} gün gerekir. Kâr faktörü, kazançların zararlara oranıdır; ${number(need.profitFactor, 1)} altı geçemez.`;
+  rows("#crypto-scorecard", data.scorecard, item => [item.label, item.trades, item.tradeDays,
+    item.profitFactor == null ? "Zarar yok" : item.trades ? number(item.profitFactor) : "—", item.trades ? item.losingStreak : "—",
+    item.verdict === "waiting" ? `Kayıt yetersiz · ${item.trades}/${need.trades} işlem, ${item.days}/${need.days} gün` : item.verdict === "passed" ? "Geçti" : "Geçemedi"], "");
   rows("#crypto-positions", ledger.positions, item => [item.symbol, number(item.quantity, 6), price(item.averageEntry), price(item.lastPrice),
     money((item.lastPrice - item.averageEntry) * item.quantity)], "Açık kripto pozisyonu yok.");
   rows("#crypto-trades", ledger.trades.slice(0, 20), item => [when(item.at), item.side === "buy" ? "Alış" : "Satış", item.symbol, price(item.price),
