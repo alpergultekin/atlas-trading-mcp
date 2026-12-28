@@ -14,5 +14,6 @@ description: Use when adding, tuning or judging a crypto trading mode or signal 
 7. Aynı günün işlemleri birbirine bağlıdır. Güven aralığını gün bazında hesapla, en iyi günü çıkarınca sonucun sürdüğünü göster.
 8. Kapanan coinler eksikse yaz. Bu eksiklik dip alımını olduğundan iyi gösterir.
 9. Yeni mod önce yalnızca paper'da açılır. Test sonucu panelde modun yanında görünür, zararda olsa da.
+10. Yalnızca `packages/core/crypto/atlas-coins.json` listesindeki coinleri araştır. Aynı kod başka bir coine ait olabilir (LIT gibi), veriyi kullanmadan önce adını kontrol et.
 
 Komut: `python research/crypto_intraday_test.py --help`. İlgili skill'ler: `walk-forward-validation`, `exit-strategies`.

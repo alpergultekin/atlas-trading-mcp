@@ -137,3 +137,39 @@ Gönderilerin içi okunamadı, yalnızca arama başlıkları görüldü. Öne ç
 9 coin, 1.000 USD, 15 Mart 2024 – 21 Aralık 2026: Panik Alımı +%20,7 (20 işlem, 18'i kârda, düşüş %5,4), Kırılım −%27,5, Momentum −%24,5, Trend −%28,4, BTC tutmak −%36,9. Son üç mod %30 frenine takılıp durdu. Panik Alımı kârının çoğu 10 Ekim 2025'ten geldi. Son 3 ayda −%0,6.
 
 **Karar:** Panik alımı fikrini bağımsız bir proje de destekliyor, ama son bir yılda etkisi zayıflamış olabilir. Eşikler değiştirilmedi. Yeni kanıt yalnızca canlı paper'dan gelebilir.
+
+# Dördüncü araştırma: yalnızca Atlas'ta bulunan coinler
+
+28 Aralık 2026. Araştırma artık yalnızca Atlas'ta listeli coinlere bakar.
+
+## Liste
+
+- Kaynak: açık bir Atlas oturumunda arama penceresinin **Kripto** filtresi. 345 coin, 573 işlem çifti (TL, USD, USDT). Dosya: `packages/core/crypto/atlas-coins.json`.
+- 1.190 aramanın 95'i yanıtsız kaldı. Bunların 87'si coin kodu (XMR, RUNE, STORJ, WBTC gibi) ve dosyada `unanswered` altında duruyor. Atlas'ta olup olmadıkları bilinmiyor.
+- Atlas bir aramada en çok 10 çift gösteriyor. Kod ve iki harfli aramalarla çıkmayan birkaç coin eksik kalmış olabilir. Midas 400'den fazla coin sunduğunu yazıyor.
+- Midas'ın herkese açık [Canlı Kripto](https://www.getmidas.com/canli-kripto/) sayfası Atlas'la aynı değil: oradaki 355 coinin 298'i Atlas'ta bulundu, 35'i bulunamadı (MKR, EOS, OM gibi), 22'si yanıtsız kaldı. XAUT, XTZ ve MON gibi 47 coin yalnızca Atlas'ta çıktı.
+- Bazı coinlerin kodu Atlas'ta farklı: BTTC, BEAMX, RONIN, 1000CAT, A (eski EOS), MANTRA (eski OM).
+- Botun taradığı 18 coinin hepsi Atlas'ta var. QNT'nin USD çifti yok, diğerlerinin üç çifti de var. Üçüncü araştırmada iki kuralın kârını taşıyan ZEC Atlas'ta çıkmadı.
+
+## Sonuç
+
+5 dakikalık mum, yön başına %0,30 maliyet, son 24 saatte en az 5 milyon USD hacim. Panik Alımı kuralı ve eşikleri değiştirilmedi.
+
+| Dönem | Coin | Panik günü | İşlem | İşlem başına | Gün ortalaması, %95 aralık | %1 maliyetle aralık |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| 2021-2022 | 89 | 68 | 749 | +%7,5 | +1,9 / +7,7 | +0,4 / +6,2 |
+| 2023 – Mart 2024 | 105 | 16 | 264 | +%6,5 | +1,0 / +6,1 | −0,5 / +4,6 |
+| Mart 2024 – 21 Aralık 2026 | 9 | 8 | 20 | +%9,8 | +3,7 / +18,2 | +2,3 / +16,6 |
+| Yalnızca son 1 yıl | 9 | 2 | 6 | +%2,6 | −1,2 / +21,1 | −2,5 / +19,4 |
+
+- Panik Alımı Atlas'taki coinlerle de üç dönemde artıda kaldı. Her dönemin en iyi günü çıkarılınca da artıda. Son 1 yılda ise en iyi gün çıkınca kalan 5 işlem −%1,2.
+- Sıçrama kovalayan kurallar ve ClucMay dip alımı 2021 – Mart 2024'te yine zarar etti. Tek istisna 1 saatte +%20 kuralı: 2023 – Mart 2024'te +%0,7, ama aralık sıfırı içeriyor ve 2021-2022'de −%2,1.
+
+## Sınırlar
+
+- Bu yeni bir sınav değil: dönemler ve eşikler önceki araştırmayla aynı.
+- Bugünkü listeyi geçmişe uygulamak batan ve listeden çıkan coinleri dışarıda bırakır. Dip alımını olduğundan iyi gösterir.
+- Atlas'taki 345 coinin yalnızca 105'inin Mart 2024'e kadar, 9'unun bugüne yakın 5 dakikalık verisi bulundu. Yeni coinlerin çoğu test edilmedi.
+- LIT verisi Litentry'ye ait, Atlas'taki LIT ise Lighter. Bu yüzden teste girmedi.
+
+**Karar:** Botun coin listesi değişmedi. Panik Alımı'na coin eklemeden önce her coinin Yahoo'daki doğru kodu doğrulanmalı.
