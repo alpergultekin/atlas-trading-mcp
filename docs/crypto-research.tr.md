@@ -223,3 +223,61 @@ Saatlik mum, 29 Aralık 2024 – 28 Aralık 2026. İlk yükselen 5 dakikalık mu
 **Karar:** 37 coin yalnızca sanal parayla izlenmek için eklendi. Daha çok kazandırdığına dair kanıt zayıf. Eşikler değişmedi.
 
 Tekrar: `node research/crypto_yahoo_check.mjs`. Yahoo'ya erişen bir bilgisayarda yaklaşık 15 dakika sürer.
+
+# Altıncı araştırma: gün içi al-sat
+
+28 Aralık 2026. Soru: gün içindeki küçük iniş çıkışlardan kazanan bir kural var mı? **Küçük dalgalanmalarda yok.** Yalnızca sert düşüşten sonraki tepki maliyeti aşıyor. O kural da Yahoo'nun son 60 gününde zarar etti. **Mod eklenmedi.**
+
+## Yöntem
+
+- 5 dakikalık mum, yön başına %0,30 maliyet, son 24 saatte en az 5 milyon USD hacim, yalnızca Atlas'taki coinler. Alım sonraki mumun açılışından, en uzun tutma 24 saat.
+- 7 kural ailesi, 720 ayar: düşüşten dönüş, yalnız düşen coin, hafif panik, RSI/Bollinger dibi, yatay bandın dibi, 24 saatlik hacimli ortalamadan (VWAP) sapma, güçlü coinde geri çekilme.
+- Her ailenin en iyi ayarı 2021-2022'de seçildi (105 coine kadar), sonra değiştirilmeden Ocak 2023 – Mart 2024'te (aynı coinler) ve Mart 2024 – 21 Aralık 2026'da (9 büyük coin) sınandı.
+
+## Sonuç
+
+İşlem başına, maliyetten sonra. Aralık gün bazında, %95. "Hesap" 10 eşit parçayla toplam getiri.
+
+| Kural (2021-2022'nin en iyisi) | 2021-2022 | 2023 – Mart 2024 | Mart 2024 – Aralık 2026 | Son dönemde gün aralığı | Son dönemde hesap |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Yalnız düşen coin (1 saatte −%3, hedef %2) | −%0,56 | −%0,38 | −%0,41 | −0,8 / +0,0 | −%8 |
+| Güçlü coinde geri çekilme (hedef %2, 1 saat) | −%0,45 | −%0,50 | −%0,53 | −0,9 / −0,3 | −%10 |
+| Yatay bandın dibi | −%0,70 | −%0,34 | −%0,50 | −0,7 / +0,1 | −%41 |
+| RSI/Bollinger dibi | −%0,26 | +%0,30 | −%0,60 | −0,2 / +0,2 | −%96 |
+| Hafif panik (BTC −%1, coin −%3) | +%0,12 | +%1,51 | +%0,10 | −0,4 / +0,9 | −%39 |
+| 4 saatte −%8 düşüşten dönüş | +%1,17 | +%2,55 | +%2,24 | +0,7 / +4,2 | +%25 |
+| **24 saatlik VWAP'ın %8 altı** | +%1,32 | +%2,81 | +%4,49 | +1,1 / +5,8 | +%57 |
+
+- Hızlı al-sat kurallarının maliyetsiz kazancı işlem başına %0,04 ile %0,22 arasında. Al-sat maliyeti %0,60 olduğu için hepsi zarar etti.
+- Geçen iki kuralın kazancı küçük hareketten değil, sert düşüşten geliyor. BTC'nin son 24 saatte panik yaşamadığı günlerde etkisi çoğunlukla kayboluyor.
+
+## Dip Tepkisi (denendi, eklenmedi)
+
+Kural: 24 saatlik ortalamanın en az %8 altındaki coin ilk yükselen mumda alınır, 24 saat sonra veya %10 zararda satılır.
+
+Yahoo'nun 5 dakikalık kripto hacmine güvenilmediği için VWAP yerine 24 saatlik düz fiyat ortalaması kullanıldı. Bu değişiklik sonuçlar görüldükten sonra yapıldı, aynı dönemlerle denendi:
+
+| Dönem | Coin | Gün | İşlem | İşlem başına | Gün ortalaması, %95 aralık | Hesap | En derin düşüş |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 2021 | 105'e kadar | 245 | 4.778 | +%2,0 | +2,1 / +4,3 | +%151 | %44 |
+| 2022 | 105'e kadar | 211 | 2.764 | −%0,3 | −0,1 / +1,7 | −%53 | %62 |
+| 2023 – Mart 2024 | 105'e kadar | 203 | 1.369 | +%3,0 | +0,5 / +2,8 | +%124 | %19 |
+| Mart 2024 – Aralık 2026 | 9 | 69 | 235 | +%1,6 | +0,6 / +3,3 | +%1 | %9 |
+| Yalnızca son 1 yıl | 9 | 17 | 50 | +%0,6 | −2,0 / +4,4 | −%8 | %8 |
+
+**Yahoo'nun son 60 günü, 55 coin (28 Aralık 2026):** 33 günde 221 işlem, işlem başına −%0,06, hesap **−%15,5**. 4 Aralık'ta 64 işlem ortalama −%4,6 kaybetti, 5 Aralık'ta 18 işlem ortalama +%10,5 kazandı. BLUR, 26-30 Kasım'da art arda sekiz kez %10 stop'a takıldı. Bu deneme kural seçildikten sonra yapıldı ve kuralı desteklemedi.
+
+- 15 dakika gecikmeyle dört dönemin işaretleri aynı kaldı. En iyi gün çıkarılınca ilk dört dönem artıda.
+- Panik Alımı'ndan sık işlem açar: 9 coinle Mart 2024'ten beri 69 gün, Panik Alımı 8 gün.
+
+## Sınırlar
+
+- **Uzun düşen piyasada kaybettirir.** 2022'de hesabın yarısı gitti.
+- Dayanağı ince: gün ortalaması artıda olduğu halde hesap 2024-2026'da yerinde saydı. Son 1 yılda ve son 60 günde hesap zarar etti.
+- Maliyete çok duyarlı: yön başına %1 maliyetle hesap dört dönemde de zarar ediyor (−%51, −%85, −%13, −%25). Panik anında alış-satış farkı açılabilir.
+- Son dönemde yalnızca 9 büyük coin var, 55 coinin tamamı yalnızca son 60 günde denendi. Batan coinler eksik, bu da dip alımını iyi gösterir.
+- Tabloda stop'tan hemen sonra yeni alım serbestti, Yahoo denemesinde 30 dakika beklendi.
+
+**Karar:** Alper modu eklememeyi seçti. Botun modları değişmedi.
+
+Tekrar: `python research/crypto_daytrade_test.py --help`. Yahoo'ya erişen bir bilgisayarda son 60 gün: `node research/crypto_dip_yahoo.mjs`.
