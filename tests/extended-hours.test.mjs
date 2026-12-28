@@ -235,3 +235,51 @@ test("risk engine accepts fresh Yahoo quotes and vetoes stale Yahoo quotes", () 
   assert.equal(stale.allowed, false);
   assert.match(stale.vetoReasons.join(" "), /eski|yok/);
 });
+
+test("open positions are priced from Yahoo before scan candidates and stop out while Atlas is closed", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-yahoo-stop-"));
+  const files = store(directory);
+  const now = "2026-12-21T15:00:00.000Z";
+  await files.writer("paper-ledger.json", {
+    ...createPaperLedger(DEFAULT_RISK_POLICY),
+    positions: [{ symbol: "ZTS", quantity: 1, averageEntry: 100, stop: 97, target: 110, lastPrice: 100, openedAt: "2026-12-18T15:00:00.000Z", sessionDate: "2026-12-18" }]
+  });
+  const asked = [];
+  const load = yahooLoader(now, { SPY: 500, QQQ: 430, AAPL: 190, ZTS: 95 });
+  const bot = createBotService({
+    directory,
+    ...files,
+    nowFn: () => Date.parse(now),
+    loadQuotes: async () => ({ connected: false, stale: true, ageMs: null, snapshot: null }),
+    loadIntraday: async symbol => { asked.push(symbol); return load(symbol); },
+    loadBars: async () => []
+  });
+  await bot.ready();
+  await bot.setMode("swing");
+  await bot.start();
+  assert.ok(asked.length > 1);
+  assert.equal(asked[0], "ZTS");
+  const ledger = await bot.getLedger();
+  assert.equal(ledger.positions.length, 0);
+  assert.equal(ledger.trades[0].side, "stop");
+  assert.equal(ledger.trades[0].price, 95);
+  await fs.rm(directory, { recursive: true, force: true });
+});
+
+test("an old quote inside a fresh snapshot blocks a buy but not a sell", () => {
+  const now = Date.parse("2026-12-21T15:00:00.000Z");
+  const quotesAt = ageMs => ({
+    connected: true, stale: false, ageMs: 5_000, dataSource: "alpaca-iex", maxAgeMs: 120_000,
+    snapshot: { quotes: [
+      { symbol: "SPY", price: 500, currency: "USD", capturedAt: new Date(now - 5_000).toISOString(), origin: "alpaca" },
+      { symbol: "ZTS", price: 100, currency: "USD", capturedAt: new Date(now - ageMs).toISOString(), origin: "yahoo" }
+    ] }
+  });
+  const base = { policy: DEFAULT_RISK_POLICY, clock: { now, date: "2026-12-21", minute: 600 } };
+  const buy = ageMs => evaluateRisk({ ...base, ledger: createPaperLedger(DEFAULT_RISK_POLICY), quotes: quotesAt(ageMs),
+    decision: { action: "buy", symbol: "ZTS", stop: 97, target: 110 } });
+  assert.equal(buy(5 * 60_000).allowed, true);
+  assert.equal(buy(40 * 60_000).allowed, false);
+  const held = { ...createPaperLedger(DEFAULT_RISK_POLICY), positions: [{ symbol: "ZTS", quantity: 1, averageEntry: 110, lastPrice: 100 }] };
+  assert.equal(evaluateRisk({ ...base, ledger: held, quotes: quotesAt(40 * 60_000), decision: { action: "sell", symbol: "ZTS" } }).allowed, true);
+});

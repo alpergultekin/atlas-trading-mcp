@@ -379,3 +379,36 @@ test("a live buy is shrunk to the live limit and never picks a penny stock", asy
   assert.ok(orders.every(order => order.symbol === "AAPL" && order.notionalUsd <= 40 && order.notionalUsd > 39));
   await fs.rm(directory, { recursive: true, force: true });
 });
+
+test("a paper sleeve skips shares under $5 but still sells one it holds", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "atlas-bot-paper-penny-"));
+  const files = store(directory);
+  await files.writer("paper-ledger.json", {
+    ...createPaperLedger(DEFAULT_RISK_POLICY),
+    positions: [{ symbol: "OLDP", quantity: 1, averageEntry: 2, stop: 1.9, target: 3, lastPrice: 2, openedAt: "2026-12-18T15:00:00.000Z", sessionDate: "2026-12-18" }]
+  });
+  let now = Date.parse("2026-12-21T14:40:00.000Z");
+  let prices = { AAPL: 100, PENY: 1, OLDP: 1.5 };
+  const bot = createBotService({
+    directory,
+    ...files,
+    nowFn: () => now,
+    loadQuotes: async () => quotesAt(new Date(now).toISOString(), prices),
+    loadIntraday: async () => null,
+    loadBars: async () => []
+  });
+  await bot.ready();
+  await bot.setMode("momentum");
+  await bot.start();
+  for (const [at, next] of [["2026-12-21T14:43:00.000Z", { AAPL: 100.4, PENY: 1.2, OLDP: 1.5 }], ["2026-12-21T14:46:00.000Z", { AAPL: 100.9, PENY: 1.5, OLDP: 1.5 }]]) {
+    now = Date.parse(at);
+    prices = next;
+    await bot.cycle({ force: true });
+  }
+  const { trades } = await bot.getLedger();console.log(JSON.stringify(trades),JSON.stringify((await bot.decisions()).decisions.map(d=>[d.symbol,d.action,d.reason])));
+  assert.ok(trades.some(trade => trade.symbol === "OLDP" && trade.side === "stop"));
+  const buys = trades.filter(trade => trade.side === "buy");
+  assert.ok(buys.length >= 1);
+  assert.ok(buys.every(trade => trade.symbol === "AAPL"));
+  await fs.rm(directory, { recursive: true, force: true });
+});
