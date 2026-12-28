@@ -131,10 +131,9 @@ test("only the paper stage can be selected and settings are validated", async ()
   assert.equal(new Set(CRYPTO_UNIVERSE).size, CRYPTO_UNIVERSE.length);
 });
 
-test("the bot scans only coins on the Midas list", async () => {
-  const { symbols } = JSON.parse(await readFile(new URL("../packages/core/crypto/atlas-coins.json", import.meta.url), "utf8"));
-  assert.equal(new Set(symbols).size, symbols.length);
-  assert.deepEqual([...CRYPTO_UNIVERSE, ...PANIC_UNIVERSE].filter(symbol => !symbols.includes(symbol)), []);
+test("the bot scans only coins found in Atlas", async () => {
+  const { coins } = JSON.parse(await readFile(new URL("../packages/core/crypto/atlas-coins.json", import.meta.url), "utf8"));
+  assert.deepEqual([...CRYPTO_UNIVERSE, ...PANIC_UNIVERSE].filter(symbol => !(symbol in coins)), []);
 });
 
 // Thirteen completed bars that move by `change` percent over the last hour, then one unfinished bar.

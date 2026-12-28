@@ -21,9 +21,9 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 FOLDER = Path("data/crypto-5m")  # data/ is ignored by Git.
 URL = "https://raw.githubusercontent.com/mdeacey/binance-crypto-coins-prices/main/csv/{}USDT_M5.csv"
-LISTED = json.loads((Path(__file__).parents[1] / "packages/core/crypto/atlas-coins.json").read_text())["symbols"]
-# LIT is Litentry in this data but Lighter on Midas, USDC is a dollar coin and the rest barely trade any more.
-SKIPPED = {"LIT", "USDC", "BAKE", "BNX", "MKR", "EOS"}
+LISTED = json.loads((Path(__file__).parents[1] / "packages/core/crypto/atlas-coins.json").read_text())["coins"]
+# LIT is Litentry in this data but Lighter in Atlas, and USDC is a dollar coin.
+SKIPPED = {"LIT", "USDC"}
 
 
 @njit(cache=True)

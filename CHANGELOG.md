@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Kripto araştırması yalnızca Midas'ın listelediği coinlerle yapılır (`packages/core/crypto/atlas-coins.json`, 355 coin). Atlas içinden doğrulama bekliyor.
+- Kripto araştırması yalnızca Atlas aramasında bulunan coinlerle yapılır (`packages/core/crypto/atlas-coins.json`, 345 coin).
 - **Kripto** sekmesi eklendi: hisse kovalarından ayrı defterli, yalnızca paper çalışan bot ve dört mod (Kırılım, Momentum, Trend, Panik Alımı). İlk üçü günde bir kez, Panik Alımı dakikada bir kontrol eder. Dry-Run ve Canlı kilitlidir. Geçmiş testi ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
 - İsteğe bağlı Alpaca IEX fiyat kaynağı: sıra Atlas → Alpaca → Yahoo. Anahtar veri klasöründeki `alpaca.json` dosyasından okunur. Canlı alım Atlas veya Alpaca fiyatıyla yapılır.
 - Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.
