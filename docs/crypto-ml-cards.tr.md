@@ -1,6 +1,6 @@
 # Sekizinci araştırma: makine öğrenmesiyle bot eğitme kartları
 
-28 Aralık 2026. Kaynak: [@RetroValix gönderisi](https://x.com/RetroValix/status/2137320208830226536), 10 kart. **Botun davranışı değişmedi.** Rehberin yöntemi sağlam, ama iki uygulanabilir fikri bizim sinyallerde kazancı güvenilir biçimde artırmadı.
+28 Aralık 2026. Kaynak: [@RetroValix gönderisi](https://x.com/RetroValix/status/2137320208830226536), 10 kart. **Alım satım kuralları değişmedi.** Rehberin yöntemi sağlam, ama iki uygulanabilir fikri bizim sinyallerde kazancı güvenilir biçimde artırmadı.
 
 ## Kartlarda ne var
 
@@ -12,7 +12,7 @@
 | Zamana göre ayırma, sızıntı önleme, maliyet, güven aralığı (4, 6, 8) | Zaten yapılıyor |
 | Eldeki sinyalleri eğitilmiş modelle süzmek (1, 7) | Aşağıda sınandı, tutarsız |
 | Oynaklık tahminiyle risk ayarı (1, 3, 8) | Aşağıda sınandı, sabit küçük paydan iyi değil |
-| Süzülmeden önceki bütün sinyalleri ve atlanma nedenini kaydetmek (2) | Yok. İleride eklenebilir |
+| Süzülmeden önceki bütün sinyalleri ve atlanma nedenini kaydetmek (2) | Eklendi: "Panik sinyali kaydı" |
 | Emir defteri, açık pozisyon, fonlama oranı (2) | Elimizde bu veri yok |
 
 ## Sinyali modelle süzmek
@@ -60,6 +60,12 @@ Botun günlük modları aynı kodla yeniden oynatıldı. Coin son 20 günde ne k
 - Batan coinler eksik. Yalnızca iki basit model denendi; daha karmaşığı için bağımsız gün sayısı az.
 - Panik Alımı'na model bağlanmadı: üç dönemde Atlas coinleriyle toplam 92 panik günü var ve bunların yalnızca 8'i Mart 2024'ten sonra.
 
-**Karar:** İki fikir de eklenmedi.
+**Karar:** İki fikir de eklenmedi. Alper'in onayıyla yalnızca sinyal kaydı eklendi.
+
+## Panik sinyali kaydı
+
+Bot çalışırken BTC 1 saatte en az %2 düşünce, taranan 55 coinden en az %5 düşen her biri `crypto-signals.json` dosyasına yazılır: zaman, coin ve BTC düşüşü, fiyat, alındı mı, alınmadıysa neden, 24 saat sonraki değişim ve bu süredeki en düşük nokta (maliyetsiz). Bir coinin bir saat içindeki düşüşü tek kayıttır. Başka mod seçiliyken de yazılır. Elde tutulan coin yeniden yazılmaz. Bilgisayar veya sunucu kapalıyken görülen düşüşler kaçar. En çok 5.000 kayıt tutulur.
+
+Bu kayıtla kuralı değiştirmeden önce farklı günlerden yeterince panik gerekir: aynı günün kayıtları birbirine bağlıdır.
 
 Tekrar: `python research/crypto_ml_filter_test.py`, `python research/crypto_sizing_test.py`.

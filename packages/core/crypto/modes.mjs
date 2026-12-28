@@ -102,7 +102,7 @@ export function lastHour(bars, now) {
   const done = (bars || []).filter(bar => bar.time + FIVE_MINUTES <= now);
   const last = done.at(-1), base = done.at(-13);
   if (!last || !base || now - last.time > 3 * FIVE_MINUTES || last.time - base.time !== 12 * FIVE_MINUTES) return null;
-  return { change: pct(last.close, base.close), rising: last.close > last.open, time: last.time };
+  return { change: pct(last.close, base.close), rising: last.close > last.open, time: last.time, price: last.close };
 }
 
 /** True for a coin that crashed together with Bitcoin and has just printed its first rising bar. */
