@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { cryptoTargets, getCryptoMode, lastHour } from "../packages/core/crypto/modes.mjs";
 import { runCryptoBacktest } from "../packages/core/crypto/backtest.mjs";
 import { loadExtendedHoursBars } from "../packages/core/market-history.mjs";
+import { cryptoScorecard } from "../packages/core/crypto/scorecard.mjs";
 import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE, PANIC_UNIVERSE, yahooTicker } from "../packages/core/crypto/service.mjs";
 
 const DAY = 86_400_000;
@@ -239,4 +240,25 @@ test("a first start uses panic buying, a saved choice is kept", async () => {
   assert.equal(status.mode, "crypto_panic");
   assert.equal(status.modes[0].id, "crypto_panic");
   assert.equal((await setup().service.status()).mode, "crypto_breakout");
+});
+
+test("the scorecard judges each mode only on its own closed paper trades", () => {
+  const at = day => new Date(NOW - day * DAY).toISOString();
+  // Newest first, as the ledger keeps them.
+  const ledger = pnls => ({ trades: pnls.flatMap((realizedPnl, i) => [
+    { side: "buy", symbol: `C${i}`, mode: "crypto_panic", realizedPnl: 0, at: at(100 - i) },
+    { side: "sell", symbol: `C${i}`, mode: "crypto_trend", realizedPnl, at: at(99 - i) }]).reverse() });
+  const row = (pnls, now = NOW) => cryptoScorecard(ledger(pnls), now).find(item => item.id === "crypto_panic");
+  const mixed = Array.from({ length: 20 }, (_, i) => i % 5 < 2 ? 30 : -10);
+
+  const good = row(mixed);
+  assert.deepEqual([good.trades, good.tradeDays, good.days, good.losingStreak, good.verdict], [20, 20, 100, 3, "passed"]);
+  assert.ok(Math.abs(good.profitFactor - 2) < 1e-9);
+  assert.equal(row(mixed.map(value => value > 0 ? 15 : value)).verdict, "failed");
+  assert.equal(row(mixed.slice(1)).verdict, "waiting");
+  assert.equal(row(mixed, NOW - 11 * DAY).verdict, "waiting");
+  assert.deepEqual([row(mixed.map(() => 5)).profitFactor, row(mixed.map(() => 5)).verdict], [null, "passed"]);
+  // The sale belongs to the mode that bought, not to the one running later.
+  assert.equal(cryptoScorecard(ledger(mixed), NOW).find(item => item.id === "crypto_trend").trades, 0);
+  assert.ok(cryptoScorecard(null, NOW).every(item => item.trades === 0 && item.verdict === "waiting"));
 });

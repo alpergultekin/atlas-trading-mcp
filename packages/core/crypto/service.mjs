@@ -7,6 +7,7 @@ import { applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquit
 import { readResearchFile, writeResearchFile } from "../research-schedule.mjs";
 import { DEFAULT_RISK_POLICY } from "../risk-policy.mjs";
 import { CRYPTO_MAX_POSITIONS, cryptoTargets, getCryptoMode, HOLD_BTC_TEXT, lastHour, listCryptoModes, panicSignal } from "./modes.mjs";
+import { cryptoScorecard, FORWARD_TEST } from "./scorecard.mjs";
 
 export const CRYPTO_STATE_FILE = "crypto-paper.json";
 // Coins on the first page of Midas's own list (26 December 2026) that Yahoo quotes under the same ticker.
@@ -104,6 +105,7 @@ export function createCryptoPaperService({
       comparison: HOLD_BTC_TEXT, stages: CRYPTO_STAGES, stage: state.stage, universe: getCryptoMode(state.mode).intraday ? PANIC_UNIVERSE : CRYPTO_UNIVERSE, feePercent: FEE_PERCENT,
       spreadPercent: SPREAD_PERCENT, maxDrawdownPercent: MAX_DRAWDOWN_PERCENT, decidedFor: state.decidedFor,
       lastCycleAt: state.lastCycleAt, lastReason: state.lastReason, decisions: state.decisions,
+      scorecard: cryptoScorecard(state.ledger, nowFn()), forwardTest: FORWARD_TEST,
       ledger: publicLedger(state.ledger), dataSource: "Yahoo Finance" };
   }
 

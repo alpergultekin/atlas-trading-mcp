@@ -2,6 +2,8 @@
 
 26 Aralık 2026. Paneldeki **Kripto** sekmesi hisse kovalarından ayrı, yalnızca sanal parayla çalışan bir bottur. Emir göndermez.
 
+X'teki "10 AI trades" kartlarının sınavı ayrı dosyada: [yedinci araştırma](crypto-x-cards.tr.md).
+
 ## Yöntem
 
 - Veri: [Coin Metrics topluluk verisi](https://github.com/coinmetrics/data), günlük USD kapanış, 1 Ocak 2018 – 24 Mayıs 2026. Lisansı ticari olmayan kullanım içindir, bu yüzden veri depoya eklenmedi.
