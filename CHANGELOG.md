@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- $5 altındaki hisseler artık hiçbir kovada alınmaz (önceden yalnızca canlıda). Elde tutulanlar satılabilir.
 - Düzeltme: Atlas kapalıyken Yahoo önce açık pozisyonları fiyatlar. Yahoo turda en çok 24 sembol verdiği için, çok kova çalışırken açık pozisyon fiyatsız ve stop kontrolsüz kalabiliyordu.
 - Düzeltme: sembolün kendi fiyatı eskiyse (Yahoo için 12 dakika) alım yapılmaz. Önceden listedeki en yeni fiyat taze ise eski fiyatlı sembol de alınabiliyordu. Satışlar etkilenmez.
 - Gün içi kripto al-sat araştırması: 720 ayar denendi, mod eklenmedi. Sonuç: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md), altıncı araştırma.

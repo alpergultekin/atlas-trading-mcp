@@ -151,8 +151,8 @@ function applyTrailingStop(ledger, decision) {
 
 const REJECTED_RETRY_MS = 5 * 60_000;
 const CRYPTO_DRY_RUN_TTL_MS = 5 * 60_000;
-// Cheaper shares have wide spreads and can collapse or become unsellable; real money never buys them.
-const MIN_LIVE_BUY_PRICE = 5;
+// Cheaper shares have wide spreads and can collapse or become unsellable; no sleeve buys them.
+const MIN_BUY_PRICE = 5;
 const LIVE_BUY_SOURCES = new Set(["atlas-live", "alpaca-iex"]);
 
 export function createBotService({
@@ -364,8 +364,8 @@ export function createBotService({
       }
     }
     if (mode === "browser_live") {
-      if (order.side === "buy" && !(Number(order.price) >= MIN_LIVE_BUY_PRICE)) {
-        const neden = `$${MIN_LIVE_BUY_PRICE} altındaki hisse canlıda alınmaz · ${order.symbol}`;
+      if (order.side === "buy" && !(Number(order.price) >= MIN_BUY_PRICE)) {
+        const neden = `$${MIN_BUY_PRICE} altındaki hisse canlıda alınmaz · ${order.symbol}`;
         sleeve.lastReason = neden;
         return { blocked: true, neden };
       }
@@ -851,9 +851,10 @@ export function createBotService({
     const chartBars = loadChartBars(archive, symbols, now, { extendedHours: isExtendedHoursEnabled(risk) });
     const bars = mergeBars(mergeBars(chartBars, sessionBarsFromYahoo), quotesToSampleBars(sleeve.samples));
     const heldSymbols = new Set(ledger.positions.map(position => position.symbol));
-    const tradableQuotes = sleeve.executionMode === "browser_live" && Array.isArray(quotes?.snapshot?.quotes)
-      ? { ...quotes, snapshot: { ...quotes.snapshot, quotes: quotes.snapshot.quotes.filter(quote => heldSymbols.has(quote.symbol)
-          || (LIVE_BUY_SOURCES.has(dataSource) && quote.origin !== "yahoo" && !(quote.price < MIN_LIVE_BUY_PRICE))) } }
+    const live = sleeve.executionMode === "browser_live";
+    const buyable = quote => !(quote.price < MIN_BUY_PRICE) && (!live || (LIVE_BUY_SOURCES.has(dataSource) && quote.origin !== "yahoo"));
+    const tradableQuotes = Array.isArray(quotes?.snapshot?.quotes)
+      ? { ...quotes, snapshot: { ...quotes.snapshot, quotes: quotes.snapshot.quotes.filter(quote => heldSymbols.has(quote.symbol) || buyable(quote)) } }
       : quotes;
     const pipeline = runSignalPipeline({
       mode: sleeve.mode,
@@ -905,6 +906,10 @@ export function createBotService({
         const reason = `Atlas veya Alpaca'dan güncel fiyat yok · ${decision.symbol} canlıda alınmadı`;
         verdict = { ...verdict, allowed: false, decision: "veto", quantity: 0, vetoReasons: [reason], reasons: [reason], neden: reason };
       }
+      if (verdict.allowed && decision.action === "buy" && verdict.price < MIN_BUY_PRICE) {
+        const reason = `$${MIN_BUY_PRICE} altındaki hisse alınmaz · ${decision.symbol}`;
+        verdict = { ...verdict, allowed: false, decision: "veto", quantity: 0, vetoReasons: [reason], reasons: [reason], neden: reason };
+      }
       lastGate = verdict;
       if (decision.action === "hold" || !verdict.allowed) {
         await log({
@@ -919,7 +924,6 @@ export function createBotService({
         else sleeve.lastReason = decision.reason || "Bekle";
         continue;
       }
-      const live = sleeve.executionMode === "browser_live";
       const intent = { stop: decision.stop ?? verdict.stop, target: decision.target, reason: decision.reason };
       const deferred = (sleeve.executionMode || "paper") !== "paper";
       if (!deferred) {
