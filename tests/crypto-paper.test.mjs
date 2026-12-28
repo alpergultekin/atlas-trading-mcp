@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { cryptoTargets, getCryptoMode, lastHour } from "../packages/core/crypto/modes.mjs";
 import { runCryptoBacktest } from "../packages/core/crypto/backtest.mjs";
-import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE, PANIC_UNIVERSE } from "../packages/core/crypto/service.mjs";
+import { loadExtendedHoursBars } from "../packages/core/market-history.mjs";
+import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE, PANIC_UNIVERSE, yahooTicker } from "../packages/core/crypto/service.mjs";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-26T00:05:00Z");
@@ -134,6 +135,19 @@ test("only the paper stage can be selected and settings are validated", async ()
 test("the bot scans only coins found in Atlas", async () => {
   const { coins } = JSON.parse(await readFile(new URL("../packages/core/crypto/atlas-coins.json", import.meta.url), "utf8"));
   assert.deepEqual([...CRYPTO_UNIVERSE, ...PANIC_UNIVERSE].filter(symbol => !(symbol in coins)), []);
+});
+
+test("every panic coin is asked from Yahoo under its own ticker", async t => {
+  assert.equal(new Set(PANIC_UNIVERSE).size, PANIC_UNIVERSE.length);
+  assert.equal(yahooTicker("BTC"), "BTC-USD");
+  assert.equal(yahooTicker("SUI"), "SUI20947-USD");
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    asked.push(decodeURIComponent(new URL(url).pathname.split("/").at(-1)));
+    return { ok: false };
+  });
+  for (const symbol of PANIC_UNIVERSE) await loadExtendedHoursBars(yahooTicker(symbol));
+  assert.deepEqual(asked, PANIC_UNIVERSE.map(yahooTicker));
 });
 
 // Thirteen completed bars that move by `change` percent over the last hour, then one unfinished bar.
