@@ -1,7 +1,7 @@
 // Paper-only crypto bot with its own ledger. Daily modes decide once per completed UTC
 // day; the panic mode checks 5-minute bars on every cycle. It never sends an order.
 import { isDeepStrictEqual } from "node:util";
-import { loadDailyBars, loadExtendedHoursBars, YAHOO_EXTENDED_MAX_AGE_MS } from "../market-history.mjs";
+import { loadDailyBars, loadExtendedHoursBars, mapPool, YAHOO_EXTENDED_MAX_AGE_MS } from "../market-history.mjs";
 import { applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquity, markLedgerToMarket, publicLedger, rollLedgerDay } from "../paper-ledger.mjs";
 import { readResearchFile, writeResearchFile } from "../research-schedule.mjs";
 import { DEFAULT_RISK_POLICY } from "../risk-policy.mjs";
@@ -11,7 +11,16 @@ export const CRYPTO_STATE_FILE = "crypto-paper.json";
 // Coins on the first page of Midas's own list (26 December 2026) that Yahoo quotes under the same ticker.
 export const CRYPTO_UNIVERSE = Object.freeze(["BTC", "ETH", "XRP", "SOL", "BNB", "DOGE", "ADA", "TRX", "LINK", "AVAX", "XLM", "BCH", "LTC"]);
 // The panic mode gains from more coins, the daily modes lose from them (docs/crypto-research.tr.md).
-export const PANIC_UNIVERSE = Object.freeze([...CRYPTO_UNIVERSE, "NEAR", "HBAR", "AAVE", "CRO", "QNT"]);
+// The coins from ACT on were added on 28 December 2026: Yahoo's name is the Atlas name, two full years of prices, at least
+// $20M median daily volume, not a dollar or gold coin (research/crypto_yahoo_check.mjs).
+export const PANIC_UNIVERSE = Object.freeze([...CRYPTO_UNIVERSE, "NEAR", "HBAR", "AAVE", "CRO", "QNT",
+  "ACT", "AERO", "ALGO", "ARB", "ARKM", "ATOM", "BLUR", "CRV", "DOT", "ENA", "ETHFI", "FET", "FIL", "HYPE", "ICP", "INJ", "IO", "JST", "LDO",
+  "OKB", "ONDO", "OP", "PENDLE", "PEPE", "SHIB", "SKY", "STRK", "SUI", "TAO", "TIA", "UNI", "USUAL", "VIRTUAL", "W", "WIF", "WLD", "ZRO"]);
+// For these the plain ticker (SUI-USD) is missing or is another coin.
+const YAHOO_TICKERS = Object.freeze({ ACT: "ACT33566-USD", AERO: "AERO29270-USD", ARB: "ARB11841-USD", HYPE: "HYPE32196-USD", IO: "IO29835-USD",
+  PEPE: "PEPE24478-USD", SKY: "SKY33038-USD", STRK: "STRK22691-USD", SUI: "SUI20947-USD", TAO: "TAO22974-USD", UNI: "UNI7083-USD", ZRO: "ZRO26997-USD" });
+export const yahooTicker = symbol => YAHOO_TICKERS[symbol] || `${symbol}-USD`;
+const DOWNLOADS_AT_ONCE = 8;
 const PANIC_COOLDOWN_MS = 30 * 60_000;
 export const FEE_PERCENT = 0.15;
 export const SPREAD_PERCENT = 0.15;
@@ -44,9 +53,9 @@ export function completedCloses(bars, now) {
 
 export function createCryptoPaperService({
   enabledTimer = false, intervalMs = 60_000, nowFn = Date.now, reader = readResearchFile, writer = writeResearchFile,
-  loadDaily = symbol => loadDailyBars(`${symbol}-USD`),
-  loadQuote = async symbol => (await loadExtendedHoursBars(`${symbol}-USD`))?.quote || null,
-  loadFiveMinute = async symbol => (await loadExtendedHoursBars(`${symbol}-USD`))?.bars || null
+  loadDaily = symbol => loadDailyBars(yahooTicker(symbol)),
+  loadQuote = async symbol => (await loadExtendedHoursBars(yahooTicker(symbol)))?.quote || null,
+  loadFiveMinute = async symbol => (await loadExtendedHoursBars(yahooTicker(symbol)))?.bars || null
 } = {}) {
   let state = null;
   let queue = Promise.resolve();
@@ -138,7 +147,7 @@ export function createCryptoPaperService({
     else {
       const recent = symbol => state.ledger.positions.some(item => item.symbol === symbol)
         || state.ledger.trades.some(trade => trade.symbol === symbol && trade.side === "sell" && now - Date.parse(trade.at) < PANIC_COOLDOWN_MS);
-      const crashed = (await Promise.all(PANIC_UNIVERSE.filter(symbol => !recent(symbol)).map(async symbol => ({ symbol, hour: await hour(symbol) }))))
+      const crashed = (await mapPool(PANIC_UNIVERSE.filter(symbol => !recent(symbol)), DOWNLOADS_AT_ONCE, async symbol => ({ symbol, hour: await hour(symbol) })))
         .filter(item => panicSignal(item.hour, market, params)).sort((a, b) => a.hour.change - b.hour.change);
       const blocked = await buyBlock();
       const quotes = blocked ? [] : await quotesFor(crashed.map(item => item.symbol), now);

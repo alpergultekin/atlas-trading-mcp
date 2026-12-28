@@ -91,7 +91,7 @@ Kural: BTC son 1 saatte en az %2, coin en az %10 düşmüş ve ilk yükselen 5 d
 - En iyi gün çıkarılınca üç dönem de artıda kaldı. 15 dakika gecikmeyle de artıda.
 - Yalnızca tek coin düştüğünde aynı kural ilk iki dönemde zarar etti. Fark, bütün piyasanın birlikte düşmesi.
 - **Zayıf yanlar:** Eşikler (%2 ve %10) üç dönemin sonuçları görüldükten sonra seçildi, yani bağımsız bir sınavı yok. Son dönemde yalnızca 9 gün var. LUNA gibi bazı batan coinler veride eksik, bu da sonucu olduğundan iyi gösterir. %1 maliyetle ilk iki dönemin aralığı sıfırı içeriyor. 2021-2022'de en kötü gün −%31, on eşit parçayla en derin düşüş %49 oldu.
-- Bot 18 coini tarar. Bunların tamamı test edilmedi. Yahoo'nun 5 dakikalık fiyatı panik anında gecikebilir.
+- Bot bu araştırma sırasında 18 coin tarıyordu, bugünkü liste beşinci araştırmada. Bunların tamamı test edilmedi. Yahoo'nun 5 dakikalık fiyatı panik anında gecikebilir.
 
 ## Daha çok coin
 
@@ -172,4 +172,50 @@ Gönderilerin içi okunamadı, yalnızca arama başlıkları görüldü. Öne ç
 - Atlas'taki 345 coinin yalnızca 105'inin Mart 2024'e kadar, 9'unun bugüne yakın 5 dakikalık verisi bulundu. Yeni coinlerin çoğu test edilmedi.
 - LIT verisi Litentry'ye ait, Atlas'taki LIT ise Lighter. Bu yüzden teste girmedi.
 
-**Karar:** Botun coin listesi değişmedi. Panik Alımı'na coin eklemeden önce her coinin Yahoo'daki doğru kodu doğrulanmalı.
+**Karar:** Botun coin listesi bu araştırmada değişmedi. Panik Alımı'na coin eklemeden önce her coinin Yahoo'daki doğru kodu doğrulanmalı. Sonucu beşinci araştırmada.
+
+# Beşinci araştırma: Panik Alımı'na yeni coinler
+
+28 Aralık 2026. Panik Alımı artık 55 coin tarar (önceden 18). Diğer modlar 13 coinde kaldı.
+
+## Coinler nasıl seçildi
+
+- Atlas'taki 345 coin, dolar coinleri hariç, Yahoo'da adı ve koduyla arandı. Kod yetmedi, Yahoo'daki adın Atlas'taki adla aynı olması istendi. Örneğin SUI'nin kodu `SUI20947-USD`.
+- Dört coinin adı farklı yazılıyor ama aynı coin: XRP (Ripple), CRV (Curve DAO), [AERO (eski Aerodrome)](https://theblock.co/news/defi/2026-10-21-aerodrome-velodrome-merge-aero-421514), [GRAM (eski Toncoin)](https://coinmarketcap.com/academy/article/toncoin-rebrands-to-gram).
+- Sonuçtan önce konan eşikler: son 30 günün ortanca hacmi en az 20 milyon USD ve en az 365 günlük fiyat. Altın coinleri (PAXG, XAUT) saatte %10 düşmediği için alınmadı.
+- **Sonuç görüldükten sonra** süre iki tam yıla çıkarıldı. EVAA art arda beş kez %30 stop'a takıldı. İki yıldan genç 18 coin (EVAA, TRUMP, PENGU, ASTER, GRAM gibi) listeye girmedi. Bu yüzden aşağıdaki sonuç yeni liste için iyimserdir.
+
+## Sonuç
+
+Yahoo fiyatı, yön başına %0,30 maliyet, 24 saat sonra veya %30 zararda satış.
+
+Saatlik mum, 29 Aralık 2024 – 28 Aralık 2026. İlk yükselen 5 dakikalık mum görülemediği için bir sonraki saatin açılışından alındı:
+
+| Coinler | Gün | İşlem | İşlem başına | %1 maliyetle | En iyi gün çıkınca |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eski 18 | 2 | 14 | +%20,3 | +%18,6 | −%7,3 |
+| Eklenen 37 | 5 | 23 | +%11,5 | +%10,0 | +%1,4 |
+| Elenen genç coinler | 8 | 15 | −%3,6 | −%4,9 | −%7,2 |
+
+5 dakikalık mum, botun kendi kuralı, son 60 gün:
+
+| Coinler | Gün | İşlem | İşlem başına | %1 maliyetle |
+| --- | ---: | ---: | ---: | ---: |
+| Eski 18 | 1 | 8 | +%1,7 | +%0,2 |
+| Eklenen 37 | 1 | 29 | +%1,0 | −%0,4 |
+| Elenen genç coinler | 4 | 21 | −%6,2 | −%7,5 |
+
+10 eşit parçayla sermaye: saatlik testte eski liste +%22,3, yeni liste +%25,4. 5 dakikalık testte +%1,3 ve +%2,4.
+
+## Sınırlar
+
+- Kârın çoğu tek günden, 3 Şubat 2025'ten geliyor. Son 1 yılda eklenen coinlerin 10 işlemi ortalama −%0,1.
+- Yeni coinler çoğunlukla aynı panik günlerinde işlem açar. İşlem sayısını artırır, bağımsız gün sayısını az artırır. Güven aralığı bu kadar az günle anlamlı olmadığı için yazılmadı.
+- Saatlik test saat içinde olup biten çöküşü göremez. 10 Ekim 2025'te BTC bir saat içinde %8 düşüp geri döndü, saatlik kapanışta fark %0,5 kaldı. O gün bu tabloda yok.
+- Yahoo'nun saatlik BTC verisinde 28 Ekim ve 28 Kasım 2025'te 12 ve 21 saatlik boşluk var. Böyle bir boşlukta bot da sinyal göremez.
+- Yalnızca bugün hâlâ hacimli olan coinler denendi. Batanlar yok, bu da sonucu olduğundan iyi gösterir.
+- 5 ve 15 dakika gecikme bu testte denenmedi.
+
+**Karar:** 37 coin yalnızca sanal parayla izlenmek için eklendi. Daha çok kazandırdığına dair kanıt zayıf. Eşikler değişmedi.
+
+Tekrar: `node research/crypto_yahoo_check.mjs`. Yahoo'ya erişen bir bilgisayarda yaklaşık 15 dakika sürer.

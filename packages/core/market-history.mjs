@@ -55,7 +55,8 @@ export function parseDailyBars(series) {
 }
 
 function tickerFor(symbol, market) {
-  if (!/^[A-Z][A-Z0-9.-]{0,11}$/.test(symbol || "") || !["US", "BIST"].includes(market)) return null;
+  // Up to 16 characters: Yahoo's numbered coin tickers are long (PEPE24478-USD).
+  if (!/^[A-Z][A-Z0-9.-]{0,15}$/.test(symbol || "") || !["US", "BIST"].includes(market)) return null;
   return market === "BIST" ? symbol + ".IS" : symbol.replaceAll(".", "-");
 }
 
@@ -186,7 +187,7 @@ export function resolveScanUniverse(policy) {
   return [...DEFAULT_SCAN_UNIVERSE];
 }
 
-async function mapPool(items, limit, mapper) {
+export async function mapPool(items, limit, mapper) {
   const out = new Array(items.length);
   let index = 0;
   async function worker() {
