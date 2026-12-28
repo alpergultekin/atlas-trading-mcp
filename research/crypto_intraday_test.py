@@ -7,9 +7,11 @@
 A signal uses completed bars; the fill is the next bar's open. When one bar holds both the stop and the target, the
 stop counts. Data: Oleg Shpagin's Kaggle set, re-uploaded under MIT at github.com/mdeacey/binance-crypto-coins-prices.
 It ends in March 2024 and lacks some failed coins (LUNA for one), which flatters buying after a crash.
+Only coins in packages/core/crypto/atlas-coins.json count, because Atlas cannot trade the others.
 """
 import argparse
 import io
+import json
 import urllib.request
 from pathlib import Path
 
@@ -19,6 +21,9 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 FOLDER = Path("data/crypto-5m")  # data/ is ignored by Git.
 URL = "https://raw.githubusercontent.com/mdeacey/binance-crypto-coins-prices/main/csv/{}USDT_M5.csv"
+LISTED = json.loads((Path(__file__).parents[1] / "packages/core/crypto/atlas-coins.json").read_text())["coins"]
+# LIT is Litentry in this data but Lighter in Atlas, and USDC is a dollar coin.
+SKIPPED = {"LIT", "USDC"}
 
 
 @njit(cache=True)
@@ -129,6 +134,8 @@ def test(start, end, liquidity, cost):
     btc_hour = btc["c"] / prev(btc["c"], 12) - 1
     found = {}
     for path in sorted(FOLDER.glob("*.npz")):
+        if path.stem not in LISTED or path.stem in SKIPPED:
+            continue
         bars = load(path.stem, start, end)
         if len(bars["t"]) < 1000:
             continue
