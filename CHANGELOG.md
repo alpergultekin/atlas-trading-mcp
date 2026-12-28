@@ -12,6 +12,7 @@
 - Kripto Panik Alımı 18 yerine 55 coin tarar. Eklenen 37 coinin Yahoo kodu adıyla doğrulandı. Sonuç ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
 - Kripto araştırması yalnızca Atlas aramasında bulunan coinlerle yapılır (`packages/core/crypto/atlas-coins.json`, 345 coin).
 - **Kripto** sekmesi eklendi: hisse kovalarından ayrı defterli, yalnızca paper çalışan bot ve dört mod (Kırılım, Momentum, Trend, Panik Alımı). İlk üçü günde bir kez, Panik Alımı dakikada bir kontrol eder. Canlı kilitlidir. Geçmiş testi ve sınırları: [`docs/crypto-research.tr.md`](docs/crypto-research.tr.md).
+- Kripto botu, Bitcoin sert düşerken en az %5 düşen her coini, almasa da nedeniyle ve 24 saat sonraki fiyatıyla `crypto-signals.json` dosyasına yazar. Son 20 kayıt Kripto sekmesinde görünür. Günlük modlar çalışırken de kaydeder; alım kuralı değişmedi.
 - Kripto sekmesine **Modların gerçek karnesi** eklendi: her mod için biten paper işlem, kâr faktörü ve en çok üst üste zarar. 20 işlem ve 90 gün dolmadan karar vermez. Dayanağı: [`docs/crypto-x-cards.tr.md`](docs/crypto-x-cards.tr.md).
 - İsteğe bağlı Alpaca IEX fiyat kaynağı: sıra Atlas → Alpaca → Yahoo. Anahtar veri klasöründeki `alpaca.json` dosyasından okunur. Canlı alım Atlas veya Alpaca fiyatıyla yapılır.
 - Canlı kovada alım yalnızca Atlas’tan okunan güncel fiyatla yapılır; Yahoo’dan tamamlanan sembol alınmaz. Satışlar etkilenmez.

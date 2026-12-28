@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { cryptoTargets, getCryptoMode, lastHour } from "../packages/core/crypto/modes.mjs";
 import { runCryptoBacktest } from "../packages/core/crypto/backtest.mjs";
 import { loadExtendedHoursBars } from "../packages/core/market-history.mjs";
+import { noteSignals, SIGNAL_LOG_FILE, withOutcome } from "../packages/core/crypto/signal-log.mjs";
 import { cryptoScorecard } from "../packages/core/crypto/scorecard.mjs";
 import { completedCloses, createCryptoPaperService, CRYPTO_STATE_FILE, CRYPTO_UNIVERSE, PANIC_UNIVERSE, yahooTicker } from "../packages/core/crypto/service.mjs";
 
@@ -261,4 +262,65 @@ test("the scorecard judges each mode only on its own closed paper trades", () =>
   // The sale belongs to the mode that bought, not to the one running later.
   assert.equal(cryptoScorecard(ledger(mixed), NOW).find(item => item.id === "crypto_trend").trades, 0);
   assert.ok(cryptoScorecard(null, NOW).every(item => item.trades === 0 && item.verdict === "waiting"));
+});
+
+test("every hard fall is written down with the reason it was not bought", async () => {
+  const { world, service } = setup();
+  await service.configure({ mode: "crypto_panic" });
+  world.quotes.ADA = null;
+  world.minutes = { BTC: hourOf(-4, NOW), ETH: hourOf(-15, NOW), SOL: hourOf(-20, NOW, { rising: false }), XRP: hourOf(-6, NOW),
+    ADA: hourOf(-12, NOW), LTC: hourOf(-3, NOW) };
+  const seen = await service.start();
+  const reasons = Object.fromEntries(world.files[SIGNAL_LOG_FILE].map(entry => [entry.symbol, entry.reason]));
+  assert.deepEqual(reasons, { ETH: "Alındı", SOL: "Yükselen mum gelmedi", XRP: "Düşüş %10 sınırına ulaşmadı", ADA: "Güncel fiyat yok" });
+  assert.deepEqual([seen.signals.total, seen.signals.bought], [4, 1]);
+
+  // The same fall a minute later adds nothing, but a coin that turns up is moved on.
+  world.now += 60_000;
+  world.minutes.SOL = hourOf(-19, NOW);
+  await service.cycle();
+  const log = world.files[SIGNAL_LOG_FILE];
+  assert.equal(log.length, 4);
+  assert.deepEqual([log[0].symbol, log[0].reason], ["SOL", "Alındı"]);
+
+  world.minutes = {};
+  await service.reset();
+  assert.equal((await service.status()).signals.total, 4);
+  assert.equal((await setup({ files: world.files }).service.status()).signals.total, 4);
+});
+
+test("a daily mode writes the falls down and buys nothing from them", async () => {
+  const { world, service } = setup({ series: { BTC: falling } });
+  world.minutes = { BTC: hourOf(-4, NOW), ETH: hourOf(-15, NOW) };
+  const status = await service.start();
+  assert.equal(status.ledger.trades.length, 0);
+  assert.deepEqual(status.signals.recent.map(entry => [entry.symbol, entry.reason]), [["ETH", "Panik Alımı seçili değildi"]]);
+  assert.equal(status.decidedFor, "2026-12-25");
+});
+
+test("a failed record write does not undo a trade", async () => {
+  const world = { files: { [CRYPTO_STATE_FILE]: { mode: "crypto_panic" } } };
+  const service = createCryptoPaperService({ nowFn: () => NOW, reader: async (name, fallback) => structuredClone(world.files[name] ?? fallback),
+    writer: async (name, value) => { if (name === SIGNAL_LOG_FILE) throw new Error("disk"); world.files[name] = structuredClone(value); },
+    loadQuote: async () => ({ price: 85, capturedAt: new Date(NOW).toISOString() }),
+    loadFiveMinute: async symbol => ({ BTC: hourOf(-4, NOW), ETH: hourOf(-15, NOW) })[symbol] || null });
+  assert.equal((await service.start()).ledger.positions.length, 1);
+  assert.equal(world.files[CRYPTO_STATE_FILE].ledger.positions.length, 1);
+});
+
+test("the price after 24 hours is added once and given up when it cannot be found", async () => {
+  const [entry] = noteSignals([], [{ symbol: "ETH", step: "ready", price: 100 }], NOW);
+  const bars = Array.from({ length: 300 }, (_, i) => ({ time: NOW + i * 300_000, open: i === 288 ? 107 : 101, low: i === 40 ? 88 : 99, close: 100 }));
+  assert.equal(withOutcome(entry, bars.slice(0, 288), NOW + DAY), entry);
+  assert.deepEqual([withOutcome(entry, bars, NOW + DAY).after24h, withOutcome(entry, bars, NOW + DAY).low24h], [7, -12]);
+  assert.equal(withOutcome(entry, bars.slice(50), NOW + DAY), entry);
+  assert.equal(withOutcome(entry, null, NOW + 5 * DAY).after24h, null);
+
+  const { world, service } = setup({ files: { [SIGNAL_LOG_FILE]: [entry] } });
+  world.minutes = { ETH: bars };
+  world.now += DAY + 60_000;
+  assert.equal((await service.start()).signals.recent[0].after24h, 7);
+  world.asked = [];
+  await service.cycle();
+  assert.ok(!world.asked.includes("ETH"));
 });

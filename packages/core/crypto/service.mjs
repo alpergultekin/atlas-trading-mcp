@@ -7,6 +7,7 @@ import { applyLedgerOrder, createPaperLedger, ledgerDrawdownPercent, ledgerEquit
 import { readResearchFile, writeResearchFile } from "../research-schedule.mjs";
 import { DEFAULT_RISK_POLICY } from "../risk-policy.mjs";
 import { CRYPTO_MAX_POSITIONS, cryptoTargets, getCryptoMode, HOLD_BTC_TEXT, lastHour, listCryptoModes, panicSignal } from "./modes.mjs";
+import { needsOutcome, noteSignals, SIGNAL_LOG_FILE, signalStep, withOutcome } from "./signal-log.mjs";
 import { cryptoScorecard, FORWARD_TEST } from "./scorecard.mjs";
 
 export const CRYPTO_STATE_FILE = "crypto-paper.json";
@@ -66,6 +67,7 @@ export function createCryptoPaperService({
   let state = null;
   let queue = Promise.resolve();
   let dryRuns = [];
+  let signals = [];
 
   const load = async () => {
     if (state) return;
@@ -73,6 +75,8 @@ export function createCryptoPaperService({
     let mode = "crypto_panic", capital = 1000;
     try { mode = getCryptoMode(saved.mode).id; } catch { /* first start or an old mode name */ }
     try { capital = checkedCapital(saved.capital); } catch { /* first start */ }
+    const log = await reader(SIGNAL_LOG_FILE, null);
+    signals = Array.isArray(log) ? log : [];
     state = { schema: "atlas.crypto-paper.v1", running: saved.running === true, mode, capital,
       stage: saved.stage === "browser_dry_run" ? saved.stage : "paper",
       ledger: ledgerFor(capital, saved.ledger), decidedFor: saved.decidedFor || null, lastCycleAt: saved.lastCycleAt || null,
@@ -83,13 +87,16 @@ export function createCryptoPaperService({
   function run(action) {
     const next = queue.then(async () => {
       await load();
-      const before = structuredClone(state);
+      const before = structuredClone(state), noted = signals;
       dryRuns = [];
       try {
         await action();
       } catch (error) {
         state = before;
         throw error;
+      } finally {
+        // Kept apart from the ledger, so a reset does not erase it. Losing a line must not stop a trade.
+        if (signals !== noted) await Promise.resolve(writer(SIGNAL_LOG_FILE, signals)).catch(() => {});
       }
       if (!isDeepStrictEqual(before, state)) await writer(CRYPTO_STATE_FILE, state);
       // The paper trade stands even when Atlas cannot take the Dry-Run.
@@ -106,6 +113,7 @@ export function createCryptoPaperService({
       spreadPercent: SPREAD_PERCENT, maxDrawdownPercent: MAX_DRAWDOWN_PERCENT, decidedFor: state.decidedFor,
       lastCycleAt: state.lastCycleAt, lastReason: state.lastReason, decisions: state.decisions,
       scorecard: cryptoScorecard(state.ledger, nowFn()), forwardTest: FORWARD_TEST,
+      signals: { recent: signals.slice(0, 20), total: signals.length, bought: signals.filter(entry => entry.step === "bought").length },
       ledger: publicLedger(state.ledger), dataSource: "Yahoo Finance" };
   }
 
@@ -145,6 +153,37 @@ export function createCryptoPaperService({
     return drawdown >= MAX_DRAWDOWN_PERCENT ? `Zirveden düşüş %${drawdown.toFixed(1)} · yeni alım yok` : null;
   }
 
+  const hourOf = async (symbol, now) => lastHour(await Promise.resolve(loadFiveMinute(symbol)).catch(() => null), now);
+  const scanCoins = (symbols, now) => mapPool(symbols, DOWNLOADS_AT_ONCE, async symbol => ({ symbol, hour: await hourOf(symbol, now) }));
+
+  // `refusal` tells why a coin with a full signal was not bought, or null when it was.
+  function note(seen, market, params, now, refusal) {
+    const rows = seen.flatMap(({ symbol, hour }) => {
+      const step = signalStep(hour, params);
+      if (!step) return [];
+      const reason = step === "near" ? `Düşüş %${params.coinDrop} sınırına ulaşmadı` : step === "falling" ? "Yükselen mum gelmedi" : refusal(symbol);
+      return [{ symbol, step: reason ? step : "bought", reason: reason || "Alındı", change: hour.change, btcChange: market.change, price: hour.price }];
+    });
+    if (rows.length) signals = noteSignals(signals, rows, now);
+  }
+
+  /** The daily modes buy nothing here; the falls are only written down. */
+  async function watchPanic(now) {
+    const { params } = getCryptoMode("crypto_panic");
+    const market = await hourOf("BTC", now);
+    if (!market || market.change > -params.marketDrop) return;
+    note(await scanCoins(PANIC_UNIVERSE, now), market, params, now, () => "Panik Alımı seçili değildi");
+  }
+
+  async function settleSignals(now) {
+    const due = signals.filter(entry => needsOutcome(entry, now));
+    if (!due.length) return;
+    const bars = new Map(await mapPool([...new Set(due.map(entry => entry.symbol))], DOWNLOADS_AT_ONCE,
+      async symbol => [symbol, await Promise.resolve(loadFiveMinute(symbol)).catch(() => null)]));
+    const done = new Map(due.map(entry => [entry, withOutcome(entry, bars.get(entry.symbol), now)]).filter(([before, after]) => before !== after));
+    if (done.size) signals = signals.map(entry => done.get(entry) || entry);
+  }
+
   async function panicCycle({ params }, prices, now, time) {
     const actions = [];
     for (const { symbol, quantity, averageEntry, openedAt } of [...state.ledger.positions]) {
@@ -155,24 +194,29 @@ export function createCryptoPaperService({
       fill("sell", symbol, quantity, price, reason, time);
       actions.push({ side: "sell", symbol, reason });
     }
-    const hour = async symbol => lastHour(await Promise.resolve(loadFiveMinute(symbol)).catch(() => null), now);
-    const market = await hour("BTC");
+    const market = await hourOf("BTC", now);
     // Without a falling Bitcoin no coin can qualify, so the other downloads are skipped.
     if (!market) state.lastReason = "5 dakikalık BTC verisi bekleniyor";
     else if (market.change > -params.marketDrop) state.lastReason = `Panik yok · BTC son 1 saatte %${market.change.toFixed(1)}`;
     else {
-      const recent = symbol => state.ledger.positions.some(item => item.symbol === symbol)
-        || state.ledger.trades.some(trade => trade.symbol === symbol && trade.side === "sell" && now - Date.parse(trade.at) < PANIC_COOLDOWN_MS);
-      const crashed = (await mapPool(PANIC_UNIVERSE.filter(symbol => !recent(symbol)), DOWNLOADS_AT_ONCE, async symbol => ({ symbol, hour: await hour(symbol) })))
-        .filter(item => panicSignal(item.hour, market, params)).sort((a, b) => a.hour.change - b.hour.change);
+      const justSold = symbol => state.ledger.trades.some(trade => trade.symbol === symbol && trade.side === "sell" && now - Date.parse(trade.at) < PANIC_COOLDOWN_MS);
+      const seen = await scanCoins(PANIC_UNIVERSE.filter(symbol => !state.ledger.positions.some(item => item.symbol === symbol)), now);
+      const crashed = seen.filter(item => panicSignal(item.hour, market, params) && !justSold(item.symbol)).sort((a, b) => a.hour.change - b.hour.change);
       const blocked = await buyBlock();
       const quotes = blocked ? [] : await quotesFor(crashed.map(item => item.symbol), now);
       const slot = ledgerEquity(state.ledger) / params.slots;
+      const refused = new Map();
       for (const { symbol, hour: { change } } of crashed) {
         const price = quotes.find(quote => quote.symbol === symbol)?.price;
         const reason = `Panik: 1 saatte %${change.toFixed(1)}, BTC %${market.change.toFixed(1)}`;
-        if (price && state.ledger.positions.length < params.slots && buy(symbol, slot, price, reason, time)) actions.push({ side: "buy", symbol, reason });
+        if (blocked) refused.set(symbol, blocked);
+        else if (!price) refused.set(symbol, "Güncel fiyat yok");
+        else if (state.ledger.positions.length >= params.slots) refused.set(symbol, `${params.slots} yerin hepsi dolu`);
+        else if (buy(symbol, slot, price, reason, time)) actions.push({ side: "buy", symbol, reason });
+        else refused.set(symbol, "Nakit yetersiz");
       }
+      note(seen, market, params, now, symbol => actions.some(action => action.side === "buy" && action.symbol === symbol) ? null
+        : refused.get(symbol) || "Yeni satıldı, 30 dakika bekleniyor");
       state.lastReason = blocked || `Piyasa düşüyor · BTC son 1 saatte %${market.change.toFixed(1)} · ${crashed.length} uygun coin`;
     }
     if (actions.length) {
@@ -189,6 +233,8 @@ export function createCryptoPaperService({
     const marks = await quotesFor(held, now);
     if (marks.length) state.ledger = markLedgerToMarket(state.ledger, marks);
     const mode = getCryptoMode(state.mode);
+    await settleSignals(now);
+    if (!mode.intraday) await watchPanic(now);
     if (mode.intraday) return panicCycle(mode, new Map(marks.map(quote => [quote.symbol, quote.price])), now, time);
     if (state.decidedFor === yesterday) return;
 
