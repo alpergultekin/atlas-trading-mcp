@@ -12,6 +12,8 @@ import {
 } from "./order-panel-schema.mjs";
 import { preserveLegacyPaperFiles } from "./legacy-paper.mjs";
 import { getStrategyMode, listPriorityModes, listStrategyModes, resolveActiveMode } from "./strategy-modes.mjs";
+import { MONTHLY_STRENGTH_SLOTS, MONTHLY_STRENGTH_UNIVERSE, monthlySlotQuantity, monthlyStrengthPlan } from "./modes/monthly-strength.mjs";
+import { projectSessionVolume } from "./intraday-volume.mjs";
 import { mergeBars, quotesToSampleBars } from "./modes/samples.mjs";
 import { usdQuotes } from "./modes/contract.mjs";
 import { bypassedConvictionSummary, isEquityConvictionMode, publicConvictionSummary } from "./conviction-filter.mjs";
@@ -22,6 +24,7 @@ import { applyLedgerOrder,
   closeLedgerPosition,
   createPaperLedger,
   ledgerDrawdownPercent,
+  ledgerEquity,
   markLedgerToMarket,
   PAPER_LEDGER_FILE,
   publicLedger,
@@ -31,7 +34,7 @@ import { applyLedgerOrder,
 import { evaluatePaperQualification, DEFAULT_QUALIFICATION } from "./paper-qualification.mjs";
 import { marketClock, marketPhase, marketSession, readResearchFile, writeResearchFile } from "./research-schedule.mjs";
 import { DEFAULT_RISK_POLICY, isConvictionEnabled, isExtendedHoursEnabled, loadRiskPolicy, publicRiskPolicy, saveRiskPolicy, normalizeRiskPolicy, normalizeExecutionMode } from "./risk-policy.mjs";
-import { loadDailyBars, loadExtendedHoursMarket, loadHourlyBars } from "./market-history.mjs";
+import { loadDailyBars, loadExtendedHoursMarket, loadHourlyBars, mapPool } from "./market-history.mjs";
 import { backtestUniverse, PAPER_BACKTEST_FILE, runPaperBacktest } from "./paper-backtest.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
 import { getDataDirectory } from "./storage-path.mjs";
@@ -153,6 +156,12 @@ const REJECTED_RETRY_MS = 5 * 60_000;
 const CRYPTO_DRY_RUN_TTL_MS = 5 * 60_000;
 // Cheaper shares have wide spreads and can collapse or become unsellable; no sleeve buys them.
 const MIN_BUY_PRICE = 5;
+const isPaperSleeve = sleeve => (sleeve?.executionMode || "paper") === "paper";
+
+function assertModeExecution(modeId, executionMode) {
+  const mode = getStrategyMode(modeId);
+  if (mode?.paperOnly && executionMode !== "paper") throw new Error(`${mode.label} yalnızca Paper kovada çalışır`);
+}
 const LIVE_BUY_SOURCES = new Set(["atlas-live", "alpaca-iex"]);
 
 export function createBotService({
@@ -573,7 +582,41 @@ export function createBotService({
     }
   }
 
-  async function screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory }) {
+  let monthlyPlan = null;
+
+  async function loadMonthlyPlan(date) {
+    if (monthlyPlan?.ready && monthlyPlan.month === date.slice(0, 7)) return monthlyPlan;
+    const histories = {};
+    await mapPool([...MONTHLY_STRENGTH_UNIVERSE], 6, async symbol => {
+      try {
+        const pending = Promise.resolve(loadBars(symbol, "US"));
+        const timeout = new Promise(resolve => setTimeout(() => resolve([]), 3500));
+        histories[symbol] = (await Promise.race([pending, timeout])) || [];
+      } catch {
+        histories[symbol] = [];
+      }
+    });
+    monthlyPlan = monthlyStrengthPlan(histories, date);
+    return monthlyPlan;
+  }
+
+  async function screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory, clock }) {
+    if (sleeve.mode === "monthly_strength") {
+      const plan = await loadMonthlyPlan(clock.date);
+      return {
+        plan,
+        broadUniverseCount: MONTHLY_STRENGTH_UNIVERSE.length,
+        screenedCount: MONTHLY_STRENGTH_UNIVERSE.length - plan.missing.length,
+        shortlistCount: plan.picks.length,
+        portfolioPriorityCount: 0,
+        funnelSummary: plan.ready
+          ? `${MONTHLY_STRENGTH_UNIVERSE.length} fondan bu ay: ${plan.picks.map(pick => pick.symbol).join(", ") || "yok"}`
+          : "Fon geçmişi bekleniyor",
+        filteredPriority: [],
+        candidates: [],
+        shortlist: plan.picks.map(pick => pick.symbol)
+      };
+    }
     try {
       return await screener.screen({
         mode: sleeve.mode,
@@ -582,7 +625,8 @@ export function createBotService({
         openPositions: sleeve.ledger.positions,
         allowedSymbols: policy.allowedSymbols,
         localHistories: localHistory,
-        regime: lastRegime.regime || "neutral"
+        regime: lastRegime.regime || "neutral",
+        volumeClock: isPaperSleeve(sleeve) ? clock : null
       });
     } catch {
       return {
@@ -602,9 +646,17 @@ export function createBotService({
     const {
       now, time, atlasQuotes, phaseInfo, clock, clockNow, session,
       quotes, dataSource, dataFresh, sessionBarsFromYahoo, dataAgeMs,
-      funnel, archive, dailyBars
+      funnel, archive
     } = shared;
-    const risk = sleevePolicy(policy, sleeve);
+    const paper = isPaperSleeve(sleeve);
+    const monthly = sleeve.mode === "monthly_strength";
+    // Live and Dry-Run sleeves keep the raw volume and the loss brake that never resets by itself.
+    const dailyBars = paper ? projectSessionVolume(shared.dailyBars, clock) : shared.dailyBars;
+    const risk = {
+      ...sleevePolicy(policy, sleeve),
+      lossStreakResetsDaily: paper,
+      ...(monthly ? { maxOpenPositions: MONTHLY_STRENGTH_SLOTS, convictionEnabled: false } : {})
+    };
     let ledger = sleeve.ledger;
     ledger = rollLedgerDay(ledger, clockNow);
     if (session.open && clockNow.minute >= 570) ledger = recordLedgerSession(ledger, clockNow.date);
@@ -685,7 +737,7 @@ export function createBotService({
     ledger = markLedgerToMarket(ledger, markedQuotes);
 
     const executor = resolveExecutor("paper");
-    const exits = evaluateProtectiveExits({ ledger, policy: risk, quotes });
+    const exits = evaluateProtectiveExits({ ledger, policy: risk, quotes, defaultStop: !monthly });
     for (const exit of exits) {
       const verdict = runRiskGate({ decision: exit, ledger, policy: risk, quotes, clock, regime: lastRegime.regime });
       if (!verdict.allowed) {
@@ -779,7 +831,8 @@ export function createBotService({
     }
 
     const dailyLossLimit = risk.capital * risk.maxDailyLossPercent / 100;
-    if (ledger.dailyRealizedLoss >= dailyLossLimit || ledgerDrawdownPercent(ledger) >= risk.maxDrawdownPercent) {
+    // The monthly mode still sells what left its list; the risk gate refuses its buys on the same limits.
+    if (!monthly && (ledger.dailyRealizedLoss >= dailyLossLimit || ledgerDrawdownPercent(ledger) >= risk.maxDrawdownPercent)) {
       const reason = ledger.dailyRealizedLoss >= dailyLossLimit ? "Günlük zarar limiti · yeni giriş yok" : "Azami düşüş limiti · yeni giriş yok";
       const scanReason = ledger.dailyRealizedLoss >= dailyLossLimit
         ? "Günlük zarar limiti · tarama yapılmadı"
@@ -870,7 +923,9 @@ export function createBotService({
       funnel
     });
     lastRegime = { regime: pipeline.regime || lastRegime.regime || "neutral", at: lastRegime.at || now };
-    const decisions = pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
+    const decisions = monthly && !paper
+      ? [{ action: "hold", symbol: null, reason: "Aylık Güçlü 3 yalnızca Paper kovada çalışır" }]
+      : pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
     let lastGate = null;
 
     for (const raw of decisions) {
@@ -887,6 +942,13 @@ export function createBotService({
           ? decision.price
           : (quote?.price ?? (sameTop ? pipeline.topSignal?.entryPrice : null));
         decision.dataFresh = dataFresh;
+      }
+      if (monthly && decision.action === "buy") {
+        decision.quantity = monthlySlotQuantity({ cash: ledger.cash, equity: ledgerEquity(ledger), price: decision.price, policy: risk });
+        if (!decision.quantity) {
+          decision.action = "hold";
+          decision.reason = `Aylık Güçlü 3 · ${decision.symbol} için yeterli nakit yok`;
+        }
       }
       if (decision.action === "hold") ledger = applyTrailingStop(ledger, decision);
       // Only sleeves that reach Atlas pay its order fee.
@@ -924,7 +986,7 @@ export function createBotService({
         else sleeve.lastReason = decision.reason || "Bekle";
         continue;
       }
-      const intent = { stop: decision.stop ?? verdict.stop, target: decision.target, reason: decision.reason };
+      const intent = { stop: monthly ? null : decision.stop ?? verdict.stop, target: decision.target, reason: decision.reason };
       const deferred = (sleeve.executionMode || "paper") !== "paper";
       if (!deferred) {
         const executed = await executor.execute({
@@ -1026,7 +1088,11 @@ export function createBotService({
       // Yahoo serves a limited number of symbols per cycle, so open positions come first: without a price no stop can fire.
       const liveSymbols = targets.flatMap(sleeve => sleeve.ledger.positions.map(position => position.symbol));
       for (const sleeve of targets) {
-        funnels[sleeve.id] = await screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory });
+        funnels[sleeve.id] = await screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory, clock });
+      }
+      // The monthly list is at most three funds; it goes ahead of the longer scan lists.
+      const isMonthly = sleeve => sleeve.mode === "monthly_strength";
+      for (const sleeve of [...targets.filter(isMonthly), ...targets.filter(item => !isMonthly(item))]) {
         liveSymbols.push(...(funnels[sleeve.id].shortlist || []));
       }
 
@@ -1458,6 +1524,7 @@ export function createBotService({
       await ready;
       const sleeve = resolveSleeve(sleeveId);
       const mode = resolveActiveMode(id);
+      assertModeExecution(mode.id, sleeve.executionMode || "paper");
       sleeve.mode = mode.id;
       await persist();
       return statusPayload();
@@ -1496,6 +1563,7 @@ export function createBotService({
     async updateSleeve(id, body = {}) {
       await ready;
       const sleeve = getSleeve(id);
+      assertModeExecution(body.mode || sleeve.mode, normalizeExecutionMode(body.executionMode, sleeve.executionMode || "paper"));
       if (typeof body.name === "string" && body.name.trim()) sleeve.name = body.name.trim().slice(0, 40);
       if (body.mode) sleeve.mode = resolveActiveMode(body.mode).id;
       if (body.capital !== undefined) {

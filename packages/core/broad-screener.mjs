@@ -1,3 +1,4 @@
+import { projectSessionVolume } from "./intraday-volume.mjs";
 import { atr, ema, periodReturn, rvol, sma, tightnessRatio, validDailyBars } from "./modes/daily-metrics.mjs";
 import { loadDailyBars } from "./market-history.mjs";
 import { classifyMarketRegime } from "./stock-screener.mjs";
@@ -579,9 +580,10 @@ export function createBroadScreener({
     return histories;
   }
 
-  function cacheKey({ mode, portfolioSymbols, watchlistSymbols, allowedSymbols, openPositions }) {
+  function cacheKey({ mode, portfolioSymbols, watchlistSymbols, allowedSymbols, openPositions, volumeClock }) {
     return JSON.stringify({
       mode,
+      projected: Boolean(volumeClock),
       portfolio: uniqueUsSymbols(portfolioSymbols),
       watchlist: uniqueUsSymbols(watchlistSymbols),
       allowed: uniqueUsSymbols(allowedSymbols),
@@ -606,9 +608,10 @@ export function createBroadScreener({
         return { ...hit.value, cached: true };
       }
       const poolInfo = buildScanPool(options);
-      const histories = options.histories && Object.keys(options.histories).length
+      const loaded = options.histories && Object.keys(options.histories).length
         ? options.histories
         : await loadHistories(poolInfo.pool, options.localHistories || {});
+      const histories = projectSessionVolume(loaded, options.volumeClock);
       const regime = options.regime || classifyMarketRegime({
         benchmarkBars: { SPY: histories.SPY, QQQ: histories.QQQ },
         fallbackBars: histories

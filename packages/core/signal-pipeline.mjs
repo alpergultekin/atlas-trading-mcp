@@ -125,7 +125,8 @@ export function runSignalPipeline({
     policy,
     clock,
     candidates: screened.candidates,
-    regime: activeRegime
+    regime: activeRegime,
+    plan: funnel?.plan
   }) || [];
   const quotesBySymbolForStops = quoteMap(quotes);
   const gatedDecisions = convictionOn

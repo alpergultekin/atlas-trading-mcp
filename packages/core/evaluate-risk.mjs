@@ -126,8 +126,10 @@ export function evaluateRisk({ decision = {}, ledger, policy, quotes, clock, reg
     const alreadyOpen = Boolean(position);
     check(checks, reasons, "maxOpenPositions", alreadyOpen || openCount < risk.maxOpenPositions, "Azami açık pozisyon sayısına ulaşıldı");
     check(checks, reasons, "duplicatePosition", !alreadyOpen, "Bu sembolde zaten açık pozisyon var");
-    const lossStreak = consecutiveLosingTrades(ledger);
-    check(checks, reasons, "consecutiveLosses", lossStreak < risk.maxConsecutiveLosses, `Ardışık zarar freni · ${risk.maxConsecutiveLosses} kayıptan sonra yeni giriş yok`);
+    // Paper sleeves start each New York day with a clean streak; other sleeves stay locked until reset.
+    const dailyStreak = policy?.lossStreakResetsDaily === true && Boolean(clock?.date);
+    const lossStreak = consecutiveLosingTrades(ledger, { date: dailyStreak ? clock.date : null });
+    check(checks, reasons, "consecutiveLosses", lossStreak < risk.maxConsecutiveLosses, `Ardışık zarar freni · ${risk.maxConsecutiveLosses} kayıptan sonra ${dailyStreak ? "bugün " : ""}yeni giriş yok`);
     const riskOffBlocked = Boolean(risk.blockEntriesInRiskOff) && regime === "risk_off";
     check(checks, reasons, "riskOff", !riskOffBlocked, "Piyasa rejimi risk-off · yeni giriş yok");
   }
@@ -171,12 +173,13 @@ export function evaluateRisk({ decision = {}, ledger, policy, quotes, clock, reg
   };
 }
 
-export function evaluateProtectiveExits({ ledger, policy, quotes }) {
+export function evaluateProtectiveExits({ ledger, policy, quotes, defaultStop = true }) {
   const risk = normalizeRiskPolicy(policy);
   const exits = [];
   for (const position of ledger.positions || []) {
     const quote = quoteFor(quotes, position.symbol);
     if (!quote) continue;
+    if (!defaultStop && !Number.isFinite(position.stop)) continue;
     const stop = Number.isFinite(position.stop) ? position.stop : position.averageEntry * (1 - risk.stopLossPercent / 100);
     if (quote.price <= stop) {
       exits.push({ action: "sell", symbol: position.symbol, price: quote.price, quantity: position.quantity, reason: "stop", stop });

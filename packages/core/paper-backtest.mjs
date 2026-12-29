@@ -12,6 +12,7 @@ import {
 import { ledgerEdgeStats, planBuySize } from "./quant-math.mjs";
 import { runRiskGate } from "./risk-gate.mjs";
 import { runSignalPipeline, signalToDecision } from "./signal-pipeline.mjs";
+import { getStrategyMode } from "./modes/index.mjs";
 import { INDEX_ETF_SYMBOLS } from "./modes/sector.mjs";
 import { marketClock } from "./research-schedule.mjs";
 
@@ -138,6 +139,10 @@ export async function runPaperBacktest({
 
   if (!SYMBOL_PATTERN.test(requestedSymbol)) {
     return emptySummary({ mode, symbol: requestedSymbol, policy: risk, reason: "Sembol geçersiz · paper backtest çalışmadı." });
+  }
+
+  if (getStrategyMode(mode)?.id === "monthly_strength") {
+    return emptySummary({ mode, symbol: requestedSymbol, policy: risk, reason: "Aylık Güçlü 3 tek sembolle sınanamaz · geçmiş testi: docs/stock-rotation-research.tr.md" });
   }
 
   const histories = {};

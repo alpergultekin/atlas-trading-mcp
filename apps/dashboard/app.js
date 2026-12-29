@@ -9,9 +9,10 @@ const MODE_LABELS = {
   aggressive_momentum: "Agresif Trend & Momentum",
   swing: "Swing",
   trend_following: "Trend takibi",
-  sector: "Endeks / ETF"
+  sector: "Endeks / ETF",
+  monthly_strength: "Aylık Güçlü 3"
 };
-const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "aggressive_momentum", "sector", "trend_following"]);
+const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "aggressive_momentum", "sector", "trend_following", "monthly_strength"]);
 const MODE_DESCRIPTIONS = Object.freeze({
   swing: "Çok günlük (1d) trend ve geri çekilme fırsatlarını takip eder; birkaç gün–hafta tutmaya uygundur.",
   breakout: "Fiyat sıkışması sonrası 20/50 günlük zirveyi yüksek hacimle kıran hisseleri arar.",
@@ -19,7 +20,8 @@ const MODE_DESCRIPTIONS = Object.freeze({
   day: "5 dakikalık mumlarda açılış kırılımı (ORB) ve gün içi ortalama dönüş fırsatlarını tarar.",
   momentum: "5 dakikalık güçlü fiyat ivmesi ve hacim artışıyla kısa vadeli hareketleri yakalar.",
   aggressive_momentum: "5 dakikalık kısa ivme ve yükselen trendle birden fazla pozisyonu sık çevirir.",
-  trend_following: "Çok haftalık EMA50/EMA200 trendini ve 20 günlük kırılımı izler; kazananları daha uzun tutar."
+  trend_following: "Çok haftalık EMA50/EMA200 trendini ve 20 günlük kırılımı izler; kazananları daha uzun tutar.",
+  monthly_strength: "Ayda bir, 23 fondan son 12 ayda en çok yükselen 3'ünü tutar. Yalnızca paper; stop kullanmaz."
 });
 const CONVICTION_OFF_NOTE = "Conviction kapalı — modlar kendi orijinal kurallarıyla bağımsız çalışıyor.";
 const CONVICTION_INPUT_IDS = [
@@ -585,8 +587,9 @@ function renderPositions() {
     const qty = Number(item.quantity);
     const entry = Number(item.averageEntry ?? item.entry ?? item.entryPrice);
     const last = Number(item.lastPrice ?? item.price);
-    const stop = Number(item.stop ?? (Number.isFinite(entry) ? entry * (1 - state.policy.stopLossPercent / 100) : NaN));
-    const target = Number(item.target);
+    const noStop = state.policy.mode === "monthly_strength";
+    const stop = Number(item.stop ?? (!noStop && Number.isFinite(entry) ? entry * (1 - state.policy.stopLossPercent / 100) : NaN));
+    const target = Number(item.target ?? NaN);
     const pnl = Number.isFinite(last) && Number.isFinite(entry) && Number.isFinite(qty) ? (last - entry) * qty : Number(item.pnl);
     const pnlClass = !Number.isFinite(pnl) ? "" : pnl >= 0 ? "return-pos" : "return-neg";
     return `<tr>
