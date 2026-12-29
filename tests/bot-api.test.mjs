@@ -154,7 +154,7 @@ test("bot and risk-policy APIs persist paper state and keep live execution locke
     const status = await (await fetch(`${url}/api/bot/status`)).json();
     assert.equal(status.liveLocked, true);
     assert.equal(status.execution, "paper");
-    assert.equal(status.modes.length, 7);
+    assert.equal(status.modes.length, 8);
     assert.equal(status.activeSleeveId, "sleeve-1");
     assert.equal(Array.isArray(status.sleeves), true);
     assert.equal(status.sleeves.length >= 1, true);

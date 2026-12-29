@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Aylık Güçlü 3** modu eklendi (yalnızca paper): ayda bir, 23 fondan son 12 ayda en çok yükselen ve 200 günlük ortalamasının üstündeki 3 fonu tutar. Test sonucu ve sınırları: [`docs/stock-rotation-research.tr.md`](docs/stock-rotation-research.tr.md).
+- Paper kovalarda göreli hacim (RVOL) günün saatine göre hesaplanır. Canlı ve Dry-Run kovalarında eski hesap sürer.
+- Paper kovalarda art arda zarar freni her New York gününde sıfırlanır. Canlı ve Dry-Run kovalarında değişmez.
 - $5 altındaki hisseler artık hiçbir kovada alınmaz (önceden yalnızca canlıda). Elde tutulanlar satılabilir.
 - Düzeltme: Atlas kapalıyken Yahoo önce açık pozisyonları fiyatlar. Yahoo turda en çok 24 sembol verdiği için, çok kova çalışırken açık pozisyon fiyatsız ve stop kontrolsüz kalabiliyordu.
 - Düzeltme: sembolün kendi fiyatı eskiyse (Yahoo için 12 dakika) alım yapılmaz. Önceden listedeki en yeni fiyat taze ise eski fiyatlı sembol de alınabiliyordu. Satışlar etkilenmez.

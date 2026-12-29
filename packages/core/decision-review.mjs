@@ -5,7 +5,8 @@ const MODE_LABELS = {
   aggressive_momentum: "Agresif Trend & Momentum",
   swing: "Swing",
   trend_following: "Trend",
-  sector: "Endeks / ETF"
+  sector: "Endeks / ETF",
+  monthly_strength: "Aylık Güçlü 3"
 };
 
 const RULE_LABELS = {

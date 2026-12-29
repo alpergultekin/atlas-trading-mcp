@@ -77,10 +77,12 @@ export function ledgerExposure(ledger) {
   }, 0));
 }
 
-export function consecutiveLosingTrades(ledger) {
+// With `date`, only losses closed on that New York day count.
+export function consecutiveLosingTrades(ledger, { date = null } = {}) {
   let count = 0;
   for (const trade of ledger?.trades || []) {
     if (trade.side !== "sell" && trade.side !== "stop") continue;
+    if (date && marketClock(new Date(trade.at)).date !== date) break;
     if ((Number(trade.realizedPnl) || 0) < 0) count += 1;
     else break;
   }
