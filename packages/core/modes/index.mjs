@@ -7,8 +7,9 @@ import { swingMode } from "./swing.mjs";
 import { sectorMode } from "./sector.mjs";
 import { trendFollowingMode } from "./trend-following.mjs";
 import { monthlyStrengthMode } from "./monthly-strength.mjs";
+import { trendClubMode } from "./trend-club.mjs";
 
-const MODES = [dayMode, breakoutMode, momentumMode, aggressiveMomentumMode, swingMode, trendFollowingMode, sectorMode, monthlyStrengthMode].map(assertStrategyMode);
+const MODES = [dayMode, breakoutMode, momentumMode, aggressiveMomentumMode, swingMode, trendFollowingMode, sectorMode, monthlyStrengthMode, trendClubMode].map(assertStrategyMode);
 
 export function listStrategyModes() {
   return MODES.map(mode => ({
@@ -49,4 +50,4 @@ export function resolveActiveMode(id) {
 }
 
 export { ACTIVE_MODE_IDS, COMING_SOON_MODE_IDS, MODE_IDS, PRIORITY_MODE_IDS };
-export { dayMode, breakoutMode, momentumMode, aggressiveMomentumMode, swingMode, trendFollowingMode, sectorMode, monthlyStrengthMode };
+export { dayMode, breakoutMode, momentumMode, aggressiveMomentumMode, swingMode, trendFollowingMode, sectorMode, monthlyStrengthMode, trendClubMode };

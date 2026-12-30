@@ -116,6 +116,15 @@ export function account(trades, { slots = 3, fee = 1.5, start = 1000 } = {}) {
   return { end: Math.round(cash), taken, fall: Math.round(fall * 1000) / 10 };
 }
 
+// Same-day signals compete for the slots, so the account is run over many random orders of each day.
+export function shuffledAccounts(trades, options = {}, runs = 200) {
+  const results = Array.from({ length: runs }, () => account(
+    trades.map(trade => [trade.day, Math.random(), trade]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(item => item[2]), options
+  ));
+  const at = (key, share) => results.map(item => item[key]).sort((a, b) => a - b)[Math.floor(share * (runs - 1))];
+  return { p10: at("end", 0.1), median: at("end", 0.5), p90: at("end", 0.9), fall: at("fall", 0.5) };
+}
+
 export function report(data) {
   const day = date => Date.parse(date) / 864e5;
   const cut = day("2017-01-01"), now = day("2026-01-01");
@@ -128,7 +137,7 @@ export function report(data) {
   return Object.fromEntries(Object.entries(variants).map(([name, options]) => {
     const all = runTrendClub(data, { symbols: stocks, ...options });
     const early = all.filter(t => t.day < cut), late = all.filter(t => t.day >= cut);
-    return [name, { early: summarize(early), late: summarize(late), y2026: summarize(all.filter(t => t.day >= now)), account: account(late) }];
+    return [name, { early: summarize(early), late: summarize(late), y2026: summarize(all.filter(t => t.day >= now)), account: shuffledAccounts(late) }];
   }));
 }
 

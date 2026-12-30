@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Trend Kulübü** modu eklendi (yalnızca paper): direncini hacimle kıran, QQQ'dan güçlü hisseyi ertesi seansta alır, 50 günlük ortalamanın altında kapanana kadar tutar. Test sonucu ve sınırları: [`docs/trend-club-research.tr.md`](docs/trend-club-research.tr.md).
 - **Aylık Güçlü 3** modu eklendi (yalnızca paper): ayda bir, 23 fondan son 12 ayda en çok yükselen ve 200 günlük ortalamasının üstündeki 3 fonu tutar. Test sonucu ve sınırları: [`docs/stock-rotation-research.tr.md`](docs/stock-rotation-research.tr.md).
 - Paper kovalarda göreli hacim (RVOL) günün saatine göre hesaplanır. Canlı ve Dry-Run kovalarında eski hesap sürer.
 - Paper kovalarda art arda zarar freni her New York gününde sıfırlanır. Canlı ve Dry-Run kovalarında değişmez.

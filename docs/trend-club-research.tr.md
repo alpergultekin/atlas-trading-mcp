@@ -24,4 +24,10 @@ Tarih: 30 Aralık 2026. Veri: Yahoo günlük, temettü ve bölünmeye göre düz
 - Bugün bilinen hisselerle test edildi; kapanan ve küçülen hisseler yok, sonuç olduğundan iyi görünür.
 - Bilanço tarihleri bilinmiyor. Formasyonu gözle seçme ölçülmedi.
 - Hacim, göreceli güç veya piyasa koşulunu kaldırmak ve derinliği %25 yapmak hedefte satan sürümü ücretin üstüne çıkarmadı.
-- Mod eklenmedi. Eklenirse yalnızca paper ve hedefsiz sürüm olmalı.
+- Düşüşler açık pozisyonlar maliyetinden sayılarak ölçüldü, gerçekte daha büyüktür.
+
+## Eklenen mod
+
+**Trend Kulübü** modu (`packages/core/modes/trend-club.mjs`) yalnızca paper kovada çalışır ve hedefsiz sürümü uygular. 131 hisseyi tarar, dün kapanan günün sinyaliyle ertesi seansta işlem yapar, en çok 3 eşit pozisyon tutar. Stop gün içinde değil, kapanışta sınanır. `tests/trend-club.test.mjs`, modun alım ve satım günlerini betiğinkilerle karşılaştırır.
+
+Testten farkları: bir günde 3'ten çok sinyal varsa QQQ'dan en güçlü olan önce alınır (testte sıra rastgeleydi). Emir seans açılışında değil, botun açılıştan sonraki ilk turunda, güncel fiyatla dolar. Botun azami düşüş sınırı yeni alımı durdurabilir. Paper kovada emir ücreti düşülmez.

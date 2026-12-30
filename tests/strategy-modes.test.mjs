@@ -46,10 +46,10 @@ function dailyBars(closes, { volume = 1_000_000, range = 0.4 } = {}) {
   }));
 }
 
-test("strategy registry exposes eight modes and activates trend following", () => {
+test("strategy registry exposes nine modes and activates trend following", () => {
   const modes = listStrategyModes();
-  assert.deepEqual(modes.map(mode => mode.id), ["day", "breakout", "momentum", "aggressive_momentum", "swing", "trend_following", "sector", "monthly_strength"]);
-  assert.equal(modes.filter(mode => mode.active).length, 8);
+  assert.deepEqual(modes.map(mode => mode.id), ["day", "breakout", "momentum", "aggressive_momentum", "swing", "trend_following", "sector", "monthly_strength", "trend_club"]);
+  assert.equal(modes.filter(mode => mode.active).length, 9);
   assert.equal(modes.find(mode => mode.id === "aggressive_momentum").label, "Agresif Trend & Momentum");
   assert.equal(modes.find(mode => mode.id === "aggressive_momentum").riskLevel, "high");
   assert.equal(modes.filter(mode => mode.comingSoon).length, 0);
