@@ -145,6 +145,10 @@ export async function runPaperBacktest({
     return emptySummary({ mode, symbol: requestedSymbol, policy: risk, reason: "Aylık Güçlü 3 tek sembolle sınanamaz · geçmiş testi: docs/stock-rotation-research.tr.md" });
   }
 
+  if (getStrategyMode(mode)?.id === "trend_club") {
+    return emptySummary({ mode, symbol: requestedSymbol, policy: risk, reason: "Trend Kulübü tek sembolle sınanamaz · geçmiş testi: docs/trend-club-research.tr.md" });
+  }
+
   const histories = {};
   for (const [key, value] of Object.entries(dailyBars || {})) {
     histories[String(key).toUpperCase()] = asBars(value);

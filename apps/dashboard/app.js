@@ -10,9 +10,10 @@ const MODE_LABELS = {
   swing: "Swing",
   trend_following: "Trend takibi",
   sector: "Endeks / ETF",
-  monthly_strength: "Aylık Güçlü 3"
+  monthly_strength: "Aylık Güçlü 3",
+  trend_club: "Trend Kulübü"
 };
-const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "aggressive_momentum", "sector", "trend_following", "monthly_strength"]);
+const ACTIVE_MODES = new Set(["day", "swing", "breakout", "momentum", "aggressive_momentum", "sector", "trend_following", "monthly_strength", "trend_club"]);
 const MODE_DESCRIPTIONS = Object.freeze({
   swing: "Çok günlük (1d) trend ve geri çekilme fırsatlarını takip eder; birkaç gün–hafta tutmaya uygundur.",
   breakout: "Fiyat sıkışması sonrası 20/50 günlük zirveyi yüksek hacimle kıran hisseleri arar.",
@@ -21,7 +22,8 @@ const MODE_DESCRIPTIONS = Object.freeze({
   momentum: "5 dakikalık güçlü fiyat ivmesi ve hacim artışıyla kısa vadeli hareketleri yakalar.",
   aggressive_momentum: "5 dakikalık kısa ivme ve yükselen trendle birden fazla pozisyonu sık çevirir.",
   trend_following: "Çok haftalık EMA50/EMA200 trendini ve 20 günlük kırılımı izler; kazananları daha uzun tutar.",
-  monthly_strength: "Ayda bir, 23 fondan son 12 ayda en çok yükselen 3'ünü tutar. Yalnızca paper; stop kullanmaz."
+  monthly_strength: "Ayda bir, 23 fondan son 12 ayda en çok yükselen 3'ünü tutar. Yalnızca paper; stop kullanmaz.",
+  trend_club: "Hacimle direncini kıran güçlü hisseyi ertesi gün alır, 50 günlük ortalamanın altına inene kadar tutar. Yalnızca paper; stop yalnızca gün kapanışında sınanır."
 });
 const CONVICTION_OFF_NOTE = "Conviction kapalı — modlar kendi orijinal kurallarıyla bağımsız çalışıyor.";
 const CONVICTION_INPUT_IDS = [

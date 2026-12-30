@@ -12,6 +12,7 @@ import {
 } from "./order-panel-schema.mjs";
 import { preserveLegacyPaperFiles } from "./legacy-paper.mjs";
 import { getStrategyMode, listPriorityModes, listStrategyModes, resolveActiveMode } from "./strategy-modes.mjs";
+import { TREND_CLUB_SLOTS, TREND_CLUB_UNIVERSE, trendClubPlan } from "./modes/trend-club.mjs";
 import { MONTHLY_STRENGTH_SLOTS, MONTHLY_STRENGTH_UNIVERSE, monthlySlotQuantity, monthlyStrengthPlan } from "./modes/monthly-strength.mjs";
 import { projectSessionVolume } from "./intraday-volume.mjs";
 import { mergeBars, quotesToSampleBars } from "./modes/samples.mjs";
@@ -584,10 +585,9 @@ export function createBotService({
 
   let monthlyPlan = null;
 
-  async function loadMonthlyPlan(date) {
-    if (monthlyPlan?.ready && monthlyPlan.month === date.slice(0, 7)) return monthlyPlan;
+  async function loadPlanHistories(symbols) {
     const histories = {};
-    await mapPool([...MONTHLY_STRENGTH_UNIVERSE], 6, async symbol => {
+    await mapPool([...symbols], 6, async symbol => {
       try {
         const pending = Promise.resolve(loadBars(symbol, "US"));
         const timeout = new Promise(resolve => setTimeout(() => resolve([]), 3500));
@@ -596,8 +596,27 @@ export function createBotService({
         histories[symbol] = [];
       }
     });
-    monthlyPlan = monthlyStrengthPlan(histories, date);
+    return histories;
+  }
+
+  async function loadMonthlyPlan(date) {
+    if (monthlyPlan?.ready && monthlyPlan.month === date.slice(0, 7)) return monthlyPlan;
+    monthlyPlan = monthlyStrengthPlan(await loadPlanHistories(MONTHLY_STRENGTH_UNIVERSE), date);
     return monthlyPlan;
+  }
+
+  let trendClubHistories = null;
+
+  // Completed days do not change during the day, so a full download serves every cycle of that day.
+  async function loadTrendClubPlan(date, positions) {
+    if (trendClubHistories?.date !== date) {
+      const histories = await loadPlanHistories(["QQQ", ...TREND_CLUB_UNIVERSE]);
+      if (!trendClubPlan(histories, date).ready) return trendClubPlan(histories, date, positions);
+      trendClubHistories = { date, histories };
+    }
+    const extra = positions.map(item => item.symbol).filter(symbol => !trendClubHistories.histories[symbol]?.length);
+    if (extra.length) Object.assign(trendClubHistories.histories, await loadPlanHistories(extra));
+    return trendClubPlan(trendClubHistories.histories, date, positions);
   }
 
   async function screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory, clock }) {
@@ -612,6 +631,22 @@ export function createBotService({
         funnelSummary: plan.ready
           ? `${MONTHLY_STRENGTH_UNIVERSE.length} fondan bu ay: ${plan.picks.map(pick => pick.symbol).join(", ") || "yok"}`
           : "Fon geçmişi bekleniyor",
+        filteredPriority: [],
+        candidates: [],
+        shortlist: plan.picks.map(pick => pick.symbol)
+      };
+    }
+    if (sleeve.mode === "trend_club") {
+      const plan = await loadTrendClubPlan(clock.date, sleeve.ledger.positions);
+      return {
+        plan,
+        broadUniverseCount: TREND_CLUB_UNIVERSE.length,
+        screenedCount: plan.screened,
+        shortlistCount: plan.picks.length,
+        portfolioPriorityCount: 0,
+        funnelSummary: plan.ready
+          ? `${plan.screened} hisseden dünkü kırılımlar: ${plan.picks.map(pick => pick.symbol).join(", ") || "yok"}`
+          : "Hisse geçmişi bekleniyor",
         filteredPriority: [],
         candidates: [],
         shortlist: plan.picks.map(pick => pick.symbol)
@@ -650,12 +685,16 @@ export function createBotService({
     } = shared;
     const paper = isPaperSleeve(sleeve);
     const monthly = sleeve.mode === "monthly_strength";
+    const club = sleeve.mode === "trend_club";
+    // These two trade once from a list made of completed days, with no intraday stop and three equal slots.
+    const planned = monthly || club;
+    const plannedLabel = getStrategyMode(sleeve.mode)?.label;
     // Live and Dry-Run sleeves keep the raw volume and the loss brake that never resets by itself.
     const dailyBars = paper ? projectSessionVolume(shared.dailyBars, clock) : shared.dailyBars;
     const risk = {
       ...sleevePolicy(policy, sleeve),
       lossStreakResetsDaily: paper,
-      ...(monthly ? { maxOpenPositions: MONTHLY_STRENGTH_SLOTS, convictionEnabled: false } : {})
+      ...(planned ? { maxOpenPositions: club ? TREND_CLUB_SLOTS : MONTHLY_STRENGTH_SLOTS, convictionEnabled: false } : {})
     };
     let ledger = sleeve.ledger;
     ledger = rollLedgerDay(ledger, clockNow);
@@ -737,7 +776,7 @@ export function createBotService({
     ledger = markLedgerToMarket(ledger, markedQuotes);
 
     const executor = resolveExecutor("paper");
-    const exits = evaluateProtectiveExits({ ledger, policy: risk, quotes, defaultStop: !monthly });
+    const exits = club ? [] : evaluateProtectiveExits({ ledger, policy: risk, quotes, defaultStop: !monthly });
     for (const exit of exits) {
       const verdict = runRiskGate({ decision: exit, ledger, policy: risk, quotes, clock, regime: lastRegime.regime });
       if (!verdict.allowed) {
@@ -831,8 +870,8 @@ export function createBotService({
     }
 
     const dailyLossLimit = risk.capital * risk.maxDailyLossPercent / 100;
-    // The monthly mode still sells what left its list; the risk gate refuses its buys on the same limits.
-    if (!monthly && (ledger.dailyRealizedLoss >= dailyLossLimit || ledgerDrawdownPercent(ledger) >= risk.maxDrawdownPercent)) {
+    // The planned modes still sell by their own rule; the risk gate refuses their buys on the same limits.
+    if (!planned && (ledger.dailyRealizedLoss >= dailyLossLimit || ledgerDrawdownPercent(ledger) >= risk.maxDrawdownPercent)) {
       const reason = ledger.dailyRealizedLoss >= dailyLossLimit ? "Günlük zarar limiti · yeni giriş yok" : "Azami düşüş limiti · yeni giriş yok";
       const scanReason = ledger.dailyRealizedLoss >= dailyLossLimit
         ? "Günlük zarar limiti · tarama yapılmadı"
@@ -923,8 +962,8 @@ export function createBotService({
       funnel
     });
     lastRegime = { regime: pipeline.regime || lastRegime.regime || "neutral", at: lastRegime.at || now };
-    const decisions = monthly && !paper
-      ? [{ action: "hold", symbol: null, reason: "Aylık Güçlü 3 yalnızca Paper kovada çalışır" }]
+    const decisions = planned && !paper
+      ? [{ action: "hold", symbol: null, reason: `${plannedLabel} yalnızca Paper kovada çalışır` }]
       : pipeline.decisions?.length ? pipeline.decisions : [{ action: "hold", symbol: null, reason: "Mod karar üretmedi" }];
     let lastGate = null;
 
@@ -943,11 +982,11 @@ export function createBotService({
           : (quote?.price ?? (sameTop ? pipeline.topSignal?.entryPrice : null));
         decision.dataFresh = dataFresh;
       }
-      if (monthly && decision.action === "buy") {
+      if (planned && decision.action === "buy") {
         decision.quantity = monthlySlotQuantity({ cash: ledger.cash, equity: ledgerEquity(ledger), price: decision.price, policy: risk });
         if (!decision.quantity) {
           decision.action = "hold";
-          decision.reason = `Aylık Güçlü 3 · ${decision.symbol} için yeterli nakit yok`;
+          decision.reason = `${plannedLabel} · ${decision.symbol} için yeterli nakit yok`;
         }
       }
       if (decision.action === "hold") ledger = applyTrailingStop(ledger, decision);
@@ -1090,9 +1129,9 @@ export function createBotService({
       for (const sleeve of targets) {
         funnels[sleeve.id] = await screenSleeve(sleeve, { portfolioSymbols, watchlistSymbols, localHistory, clock });
       }
-      // The monthly list is at most three funds; it goes ahead of the longer scan lists.
-      const isMonthly = sleeve => sleeve.mode === "monthly_strength";
-      for (const sleeve of [...targets.filter(isMonthly), ...targets.filter(item => !isMonthly(item))]) {
+      // The planned lists are short; they go ahead of the longer scan lists.
+      const isPlanned = sleeve => ["monthly_strength", "trend_club"].includes(sleeve.mode);
+      for (const sleeve of [...targets.filter(isPlanned), ...targets.filter(item => !isPlanned(item))]) {
         liveSymbols.push(...(funnels[sleeve.id].shortlist || []));
       }
 
