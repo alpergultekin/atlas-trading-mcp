@@ -4,6 +4,7 @@
 
 X'teki "10 AI trades" kartlarının sınavı ayrı dosyada: [yedinci araştırma](crypto-x-cards.tr.md).
 Makine öğrenmesiyle süzme ve oynaklığa göre tutar denemesi: [sekizinci araştırma](crypto-ml-cards.tr.md).
+Saatlik Donchian Kanalı: [dokuzuncu araştırma](crypto-donchian.tr.md).
 
 ## Yöntem
 
